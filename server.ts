@@ -1637,6 +1637,7 @@ app.post('/api/delivery/quote', async (req, res) => {
       area: parsed.data.dropoffArea || rest.area,
       distanceKm: osrmRoute.distanceKm,
       fallbackFee: roadCalc.fee,
+      restaurantId: rest.id,
       config: deliveryFinancialConfig,
     });
 
@@ -2120,6 +2121,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         area: input.deliveryArea,
         distanceKm: estRoadKm,
         fallbackFee: quote.fee,
+        restaurantId: rest.id,
         config: deliveryFinancialConfig,
       });
 
@@ -3752,6 +3754,107 @@ app.patch(
       res.json({ restaurant: updated[0] });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.patch(
+  '/api/vendor/delivery-zone',
+  requireAuth,
+  requireRole(['restaurant_owner', 'admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const schema = z.object({
+      restaurantId: z.number().int().positive(),
+      zoneName: z.string().trim().min(2).max(60),
+      zoneNameBn: z.string().trim().min(1).max(60).optional(),
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+      radiusMeters: z.number().int().min(300).max(15000),
+      deliveryFee: z.number().int().min(0).max(1000),
+      isEnabled: z.boolean().default(true),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid restaurant delivery zone payload',
+      });
+    }
+
+    try {
+      const restRows = await db
+        .select()
+        .from(restaurants)
+        .where(eq(restaurants.id, parsed.data.restaurantId))
+        .limit(1);
+      if (restRows.length === 0) {
+        return res.status(404).json({ error: 'Restaurant not found' });
+      }
+      const rest = restRows[0];
+      const isAdmin = req.user!.role === 'super_admin' || req.user!.role === 'admin';
+      if (!isAdmin && rest.ownerUid !== req.user!.uid) {
+        return res.status(403).json({
+          error: 'Forbidden: You can only edit the delivery zone of your own restaurant.',
+        });
+      }
+
+      const settingsRows = await db.select().from(platformSettings).limit(1);
+      if (settingsRows.length === 0) {
+        return res.status(404).json({ error: 'Platform settings missing' });
+      }
+      const curSettings = settingsRows[0];
+      const currentMerged = mergeDeliveryFinancialConfig(curSettings.deliveryFinancialConfig);
+      const nextOverride = {
+        restaurantId: rest.id,
+        zoneName: parsed.data.zoneName.trim(),
+        zoneNameBn: (parsed.data.zoneNameBn || parsed.data.zoneName).trim(),
+        lat: Math.round(parsed.data.lat * 1e6) / 1e6,
+        lng: Math.round(parsed.data.lng * 1e6) / 1e6,
+        radiusMeters: Math.round(parsed.data.radiusMeters),
+        deliveryFee: Math.round(parsed.data.deliveryFee),
+        isEnabled: parsed.data.isEnabled,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const nextConfig = mergeDeliveryFinancialConfig({
+        ...currentMerged,
+        restaurantZoneOverrides: {
+          ...(currentMerged.restaurantZoneOverrides || {}),
+          [String(rest.id)]: nextOverride,
+        },
+      });
+
+      await db
+        .update(platformSettings)
+        .set({
+          deliveryFinancialConfig: nextConfig as unknown as Record<string, unknown>,
+          updatedAt: new Date(),
+        })
+        .where(eq(platformSettings.id, curSettings.id));
+
+      if (parsed.data.isEnabled) {
+        await db
+          .update(restaurants)
+          .set({
+            deliveryFee: nextOverride.deliveryFee,
+            updatedAt: new Date(),
+          })
+          .where(eq(restaurants.id, rest.id));
+      }
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'vendor_delivery_zone_updated',
+        targetType: 'restaurant',
+        targetId: String(rest.id),
+        details: JSON.stringify(nextOverride),
+      });
+
+      res.json({
+        zoneOverride: nextOverride,
+        deliveryFinancialConfig: nextConfig,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to update restaurant delivery zone' });
     }
   }
 );
@@ -5857,6 +5960,7 @@ app.patch(
       pickupRating: z.enum(['good', 'bad']).optional(),
       proofPhotoUrl: z.string().trim().max(2000000).optional(),
       collectedCashAmount: z.number().nonnegative().optional(),
+      cashCollectedConfirmed: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!Number.isInteger(orderId) || !parsed.success) {
@@ -5893,6 +5997,28 @@ app.patch(
       });
       if (!prepaidCheck.allowed) {
         return res.status(400).json({ error: prepaidCheck.reason });
+      }
+
+      if (parsed.data.status === 'delivered' && !isAdmin) {
+        const expectedCashDue =
+          order.paymentSplitMode === 'online_food_cash_delivery'
+            ? Math.max(0, order.cashDueToRider || order.deliveryFee || 0)
+            : order.paymentMethod === 'cod'
+            ? Math.max(0, order.totalAmount)
+            : 0;
+        const settingsRows = await db.select().from(platformSettings).limit(1);
+        const financialConfig = mergeDeliveryFinancialConfig(settingsRows[0]?.deliveryFinancialConfig);
+        const requireCashConfirm = financialConfig.settlementRules?.requireCashConfirmation ?? true;
+        const explicitlyDeclined = parsed.data.cashCollectedConfirmed === false;
+        const missingConfirm =
+          requireCashConfirm &&
+          parsed.data.cashCollectedConfirmed !== true &&
+          typeof parsed.data.collectedCashAmount !== 'number';
+        if (expectedCashDue > 0 && (explicitlyDeclined || missingConfirm)) {
+          return res.status(400).json({
+            error: 'Please confirm cash delivery charge collection from the customer before marking delivered.',
+          });
+        }
       }
 
       const updated = await db
@@ -6051,7 +6177,17 @@ app.patch(
         relatedOrderId: order.id,
       });
 
-      res.json({ order: updated[0] });
+      let finalOrder = updated[0];
+      if (parsed.data.status === 'delivered') {
+        const refreshedRows = await db
+          .select()
+          .from(orders)
+          .where(eq(orders.id, order.id))
+          .limit(1);
+        if (refreshedRows[0]) finalOrder = refreshedRows[0];
+      }
+
+      res.json({ order: finalOrder });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -7228,6 +7364,9 @@ app.patch(
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const nextConfig = mergeDeliveryFinancialConfig({
         zoneFees: { ...currentMerged.zoneFees, ...(body.zoneFees || {}) },
+        zoneMapAreas: body.zoneMapAreas ?? currentMerged.zoneMapAreas,
+        restaurantZoneOverrides:
+          body.restaurantZoneOverrides ?? currentMerged.restaurantZoneOverrides,
         distancePricing: { ...currentMerged.distancePricing, ...(body.distancePricing || {}) },
         riderEarningRule: { ...currentMerged.riderEarningRule, ...(body.riderEarningRule || {}) },
         settlementRules: { ...currentMerged.settlementRules, ...(body.settlementRules || {}) },

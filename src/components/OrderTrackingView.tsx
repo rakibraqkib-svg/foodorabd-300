@@ -94,6 +94,7 @@ export function OrderTrackingView({
   } | null>(null);
   const [liveRouteSummary, setLiveRouteSummary] = useState<LiveRouteTrafficSummary | null>(null);
   const [liveStatusNotice, setLiveStatusNotice] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const prevStatusRef = useRef<string | null>(null);
 
   const loadOrder = useCallback(async () => {
@@ -146,6 +147,12 @@ export function OrderTrackingView({
   useEffect(() => {
     loadOrder();
   }, [loadOrder]);
+
+  useEffect(() => {
+    if (isTerminal) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, [isTerminal]);
 
   useRealtimeEvents({
     enabled: !isTerminal,
@@ -574,10 +581,11 @@ export function OrderTrackingView({
                 className="px-4 py-2.5 rounded-xl bg-white border border-neutral-200 shadow-xs text-right shrink-0 tabular-nums"
               >
                 <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">
-                  {lang === 'bn' ? 'আনুমানিক সময়' : 'Estimated Arrival'}
+                  {lang === 'bn' ? 'পৌঁছাতে সময় লাগবে' : 'Estimated Arrival'}
                 </p>
                 <p className="text-xl font-extrabold text-[#E21B70]">
                   ~{formatDurationEstimate(unifiedEtaMinutes, lang)}
+                  {lang === 'bn' ? ' বাকি' : ' left'}
                 </p>
                 <p className="text-[10px] font-semibold text-neutral-500">
                   {lang === 'bn' ? activeVehicleMeta.labelBn : activeVehicleMeta.labelEn}
@@ -743,8 +751,20 @@ export function OrderTrackingView({
                         </span>
                         <span className="text-neutral-400">·</span>
                         <span>
-                          {lang === 'bn' ? 'আপডেট:' : 'Updated'}{' '}
-                          {new Date(riderLocation.locationUpdatedAt).toLocaleTimeString()}
+                          {(() => {
+                            const updatedMs = new Date(riderLocation.locationUpdatedAt).getTime();
+                            const diffSec = Number.isFinite(updatedMs)
+                              ? Math.max(0, Math.round((nowMs - updatedMs) / 1000))
+                              : 0;
+                            if (diffSec < 15) {
+                              return lang === 'bn' ? 'এইমাত্র আপডেট' : 'Updated just now';
+                            }
+                            if (diffSec < 60) {
+                              return lang === 'bn' ? `${diffSec} সেকেন্ড আগে` : `Updated ${diffSec}s ago`;
+                            }
+                            const mins = Math.round(diffSec / 60);
+                            return lang === 'bn' ? `${mins} মিনিট আগে` : `Updated ${mins}m ago`;
+                          })()}
                         </span>
                       </p>
                     </div>

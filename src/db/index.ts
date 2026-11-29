@@ -35,8 +35,10 @@ export const createPool = () => {
             ? undefined
             : { rejectUnauthorized: false },
         max: isVercel ? 5 : 10,
-        idleTimeoutMillis: isVercel ? 15000 : 30000,
+        idleTimeoutMillis: isVercel ? 12000 : 15000,
         connectionTimeoutMillis: 15000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10000,
       });
     } else if (process.env.SQL_HOST) {
       global._postgresPool = new Pool({
@@ -45,7 +47,10 @@ export const createPool = () => {
         password: process.env.SQL_PASSWORD,
         database: process.env.SQL_DB_NAME,
         max: 10,
+        idleTimeoutMillis: 15000,
         connectionTimeoutMillis: 15000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10000,
       });
     } else {
       global._postgresPool = new Pool({
@@ -56,8 +61,13 @@ export const createPool = () => {
     }
 
     global._postgresPool.on('error', (err) => {
-      // Suppress transient idle client connection terminations (e.g. Supabase pooler / NAT timeout drops)
-      if (err.message && (err.message.includes('Connection terminated unexpectedly') || err.message.includes('terminating connection'))) {
+      // Suppress transient idle client connection terminations (e.g. Cloud SQL / NAT timeout drops)
+      if (
+        err.message &&
+        (err.message.includes('Connection terminated unexpectedly') ||
+          err.message.includes('Connection ended unexpectedly') ||
+          err.message.includes('terminating connection'))
+      ) {
         return;
       }
       console.error('Unexpected error on idle SQL pool client:', err);
@@ -72,11 +82,16 @@ export const db = drizzle(pool, { schema });
 
 export function isTransientDbError(err: unknown): boolean {
   const collectMsg = (val: unknown, depth = 0): string => {
-    if (!val || depth > 3) return '';
+    if (!val || depth > 4) return '';
     if (typeof val === 'string') return val;
     if (val instanceof Error) {
       const code = (val as Error & { code?: string }).code || '';
-      return `${val.message} ${code} ${collectMsg((val as Error & { cause?: unknown }).cause, depth + 1)}`;
+      const sub = Array.isArray((val as Error & { errors?: unknown[] }).errors)
+        ? (val as Error & { errors: unknown[] }).errors
+            .map((inner) => collectMsg(inner, depth + 1))
+            .join(' ')
+        : '';
+      return `${val.message} ${code} ${sub} ${collectMsg((val as Error & { cause?: unknown }).cause, depth + 1)}`;
     }
     if (typeof val === 'object') {
       const obj = val as Record<string, unknown>;
@@ -91,8 +106,16 @@ export function isTransientDbError(err: unknown): boolean {
     msg.includes('ECONNRESET') ||
     msg.includes('ETIMEDOUT') ||
     msg.includes('EPIPE') ||
+    msg.includes('SOCKET HANG UP') ||
     msg.includes('57P01') ||
+    msg.includes('57P03') ||
+    msg.includes('08000') ||
+    msg.includes('08003') ||
+    msg.includes('08006') ||
     msg.includes('CONNECTION TERMINATED UNEXPECTEDLY') ||
+    msg.includes('CONNECTION ENDED UNEXPECTEDLY') ||
+    msg.includes('CONNECTION CLOSED') ||
+    msg.includes('CLIENT HAS ENCOUNTERED A CONNECTION ERROR') ||
     msg.includes('THE DATABASE SYSTEM IS STARTING UP')
   );
 }

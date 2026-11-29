@@ -57,11 +57,13 @@ import {
   ADMIN_PIN_DEFAULT_EMAIL,
   AI_PROVIDER_PRESETS,
   type AiProviderType,
+  buildDhakaZoneMapOverlays,
   calculateSplitOrderFinancials,
   canActorModifyUserAccount,
   CUISINE_PRESET_OPTIONS,
   DEFAULT_DELIVERY_FINANCIAL_CONFIG,
   type DeliveryFinancialConfig,
+  deleteCustomZoneFromFinancialConfig,
   detectOrderBatchChanges,
   DHAKA_ZONE_PRESETS,
   FOOD_CATEGORY_PRESET_OPTIONS,
@@ -75,6 +77,7 @@ import {
   OrderStatus,
   PRIMARY_SUPER_ADMIN_EMAIL,
   VEHICLE_TYPE_PRESET_OPTIONS,
+  type ZoneMapAreaOverride,
 } from '../lib/marketplace-logic';
 import { DEFAULT_STOREFRONT_CONFIG, mergeStorefrontConfig } from '../lib/storefront-config';
 import type {
@@ -396,6 +399,138 @@ export function AdminDashboard({
   const [customRiderMoveArea, setCustomRiderMoveArea] = useState('');
   const [showCustomRiderMove, setShowCustomRiderMove] = useState(false);
   const [dispatchOrderByRider, setDispatchOrderByRider] = useState<Record<number, string>>({});
+  const [editingZoneCode, setEditingZoneCode] = useState<string>('ZONE 01');
+  const [savingZoneMap, setSavingZoneMap] = useState(false);
+
+  const adminZoneOverlays = useMemo(
+    () =>
+      buildDhakaZoneMapOverlays(dhakaZoneCoverage, deliveryFinancialConfig, {
+        includeDisabled: true,
+      }),
+    [dhakaZoneCoverage, deliveryFinancialConfig]
+  );
+
+  const editingZoneOverlay = useMemo(
+    () =>
+      adminZoneOverlays.find((z) => z.zoneCode === editingZoneCode) ||
+      adminZoneOverlays[0] ||
+      null,
+    [adminZoneOverlays, editingZoneCode]
+  );
+
+  const updateZoneMapArea = useCallback(
+    (
+      zoneCode: string,
+      patch: Partial<ZoneMapAreaOverride> & { deliveryFee?: number }
+    ) => {
+      setDeliveryFinancialConfig((prev) => {
+        const merged = mergeDeliveryFinancialConfig(prev);
+        const preset = DHAKA_ZONE_PRESETS.find((p) => p.code === zoneCode);
+        const existing = merged.zoneMapAreas?.[zoneCode];
+        const nextArea: ZoneMapAreaOverride = {
+          code: zoneCode,
+          name: patch.name ?? existing?.name ?? preset?.name ?? zoneCode,
+          nameBn: patch.nameBn ?? existing?.nameBn ?? preset?.nameBn ?? zoneCode,
+          lat:
+            typeof patch.lat === 'number' && Number.isFinite(patch.lat)
+              ? Number(patch.lat.toFixed(6))
+              : existing?.lat ?? preset?.lat ?? 23.7949,
+          lng:
+            typeof patch.lng === 'number' && Number.isFinite(patch.lng)
+              ? Number(patch.lng.toFixed(6))
+              : existing?.lng ?? preset?.lng ?? 90.4144,
+          radiusMeters:
+            typeof patch.radiusMeters === 'number' && Number.isFinite(patch.radiusMeters)
+              ? Math.max(400, Math.min(15000, Math.round(patch.radiusMeters)))
+              : existing?.radiusMeters ?? preset?.radiusMeters ?? 2200,
+          isEnabled:
+            typeof patch.isEnabled === 'boolean'
+              ? patch.isEnabled
+              : existing?.isEnabled ?? true,
+          isCustom: existing?.isCustom ?? !preset,
+        };
+        const nextZoneFees = { ...merged.zoneFees };
+        if (typeof patch.deliveryFee === 'number' && Number.isFinite(patch.deliveryFee)) {
+          nextZoneFees[zoneCode] = Math.max(0, Math.round(patch.deliveryFee));
+        } else if (typeof nextZoneFees[zoneCode] !== 'number') {
+          nextZoneFees[zoneCode] = preset?.defaultDeliveryFee ?? 60;
+        }
+        return {
+          ...merged,
+          zoneFees: nextZoneFees,
+          zoneMapAreas: {
+            ...(merged.zoneMapAreas || {}),
+            [zoneCode]: nextArea,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleAddCustomZoneOnMap = () => {
+    const existingNums = adminZoneOverlays
+      .map((z) => {
+        const m = z.zoneCode.match(/(\d+)/);
+        return m ? Number(m[1]) : 0;
+      })
+      .filter((n) => Number.isFinite(n));
+    const nextNum = Math.max(12, ...existingNums) + 1;
+    const nextCode = `ZONE ${String(nextNum).padStart(2, '0')}`;
+    const baseCenter = editingZoneOverlay || { lat: 23.7805, lng: 90.405 };
+    updateZoneMapArea(nextCode, {
+      name: `Custom Zone ${nextNum}`,
+      nameBn: `কাস্টম জোন ${nextNum}`,
+      lat: Number((baseCenter.lat + 0.012).toFixed(5)),
+      lng: Number((baseCenter.lng + 0.012).toFixed(5)),
+      radiusMeters: 2200,
+      deliveryFee: 60,
+      isEnabled: true,
+    });
+    setEditingZoneCode(nextCode);
+    setFeedback(
+      lang === 'bn'
+        ? `${nextCode} তৈরি হয়েছে — ম্যাপে ক্লিক করে পজিশন ঠিক করুন এবং সংরক্ষণ করুন।`
+        : `${nextCode} added — click map or drag its pink pin to position it, then Save Zone Map.`
+    );
+  };
+
+  const handleDeleteCustomZoneOnMap = (zoneCode: string) => {
+    if (DHAKA_ZONE_PRESETS.some((p) => p.code === zoneCode)) return;
+    setDeliveryFinancialConfig((prev) => deleteCustomZoneFromFinancialConfig(prev, zoneCode));
+    setEditingZoneCode('ZONE 01');
+    setFeedback(
+      lang === 'bn'
+        ? `${zoneCode} মুছে ফেলা হয়েছে — পরিবর্তন স্থায়ী করতে "Save Zone Map" ক্লিক করুন।`
+        : `${zoneCode} removed — click Save Zone Map to persist.`
+    );
+  };
+
+  const handleSaveZoneMapConfig = async () => {
+    setSavingZoneMap(true);
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch<{ deliveryFinancialConfig: DeliveryFinancialConfig }>(
+        '/api/admin/delivery-financial-config',
+        {
+          method: 'PATCH',
+          body: JSON.stringify(deliveryFinancialConfig),
+        }
+      );
+      setDeliveryFinancialConfig(mergeDeliveryFinancialConfig(res.deliveryFinancialConfig));
+      setFeedback(
+        lang === 'bn'
+          ? 'ম্যাপের রাইডার জোন এরিয়া ও ফি সফলভাবে সংরক্ষিত হয়েছে!'
+          : 'Rider zone map areas, radius, and fees saved!'
+      );
+      await loadAdmin(true);
+      await onRestaurantsMutated();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save zone map settings');
+    } finally {
+      setSavingZoneMap(false);
+    }
+  };
 
   const loadBackendStatus = useCallback(async () => {
     setLoadingBackend(true);
@@ -5669,66 +5804,351 @@ export function AdminDashboard({
             </span>
           </div>
 
-          {/* 12-Zone Dhaka Rider Coverage Grid */}
-          {dhakaZoneCoverage.length > 0 && (
+          {/* 12-Zone Dhaka Rider Coverage Grid + Interactive Map Zone Editor */}
+          {adminZoneOverlays.length > 0 && (
             <div
               data-testid="admin-dhaka-zone-coverage-grid"
-              className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-3"
+              className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="font-bold text-sm text-[#2E3138]">
                     {lang === 'bn'
-                      ? 'ঢাকার ১২টি জোনের রাইডার কাভারেজ ও ডেলিভারি রেট'
-                      : 'Dhaka 12-Zone Rider Coverage & Delivery Fee Matrix'}
+                      ? 'ঢাকার রাইডার জোন ম্যাপ এডিটর ও কাভারেজ ম্যাট্রিক্স'
+                      : 'Dhaka Rider Zone Coverage & Interactive Map Editor'}
                   </h2>
                   <p className="text-[11px] text-neutral-500">
                     {lang === 'bn'
-                      ? 'কোন কোন ঢাকা জোনে অনুমোদিত রাইডার আছে এবং অর্ডার নেওয়া শুরু করা যাবে তা দেখুন'
-                      : 'See which Dhaka zones have approved/online riders ready to fulfill food deliveries'}
+                      ? 'যেকোনো জোন সিলেক্ট করে ম্যাপে পিন সরান, রেডিয়াস (মি.) এবং ডেলিভারি রেট সরাসরি এডিট করুন'
+                      : 'Click any zone card or map marker to move its center on the map, adjust coverage radius, or add custom zones'}
                   </p>
                 </div>
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
-                  {dhakaZoneCoverage.filter((z) => z.hasActiveCoverage).length} /{' '}
-                  {dhakaZoneCoverage.length} Zones Covered
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
+                    {adminZoneOverlays.filter((z) => z.hasActiveCoverage && z.isEnabled !== false).length} /{' '}
+                    {adminZoneOverlays.filter((z) => z.isEnabled !== false).length} Zones Covered
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="admin-add-zone-btn"
+                    onClick={handleAddCustomZoneOnMap}
+                    className="px-3 py-1.5 rounded-lg border border-[#E21B70]/40 bg-[#FFF0F6] hover:bg-[#FCE6EE] text-[#E21B70] text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'নতুন জোন যোগ করুন' : 'Add Zone on Map'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="admin-save-zone-map-btn"
+                    disabled={savingZoneMap}
+                    onClick={handleSaveZoneMapConfig}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    {savingZoneMap
+                      ? lang === 'bn'
+                        ? 'সংরক্ষণ হচ্ছে...'
+                        : 'Saving...'
+                      : lang === 'bn'
+                      ? 'জোন ম্যাপ সংরক্ষণ করুন'
+                      : 'Save Zone Map'}
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 text-xs">
-                {dhakaZoneCoverage.map((z) => (
-                  <div
-                    key={z.zoneCode}
-                    className={`rounded-xl border p-3 space-y-1 ${
-                      z.hasActiveCoverage
-                        ? 'border-emerald-200 bg-emerald-50/50'
-                        : 'border-neutral-200 bg-neutral-50'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-bold text-[#2E3138]">{z.zoneCode}</span>
-                      <span
-                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                          z.hasActiveCoverage
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {z.hasActiveCoverage ? 'Ready' : 'Needs Riders'}
-                      </span>
-                    </div>
-                    <p className="font-semibold text-neutral-700 truncate">
-                      {lang === 'bn' ? z.zoneNameBn : z.zoneName}
-                    </p>
-                    <div className="flex items-center justify-between text-[11px] text-neutral-600 tabular-nums pt-0.5">
-                      <span>
-                        {z.onlineCount} online / {z.approvedCount} ok
-                        {z.pendingCount > 0 ? ` · ${z.pendingCount} pending` : ''}
-                      </span>
-                      <span className="font-bold text-[#E21B70]">৳{z.deliveryFee}</span>
-                    </div>
-                  </div>
-                ))}
+                {adminZoneOverlays.map((z) => {
+                  const isEditingThis = editingZoneOverlay?.zoneCode === z.zoneCode;
+                  return (
+                    <button
+                      key={z.zoneCode}
+                      type="button"
+                      data-testid={`admin-zone-card-${z.zoneCode}`}
+                      onClick={() => setEditingZoneCode(z.zoneCode)}
+                      className={`text-left rounded-xl border p-3 space-y-1 transition-all ${
+                        isEditingThis
+                          ? 'border-[#E21B70] ring-2 ring-[#E21B70]/25 bg-[#FFF5F9]'
+                          : z.isEnabled === false
+                          ? 'border-neutral-200 bg-neutral-100 opacity-70 hover:border-neutral-400'
+                          : z.hasActiveCoverage
+                          ? 'border-emerald-200 bg-emerald-50/50 hover:border-emerald-500'
+                          : 'border-neutral-200 bg-neutral-50 hover:border-[#E21B70]/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-bold text-[#2E3138]">{z.zoneCode}</span>
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                            isEditingThis
+                              ? 'bg-[#E21B70] text-white'
+                              : z.isEnabled === false
+                              ? 'bg-neutral-300 text-neutral-700'
+                              : z.hasActiveCoverage
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {isEditingThis
+                            ? lang === 'bn'
+                              ? 'এডিট হচ্ছে'
+                              : 'Editing'
+                            : z.isEnabled === false
+                            ? lang === 'bn'
+                              ? 'বন্ধ'
+                              : 'Disabled'
+                            : z.hasActiveCoverage
+                            ? 'Ready'
+                            : 'Needs Riders'}
+                        </span>
+                      </div>
+                      <p className="font-semibold text-neutral-700 truncate">
+                        {lang === 'bn' ? z.zoneNameBn : z.zoneName}
+                      </p>
+                      <div className="flex items-center justify-between text-[11px] text-neutral-600 tabular-nums pt-0.5">
+                        <span>
+                          {z.onlineCount} online / {z.approvedCount} ok · {(z.radiusMeters / 1000).toFixed(1)} km
+                        </span>
+                        <span className="font-bold text-[#E21B70]">৳{z.deliveryFee}</span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
+
+              {/* Interactive Map & Selected Zone Inspector */}
+              {editingZoneOverlay && (
+                <div
+                  data-testid="admin-zone-map-editor"
+                  className="pt-3 border-t border-neutral-100 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start"
+                >
+                  <div className="lg:col-span-7 space-y-2">
+                    <DhakaMapPicker
+                      mapsApiKey={mapsApiKey}
+                      lang={lang}
+                      center={{
+                        lat: editingZoneOverlay.lat,
+                        lng: editingZoneOverlay.lng,
+                      }}
+                      markerLabel={`${editingZoneOverlay.zoneCode} — ${editingZoneOverlay.zoneName}`}
+                      riderZones={adminZoneOverlays}
+                      showRiderZones
+                      selectedZoneCode={editingZoneOverlay.zoneCode}
+                      editableZoneCode={editingZoneOverlay.zoneCode}
+                      onSelectZoneOverlay={(z) => setEditingZoneCode(z.zoneCode)}
+                      onMoveEditableZone={({ zoneCode, lat, lng }) =>
+                        updateZoneMapArea(zoneCode, { lat, lng })
+                      }
+                      fitMode="dhaka_zones"
+                      hideUserMarker
+                      hidePositioningControls
+                      disableInteractiveOriginLine
+                      interactive
+                      heightClass="h-[340px] sm:h-[400px]"
+                    />
+                    <p className="text-[11px] text-neutral-500">
+                      {lang === 'bn'
+                        ? 'টিপস: যেকোনো জোন ব্যাজ সিলেক্ট করে ম্যাপের যেকোনো জায়গায় ক্লিক করুন অথবা গোলাপি পিনটি টেনে জোন এরিয়া সরান।'
+                        : 'Tip: Select a zone badge or card, then click anywhere on the map or drag its pink pin to reposition that zone.'}
+                    </p>
+                  </div>
+
+                  <div
+                    data-testid="admin-zone-inspector"
+                    className="lg:col-span-5 rounded-xl border border-neutral-200 bg-neutral-50/70 p-4 space-y-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#E21B70]">
+                          {lang === 'bn' ? 'সিলেক্টেড জোন প্রোপার্টি' : 'Editing Zone Properties'}
+                        </p>
+                        <h3 className="font-extrabold text-sm text-[#2E3138]">
+                          {editingZoneOverlay.zoneCode} —{' '}
+                          {lang === 'bn' ? editingZoneOverlay.zoneNameBn : editingZoneOverlay.zoneName}
+                        </h3>
+                      </div>
+                      <select
+                        aria-label="Select zone to edit on map"
+                        value={editingZoneOverlay.zoneCode}
+                        onChange={(e) => setEditingZoneCode(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white font-bold text-xs"
+                      >
+                        {adminZoneOverlays.map((z) => (
+                          <option key={z.zoneCode} value={z.zoneCode}>
+                            {z.zoneCode} — {z.zoneName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-semibold text-neutral-700 mb-1">
+                          {lang === 'bn' ? 'জোন নাম (English)' : 'Zone Name (EN)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={editingZoneOverlay.zoneName}
+                          onChange={(e) =>
+                            updateZoneMapArea(editingZoneOverlay.zoneCode, {
+                              name: e.target.value,
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-neutral-700 mb-1">
+                          {lang === 'bn' ? 'জোন নাম (বাংলা)' : 'Zone Name (BN)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={editingZoneOverlay.zoneNameBn}
+                          onChange={(e) =>
+                            updateZoneMapArea(editingZoneOverlay.zoneCode, {
+                              nameBn: e.target.value,
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-semibold text-neutral-700">
+                          {lang === 'bn' ? 'কাভারেজ রেডিয়াস' : 'Coverage Radius'}
+                        </label>
+                        <span className="font-extrabold text-[#E21B70] tabular-nums">
+                          {(editingZoneOverlay.radiusMeters / 1000).toFixed(1)} km ({editingZoneOverlay.radiusMeters} m)
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Zone coverage radius meters"
+                        min={500}
+                        max={8000}
+                        step={100}
+                        value={editingZoneOverlay.radiusMeters}
+                        onChange={(e) =>
+                          updateZoneMapArea(editingZoneOverlay.zoneCode, {
+                            radiusMeters: Number(e.target.value),
+                          })
+                        }
+                        className="w-full accent-[#E21B70]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block font-semibold text-neutral-700 mb-1">
+                          {lang === 'bn' ? 'ডেলিভারি ফি (৳)' : 'Delivery Fee (৳)'}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={500}
+                          value={editingZoneOverlay.deliveryFee}
+                          onChange={(e) =>
+                            updateZoneMapArea(editingZoneOverlay.zoneCode, {
+                              deliveryFee: Number(e.target.value) || 0,
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-bold tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-neutral-700 mb-1">
+                          {lang === 'bn' ? 'সেন্টার কোঅর্ডিনেট' : 'Center Coordinates'}
+                        </label>
+                        <div className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-[11px] font-mono-nums text-neutral-600 truncate">
+                          {editingZoneOverlay.lat.toFixed(4)}, {editingZoneOverlay.lng.toFixed(4)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-2 font-semibold text-neutral-700 cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        checked={editingZoneOverlay.isEnabled !== false}
+                        onChange={(e) =>
+                          updateZoneMapArea(editingZoneOverlay.zoneCode, {
+                            isEnabled: e.target.checked,
+                          })
+                        }
+                        className="accent-[#E21B70]"
+                      />
+                      <span>
+                        {lang === 'bn'
+                          ? 'কাস্টমার ও রাইডার ম্যাপে এই জোন চালু রাখুন'
+                          : 'Zone active & visible on customer & rider maps'}
+                      </span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-200">
+                      {DHAKA_ZONE_PRESETS.some((p) => p.code === editingZoneOverlay.zoneCode) ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const preset = DHAKA_ZONE_PRESETS.find(
+                              (p) => p.code === editingZoneOverlay.zoneCode
+                            );
+                            if (preset) {
+                              updateZoneMapArea(preset.code, {
+                                name: preset.name,
+                                nameBn: preset.nameBn,
+                                lat: preset.lat,
+                                lng: preset.lng,
+                                radiusMeters: preset.radiusMeters,
+                                deliveryFee: preset.defaultDeliveryFee,
+                                isEnabled: true,
+                              });
+                            }
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white hover:border-[#E21B70] text-[11px] font-semibold text-neutral-700 inline-flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>{lang === 'bn' ? 'ডিফল্ট রিসেট' : 'Reset Default'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={`admin-delete-zone-btn-${editingZoneOverlay.zoneCode}`}
+                          onClick={() => handleDeleteCustomZoneOnMap(editingZoneOverlay.zoneCode)}
+                          className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] font-semibold text-red-700 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>{lang === 'bn' ? 'কাস্টম জোন মুছুন' : 'Delete Custom Zone'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={savingZoneMap}
+                        onClick={handleSaveZoneMapConfig}
+                        className="px-4 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {savingZoneMap
+                          ? lang === 'bn'
+                            ? 'সংরক্ষণ হচ্ছে...'
+                            : 'Saving...'
+                          : lang === 'bn'
+                          ? 'জোন পরিবর্তন সেভ করুন'
+                          : 'Save Zone Changes'}
+                      </button>
+                    </div>
+
+                    {Object.values(deliveryFinancialConfig.restaurantZoneOverrides || {}).length > 0 && (
+                      <div className="pt-2 border-t border-neutral-200 text-[11px] text-neutral-600">
+                        <span className="font-bold text-[#2E3138]">
+                          {lang === 'bn' ? 'রেস্টুরেন্ট কাস্টম জোন:' : 'Restaurant Owner Custom Zones:'}
+                        </span>{' '}
+                        {Object.values(deliveryFinancialConfig.restaurantZoneOverrides || {})
+                          .map((ov) => `${ov.zoneName} (৳${ov.deliveryFee}, ${(ov.radiusMeters / 1000).toFixed(1)} km)`)
+                          .join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -6041,6 +6461,8 @@ export function AdminDashboard({
                       selected: r.id === selectedRider.id,
                     }))}
                     onSelectRiderPin={(id) => setSelectedRiderId(id)}
+                    riderZones={adminZoneOverlays}
+                    showRiderZones
                     interactive
                     heightClass="h-[250px]"
                     onSelectLocation={(c) => {

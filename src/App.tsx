@@ -39,6 +39,7 @@ import { AiHelpWidget } from './components/AiHelpWidget';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { CustomerDashboard } from './components/CustomerDashboard';
 import { DhakaMapPicker } from './components/DhakaMapPicker';
+import { NearbyRestaurantsMapSection } from './components/NearbyRestaurantsMapSection';
 import { OrderTrackingView } from './components/OrderTrackingView';
 import { RestaurantDetailView } from './components/RestaurantDetailView';
 import { RiderDashboard } from './components/RiderDashboard';
@@ -54,6 +55,7 @@ import {
   useRealtimeEvents,
 } from './lib/realtime';
 import {
+  buildDhakaZoneMapOverlays,
   buildMessengerUrl,
   buildRestaurantUnavailableMessage,
   buildWhatsAppSupportUrl,
@@ -2585,6 +2587,22 @@ function MarketplaceApp() {
                       >
                         {t(lang, 'partnerCta')}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          document
+                            .getElementById('nearby-restaurants-map')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                        className="px-4 py-2.5 rounded-lg border border-neutral-200 bg-white/95 hover:border-[#E21B70] text-[#2E3138] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-[#E21B70]" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'ম্যাপে রাইডার জোন ও রেস্টুরেন্ট'
+                            : 'Nearby Map & Zones'}
+                        </span>
+                      </button>
                     </div>
                   </div>
 
@@ -2706,6 +2724,30 @@ function MarketplaceApp() {
                   </div>
                 </section>
               )}
+
+              {/* Foodpanda-Style Nearby Restaurants & Dhaka Rider Zone Discovery Map */}
+              <NearbyRestaurantsMapSection
+                lang={lang}
+                mapsApiKey={mapsApiKey}
+                restaurants={restaurants}
+                selectedArea={selectedArea}
+                onChangeArea={setSelectedArea}
+                onUseGps={handleUseCurrentGps}
+                locatingGps={locatingGps}
+                onOpenLocationModal={() => {
+                  setLocationRouteOrigin({
+                    name: selectedArea.name,
+                    nameBn: selectedArea.nameBn,
+                    lat: selectedArea.lat,
+                    lng: selectedArea.lng,
+                  });
+                  setLocationModalTab('map');
+                  setLocationModalOpen(true);
+                }}
+                onOpenRestaurant={openRestaurant}
+                dhakaZoneCoverage={dhakaZoneCoverage}
+                deliveryFinancialConfig={deliveryFinancialConfig}
+              />
 
               {/* All Restaurants Grid — Clean Foodpanda Unboxed Typography Below Photo */}
               <section className="space-y-4">
@@ -3271,6 +3313,8 @@ function MarketplaceApp() {
                 }
                 pinType="user"
                 userName={user?.fullName}
+                riderZones={buildDhakaZoneMapOverlays(dhakaZoneCoverage, deliveryFinancialConfig)}
+                showRiderZones
                 interactive
                 enableInteractivePointRoute
                 showTraffic

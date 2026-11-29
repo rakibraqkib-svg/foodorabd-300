@@ -108,6 +108,13 @@ import {
   summarizeRiderWalletLedger,
   canRiderAcceptOrders,
   summarizeDhakaZoneRiderCoverage,
+  buildDhakaZoneMapOverlays,
+  findZoneAtCoordinates,
+  rankNearbyRestaurants,
+  deleteCustomZoneFromFinancialConfig,
+  resolveRiderAssignedZoneOverlay,
+  resolveRestaurantDeliveryZone,
+  buildRestaurantZoneMapOverlay,
 } from './marketplace-logic';
 import { DEFAULT_STOREFRONT_CONFIG, mergeStorefrontConfig } from './storefront-config';
 import { BANGLADESH_AREAS, BANGLADESH_SEARCH_PLACES, DHAKA_DELIVERY_ZONES } from './i18n';
@@ -2266,6 +2273,250 @@ test('summarizeRiderWalletLedger, canRiderAcceptOrders, and summarizeDhakaZoneRi
   assert.ok(emailSplit.html.includes('Pay Cash to Rider (Delivery Charge)'));
   assert.ok(emailSplit.text.includes('Cash to Rider (Delivery Charge): BDT 60'));
 });
+
+test('Dhaka Rider Zone map overlays support Admin map edits, custom zones, coordinate lookup, and nearby restaurant ranking', () => {
+  const editedCfg = mergeDeliveryFinancialConfig({
+    zoneFees: { 'ZONE 01': 75, 'ZONE 13': 90 },
+    zoneMapAreas: {
+      'ZONE 01': {
+        code: 'ZONE 01',
+        name: 'GULSHAN VIP',
+        nameBn: 'গুলশান ভিআইপি',
+        lat: 23.792,
+        lng: 90.417,
+        radiusMeters: 3100,
+        isEnabled: true,
+      },
+      'ZONE 13': {
+        code: 'ZONE 13',
+        name: 'BARIDHARA DOHS',
+        nameBn: 'বারিধারা ডিওএইচএস',
+        lat: 23.812,
+        lng: 90.413,
+        radiusMeters: 1800,
+        isEnabled: true,
+        isCustom: true,
+      },
+      'ZONE 12': {
+        code: 'ZONE 12',
+        name: 'KHILGAON',
+        nameBn: 'খিলগাঁও',
+        lat: 23.7506,
+        lng: 90.4242,
+        radiusMeters: 2050,
+        isEnabled: false,
+      },
+    },
+  });
+
+  const cov = summarizeDhakaZoneRiderCoverage(
+    [
+      { zone: 'ZONE 01 — GULSHAN VIP', status: 'approved', isAvailable: true },
+      { zone: 'ZONE 13 — BARIDHARA DOHS', status: 'approved', isAvailable: true },
+    ],
+    editedCfg
+  );
+  assert.equal(cov.length, 13);
+  const z13Cov = cov.find((z) => z.zoneCode === 'ZONE 13');
+  assert.equal(z13Cov?.onlineCount, 1);
+  assert.equal(z13Cov?.deliveryFee, 90);
+
+  const visibleOverlays = buildDhakaZoneMapOverlays(cov, editedCfg);
+  assert.equal(visibleOverlays.length, 12); // ZONE 12 disabled, ZONE 13 custom added
+  assert.equal(visibleOverlays.some((z) => z.zoneCode === 'ZONE 12'), false);
+  const z1Overlay = visibleOverlays.find((z) => z.zoneCode === 'ZONE 01');
+  assert.equal(z1Overlay?.zoneName, 'GULSHAN VIP');
+  assert.equal(z1Overlay?.radiusMeters, 3100);
+  assert.equal(z1Overlay?.deliveryFee, 75);
+
+  const allAdminOverlays = buildDhakaZoneMapOverlays(cov, editedCfg, { includeDisabled: true });
+  assert.equal(allAdminOverlays.length, 13);
+
+  const foundZone = findZoneAtCoordinates(23.7925, 90.4171, visibleOverlays);
+  assert.equal(foundZone?.zoneCode, 'ZONE 01');
+
+  const outsideZone = findZoneAtCoordinates(22.3569, 91.7832, visibleOverlays);
+  assert.equal(outsideZone, null);
+
+  const sampleRestaurants = [
+    {
+      id: 1,
+      name: "Sultan's Dine Gulshan",
+      nameBn: 'সুলতানস ডাইন গুলশান',
+      slug: 'sultans-dine-gulshan',
+      cuisine: 'Biriyani',
+      area: 'Gulshan 2',
+      lat: 23.7949,
+      lng: 90.4144,
+      deliveryTimeMin: 25,
+      deliveryFee: 60,
+      minOrder: 150,
+      rating: '4.8',
+      reviewCount: 220,
+      discountPct: 10,
+      isOpen: true,
+      deliveryMode: 'platform',
+    },
+    {
+      id: 2,
+      name: 'Kacchi Bhai Dhanmondi',
+      nameBn: 'কাচ্চি ভাই ধানমন্ডি',
+      slug: 'kacchi-bhai-dhanmondi',
+      cuisine: 'Biriyani',
+      area: 'Dhanmondi 27',
+      lat: 23.7518,
+      lng: 90.3712,
+      deliveryTimeMin: 30,
+      deliveryFee: 60,
+      minOrder: 150,
+      rating: '4.7',
+      reviewCount: 180,
+      discountPct: 0,
+      isOpen: true,
+      deliveryMode: 'platform',
+    },
+    {
+      id: 3,
+      name: 'Closed Cafe Gulshan',
+      nameBn: 'বন্ধ ক্যাফে',
+      slug: 'closed-cafe',
+      cuisine: 'Cafe',
+      area: 'Gulshan 2',
+      lat: 23.793,
+      lng: 90.416,
+      deliveryTimeMin: 20,
+      deliveryFee: 50,
+      minOrder: 100,
+      rating: '4.9',
+      reviewCount: 50,
+      discountPct: 0,
+      isOpen: false,
+      deliveryMode: 'platform',
+    },
+  ];
+
+  // From Gulshan center, open Gulshan restaurant ranks first inside 5 km, Dhanmondi is outside 5 km
+  const rankedGulshan = rankNearbyRestaurants(sampleRestaurants, 23.7925, 90.4171, {
+    radiusKm: 5,
+    zoneOverlays: visibleOverlays,
+    deliveryFinancialConfig: editedCfg,
+  });
+  assert.equal(rankedGulshan.activeUserZone?.zoneCode, 'ZONE 01');
+  assert.equal(rankedGulshan.items.length, 2); // Gulshan open + Gulshan closed (sorted open first)
+  assert.equal(rankedGulshan.items[0].restaurant.id, 1);
+  assert.equal(rankedGulshan.items[0].hasActiveRiderZone, true);
+  assert.equal(rankedGulshan.items[1].restaurant.id, 3);
+  assert.equal(rankedGulshan.nearestOutsideRadius.length, 1);
+  assert.equal(rankedGulshan.nearestOutsideRadius[0].restaurant.id, 2);
+
+  // Moving user pin to Dhanmondi puts Kacchi Bhai Dhanmondi first
+  const rankedDhanmondi = rankNearbyRestaurants(sampleRestaurants, 23.751, 90.372, {
+    radiusKm: 5,
+    zoneOverlays: visibleOverlays,
+    deliveryFinancialConfig: editedCfg,
+  });
+  assert.equal(rankedDhanmondi.items[0].restaurant.id, 2);
+});
+
+test('Restaurant owner custom zone overrides, rider assigned zone lookup, and custom zone deletion work across roles', () => {
+  const cfg = mergeDeliveryFinancialConfig({
+    zoneFees: { 'ZONE 01': 65, 'ZONE 13': 85 },
+    zoneMapAreas: {
+      'ZONE 13': {
+        code: 'ZONE 13',
+        name: 'BARIDHARA SPECIAL',
+        nameBn: 'বারিধারা স্পেশাল',
+        lat: 23.811,
+        lng: 90.414,
+        radiusMeters: 2000,
+        isEnabled: true,
+        isCustom: true,
+      },
+    },
+    restaurantZoneOverrides: {
+      '10': {
+        restaurantId: 10,
+        zoneName: 'Dhanmondi Express Zone',
+        zoneNameBn: 'ধানমন্ডি এক্সপ্রেস জোন',
+        lat: 23.7465,
+        lng: 90.3742,
+        radiusMeters: 3000,
+        deliveryFee: 45,
+        isEnabled: true,
+      },
+    },
+  });
+
+  // 1. Admin custom zone deletion removes ZONE 13 but protects preset ZONE 01
+  const afterDeleteCustom = deleteCustomZoneFromFinancialConfig(cfg, 'ZONE 13');
+  assert.equal(Boolean(afterDeleteCustom.zoneMapAreas?.['ZONE 13']), false);
+  const afterTryDeletePreset = deleteCustomZoneFromFinancialConfig(cfg, 'ZONE 01');
+  assert.equal(afterTryDeletePreset.zoneFees['ZONE 01'], 65);
+
+  // 2. Rider sees their exact assigned zone overlay
+  const cov = summarizeDhakaZoneRiderCoverage(
+    [{ zone: 'ZONE 13 — BARIDHARA SPECIAL', status: 'approved', isAvailable: true }],
+    cfg
+  );
+  const riderOverlay = resolveRiderAssignedZoneOverlay('ZONE 13 — BARIDHARA SPECIAL', cov, cfg);
+  assert.ok(riderOverlay);
+  assert.equal(riderOverlay.zoneCode, 'ZONE 13');
+  assert.equal(riderOverlay.zoneName, 'BARIDHARA SPECIAL');
+  assert.equal(riderOverlay.deliveryFee, 85);
+
+  // 3. Restaurant Owner custom delivery zone governs fee & coverage for own restaurant
+  const restFeeInside = calculateZoneDistanceDeliveryFee({
+    area: 'Dhanmondi 27',
+    distanceKm: 2.2,
+    restaurantId: 10,
+    config: cfg,
+  });
+  assert.equal(restFeeInside.pricingSource, 'restaurant_zone');
+  assert.equal(restFeeInside.deliveryFee, 45);
+
+  const restFeeOutside = calculateZoneDistanceDeliveryFee({
+    area: 'Dhanmondi 27',
+    distanceKm: 5.0,
+    restaurantId: 10,
+    config: cfg,
+  });
+  assert.equal(restFeeOutside.deliveryFee, 45 + 2 * 10);
+
+  const resolvedRest = resolveRestaurantDeliveryZone(
+    {
+      id: 10,
+      name: 'Kacchi Dine',
+      nameBn: 'কাচ্চি ডাইন',
+      area: 'Dhanmondi',
+      lat: 23.7465,
+      lng: 90.3742,
+      deliveryFee: 60,
+    },
+    23.748,
+    90.375,
+    cfg
+  );
+  assert.equal(resolvedRest.hasCustomZone, true);
+  assert.equal(resolvedRest.isWithinRestaurantZone, true);
+  assert.equal(resolvedRest.deliveryFee, 45);
+
+  const overlay = buildRestaurantZoneMapOverlay(
+    {
+      id: 10,
+      name: 'Kacchi Dine',
+      nameBn: 'কাচ্চি ডাইন',
+      area: 'Dhanmondi',
+      lat: 23.7465,
+      lng: 90.3742,
+      deliveryFee: 60,
+    },
+    cfg.restaurantZoneOverrides?.['10']
+  );
+  assert.equal(overlay.zoneCode, 'REST-10');
+  assert.equal(overlay.radiusMeters, 3000);
+});
+
+
 
 
 

@@ -4832,6 +4832,9 @@ export interface DhakaZonePresetMeta {
   nameBn: string;
   label: string;
   defaultDeliveryFee: number;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
   keywords: string[];
 }
 
@@ -4842,6 +4845,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'গুলশান',
     label: 'ZONE 01 — GULSHAN',
     defaultDeliveryFee: 60,
+    lat: 23.7885,
+    lng: 90.4158,
+    radiusMeters: 2000,
     keywords: ['gulshan', 'niketan', 'shahjadpur', 'গুলশান', 'নিকেতন', 'শাহজাদপুর', 'zone 01'],
   },
   {
@@ -4850,6 +4856,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'বনানী',
     label: 'ZONE 02 — BANANI',
     defaultDeliveryFee: 60,
+    lat: 23.7944,
+    lng: 90.4038,
+    radiusMeters: 1550,
     keywords: ['banani', 'kakoli', 'chairman bari', 'বনানী', 'কাকলী', 'zone 02'],
   },
   {
@@ -4858,6 +4867,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'ধানমন্ডি',
     label: 'ZONE 03 — DHANMONDI',
     defaultDeliveryFee: 60,
+    lat: 23.7465,
+    lng: 90.3742,
+    radiusMeters: 2000,
     keywords: ['dhanmondi', 'satmasjid', 'jigatola', 'kalabagan', 'ধানমন্ডি', 'জিগাতলা', 'কলাবাগান', 'zone 03'],
   },
   {
@@ -4866,6 +4878,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'মিরপুর',
     label: 'ZONE 04 — MIRPUR',
     defaultDeliveryFee: 60,
+    lat: 23.8105,
+    lng: 90.3642,
+    radiusMeters: 2600,
     keywords: ['mirpur', 'pallabi', 'kazipara', 'shewrapara', 'মিরপুর', 'পল্লবী', 'কাজীপাড়া', 'zone 04'],
   },
   {
@@ -4874,6 +4889,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'উত্তরা',
     label: 'ZONE 05 — UTTARA',
     defaultDeliveryFee: 65,
+    lat: 23.8685,
+    lng: 90.3995,
+    radiusMeters: 2600,
     keywords: ['uttara', 'rajlaxmi', 'jashimuddin', 'abdullahpur', 'উত্তরা', 'রাজলক্ষ্মী', 'zone 05'],
   },
   {
@@ -4882,6 +4900,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'মোহাম্মদপুর',
     label: 'ZONE 06 — MOHAMMADPUR',
     defaultDeliveryFee: 60,
+    lat: 23.7652,
+    lng: 90.3585,
+    radiusMeters: 2050,
     keywords: ['mohammadpur', 'town hall', 'bosila', 'adabor', 'shyamoli', 'মোহাম্মদপুর', 'আদাবর', 'শ্যামলী', 'zone 06'],
   },
   {
@@ -4890,6 +4911,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'বসুন্ধরা',
     label: 'ZONE 07 — BASHUNDHARA',
     defaultDeliveryFee: 65,
+    lat: 23.8165,
+    lng: 90.4332,
+    radiusMeters: 2400,
     keywords: ['bashundhara', 'jamuna future', 'kuril', 'vatara', 'বসুন্ধরা', 'কুড়িল', 'ভাটারা', 'zone 07'],
   },
   {
@@ -4898,6 +4922,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'বাড্ডা',
     label: 'ZONE 08 — BADDA',
     defaultDeliveryFee: 60,
+    lat: 23.7722,
+    lng: 90.4262,
+    radiusMeters: 2100,
     keywords: ['badda', 'merul', 'rampura', 'aftabnagar', 'বাড্ডা', 'রামপুরা', 'আফতাবনগর', 'zone 08'],
   },
   {
@@ -4906,6 +4933,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'মতিঝিল',
     label: 'ZONE 09 — MOTIJHEEL',
     defaultDeliveryFee: 60,
+    lat: 23.7305,
+    lng: 90.4192,
+    radiusMeters: 1850,
     keywords: ['motijheel', 'paltan', 'fakirapool', 'arambagh', 'kamalapur', 'মতিঝিল', 'পল্টন', 'কমলাপুর', 'zone 09'],
   },
   {
@@ -4914,6 +4944,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'পুরান ঢাকা',
     label: 'ZONE 10 — OLD DHAKA',
     defaultDeliveryFee: 60,
+    lat: 23.7162,
+    lng: 90.4028,
+    radiusMeters: 2200,
     keywords: ['old dhaka', 'chawkbazar', 'bangshal', 'lalbagh', 'wari', 'sutrapur', 'পুরান ঢাকা', 'চকবাজার', 'লালবাগ', 'ওয়ারী', 'zone 10'],
   },
   {
@@ -4922,6 +4955,9 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'তেজগাঁও / ফার্মগেট',
     label: 'ZONE 11 — TEJGAON / FARMGATE',
     defaultDeliveryFee: 55,
+    lat: 23.7558,
+    lng: 90.3924,
+    radiusMeters: 1750,
     keywords: ['tejgaon', 'farmgate', 'karwan', 'kawran', 'তেজগাঁও', 'ফার্মগেট', 'কারওয়ান', 'zone 11'],
   },
   {
@@ -4930,13 +4966,42 @@ export const DHAKA_ZONE_PRESETS: ReadonlyArray<DhakaZonePresetMeta> = [
     nameBn: 'খিলগাঁও',
     label: 'ZONE 12 — KHILGAON',
     defaultDeliveryFee: 60,
+    lat: 23.7506,
+    lng: 90.4242,
+    radiusMeters: 2050,
     keywords: ['khilgaon', 'taltola', 'malibagh', 'goran', 'খিলগাঁও', 'মালিবাগ', 'গোরান', 'zone 12'],
   },
 ];
 
+export interface ZoneMapAreaOverride {
+  code: string;
+  name: string;
+  nameBn: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  isEnabled: boolean;
+  isCustom?: boolean;
+  keywords?: string[];
+}
+
+export interface RestaurantZoneOverride {
+  restaurantId: number;
+  zoneName: string;
+  zoneNameBn: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  deliveryFee: number;
+  isEnabled: boolean;
+  updatedAt?: string;
+}
+
 export interface DeliveryFinancialConfig {
   paymentModel: 'online_food_cash_delivery';
   zoneFees: Record<string, number>;
+  zoneMapAreas?: Record<string, ZoneMapAreaOverride>;
+  restaurantZoneOverrides?: Record<string, RestaurantZoneOverride>;
   distancePricing: {
     enabled: boolean;
     baseDistanceKm: number;
@@ -4961,6 +5026,8 @@ export interface DeliveryFinancialConfig {
 export const DEFAULT_DELIVERY_FINANCIAL_CONFIG: DeliveryFinancialConfig = {
   paymentModel: 'online_food_cash_delivery',
   zoneFees: Object.fromEntries(DHAKA_ZONE_PRESETS.map((z) => [z.code, z.defaultDeliveryFee])),
+  zoneMapAreas: {},
+  restaurantZoneOverrides: {},
   distancePricing: {
     enabled: true,
     baseDistanceKm: 3,
@@ -4995,6 +5062,104 @@ export function mergeDeliveryFinancialConfig(
       mergedZoneFees[preset.code] = Math.round(val);
     }
   }
+
+  // Also sanitize persisted zoneMapAreas (built-in zone edits + custom map zones)
+  const rawZoneMapAreas = (input.zoneMapAreas || {}) as Record<string, unknown>;
+  const mergedZoneMapAreas: Record<string, ZoneMapAreaOverride> = {};
+  for (const [rawKey, rawVal] of Object.entries(rawZoneMapAreas)) {
+    if (!rawVal || typeof rawVal !== 'object') continue;
+    const obj = rawVal as Partial<ZoneMapAreaOverride>;
+    const code = String(obj.code || rawKey).trim().toUpperCase().slice(0, 24);
+    if (!code) continue;
+    const preset = DHAKA_ZONE_PRESETS.find((z) => z.code === code);
+    const lat = Number(obj.lat);
+    const lng = Number(obj.lng);
+    const radiusMeters = Number(obj.radiusMeters);
+    const cleanLat =
+      Number.isFinite(lat) && lat >= -90 && lat <= 90
+        ? Math.round(lat * 1e6) / 1e6
+        : preset?.lat ?? 23.7949;
+    const cleanLng =
+      Number.isFinite(lng) && lng >= -180 && lng <= 180
+        ? Math.round(lng * 1e6) / 1e6
+        : preset?.lng ?? 90.4144;
+    const cleanRadius =
+      Number.isFinite(radiusMeters) && radiusMeters >= 300 && radiusMeters <= 25000
+        ? Math.round(radiusMeters)
+        : preset?.radiusMeters ?? 2000;
+    const cleanName =
+      typeof obj.name === 'string' && obj.name.trim()
+        ? obj.name.trim().slice(0, 60)
+        : preset?.name || code;
+    const cleanNameBn =
+      typeof obj.nameBn === 'string' && obj.nameBn.trim()
+        ? obj.nameBn.trim().slice(0, 60)
+        : preset?.nameBn || cleanName;
+    const cleanKeywords = Array.isArray(obj.keywords)
+      ? obj.keywords.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean).slice(0, 15)
+      : preset?.keywords || [cleanName.toLowerCase(), code.toLowerCase()];
+
+    mergedZoneMapAreas[code] = {
+      code,
+      name: cleanName,
+      nameBn: cleanNameBn,
+      lat: cleanLat,
+      lng: cleanLng,
+      radiusMeters: cleanRadius,
+      isEnabled: typeof obj.isEnabled === 'boolean' ? obj.isEnabled : true,
+      isCustom: preset ? false : true,
+      keywords: cleanKeywords,
+    };
+
+    const customFeeVal = Number(rawZoneFees[code]);
+    if (Number.isFinite(customFeeVal) && customFeeVal >= 0 && customFeeVal <= 1000) {
+      mergedZoneFees[code] = Math.round(customFeeVal);
+    } else if (!preset && mergedZoneFees[code] === undefined) {
+      mergedZoneFees[code] = 60;
+    }
+  }
+
+  const rawRestOverrides = (input.restaurantZoneOverrides || {}) as Record<string, unknown>;
+  const mergedRestaurantZoneOverrides: Record<string, RestaurantZoneOverride> = {};
+  for (const [rawRestKey, rawOv] of Object.entries(rawRestOverrides)) {
+    if (!rawOv || typeof rawOv !== 'object') continue;
+    const ov = rawOv as Partial<RestaurantZoneOverride>;
+    const restId = Number(ov.restaurantId ?? rawRestKey);
+    if (!Number.isInteger(restId) || restId <= 0) continue;
+    const lat = Number(ov.lat);
+    const lng = Number(ov.lng);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      continue;
+    }
+    const radiusMeters = Number(ov.radiusMeters);
+    const feeVal = Number(ov.deliveryFee);
+    const cleanName =
+      typeof ov.zoneName === 'string' && ov.zoneName.trim()
+        ? ov.zoneName.trim().slice(0, 60)
+        : `Restaurant #${restId} Zone`;
+    const cleanNameBn =
+      typeof ov.zoneNameBn === 'string' && ov.zoneNameBn.trim()
+        ? ov.zoneNameBn.trim().slice(0, 60)
+        : cleanName;
+    mergedRestaurantZoneOverrides[String(restId)] = {
+      restaurantId: restId,
+      zoneName: cleanName,
+      zoneNameBn: cleanNameBn,
+      lat: Math.round(lat * 1e6) / 1e6,
+      lng: Math.round(lng * 1e6) / 1e6,
+      radiusMeters:
+        Number.isFinite(radiusMeters) && radiusMeters >= 300 && radiusMeters <= 15000
+          ? Math.round(radiusMeters)
+          : 2500,
+      deliveryFee:
+        Number.isFinite(feeVal) && feeVal >= 0 && feeVal <= 1000
+          ? Math.round(feeVal)
+          : 60,
+      isEnabled: typeof ov.isEnabled === 'boolean' ? ov.isEnabled : true,
+      updatedAt: typeof ov.updatedAt === 'string' ? ov.updatedAt : undefined,
+    };
+  }
+
   const dp = (input.distancePricing || {}) as Partial<DeliveryFinancialConfig['distancePricing']>;
   const re = (input.riderEarningRule || {}) as Partial<DeliveryFinancialConfig['riderEarningRule']>;
   const sr = (input.settlementRules || {}) as Partial<DeliveryFinancialConfig['settlementRules']>;
@@ -5010,6 +5175,8 @@ export function mergeDeliveryFinancialConfig(
   return {
     paymentModel: 'online_food_cash_delivery',
     zoneFees: mergedZoneFees,
+    zoneMapAreas: mergedZoneMapAreas,
+    restaurantZoneOverrides: mergedRestaurantZoneOverrides,
     distancePricing: {
       enabled: typeof dp.enabled === 'boolean' ? dp.enabled : DEFAULT_DELIVERY_FINANCIAL_CONFIG.distancePricing.enabled,
       baseDistanceKm:
@@ -5062,9 +5229,38 @@ export function mergeDeliveryFinancialConfig(
   };
 }
 
-export function matchDhakaDeliveryZone(areaOrZoneText?: string | null): DhakaZonePresetMeta | null {
+export function matchDhakaDeliveryZone(
+  areaOrZoneText?: string | null,
+  config?: DeliveryFinancialConfig | null
+): DhakaZonePresetMeta | null {
   const clean = String(areaOrZoneText || '').trim().toLowerCase();
   if (!clean) return null;
+
+  if (config?.zoneMapAreas) {
+    for (const ov of Object.values(config.zoneMapAreas)) {
+      const kws = ov.keywords || [ov.name.toLowerCase(), ov.code.toLowerCase()];
+      const label = `${ov.code} — ${ov.name}`.toLowerCase();
+      if (
+        clean === ov.code.toLowerCase() ||
+        clean === ov.name.toLowerCase() ||
+        clean === label ||
+        kws.some((kw) => clean.includes(kw))
+      ) {
+        return {
+          code: ov.code,
+          name: ov.name,
+          nameBn: ov.nameBn,
+          label: `${ov.code} — ${ov.name}`,
+          defaultDeliveryFee: config.zoneFees[ov.code] ?? 60,
+          lat: ov.lat,
+          lng: ov.lng,
+          radiusMeters: ov.radiusMeters,
+          keywords: kws,
+        };
+      }
+    }
+  }
+
   for (const preset of DHAKA_ZONE_PRESETS) {
     if (
       clean === preset.code.toLowerCase() ||
@@ -5082,22 +5278,49 @@ export function calculateZoneDistanceDeliveryFee(input: {
   area?: string | null;
   distanceKm?: number | null;
   fallbackFee?: number | null;
+  restaurantId?: number | null;
   config?: DeliveryFinancialConfig | null;
 }): {
   deliveryFee: number;
   zoneCode: string | null;
   zoneName: string | null;
-  pricingSource: 'zone_plus_distance' | 'distance_rule' | 'zone_base' | 'fallback';
+  pricingSource: 'restaurant_zone' | 'zone_plus_distance' | 'distance_rule' | 'zone_base' | 'fallback';
 } {
   const cfg = mergeDeliveryFinancialConfig(input.config);
-  const matchedZone = matchDhakaDeliveryZone(input.area);
-  const zoneBaseFee = matchedZone
-    ? cfg.zoneFees[matchedZone.code] ?? matchedZone.defaultDeliveryFee
-    : undefined;
+  const restOverride =
+    input.restaurantId && cfg.restaurantZoneOverrides
+      ? cfg.restaurantZoneOverrides[String(input.restaurantId)]
+      : undefined;
   const distKm =
     typeof input.distanceKm === 'number' && Number.isFinite(input.distanceKm) && input.distanceKm >= 0
       ? input.distanceKm
       : null;
+
+  if (restOverride && restOverride.isEnabled) {
+    const zoneRadiusKm = (restOverride.radiusMeters || 2500) / 1000;
+    if (distKm !== null && cfg.distancePricing.enabled && distKm > zoneRadiusKm) {
+      const extraKm = Math.max(0, distKm - zoneRadiusKm);
+      const rawFee = Math.round(restOverride.deliveryFee + extraKm * cfg.distancePricing.perKmFee);
+      const clamped = Math.max(cfg.distancePricing.minFee, Math.min(cfg.distancePricing.maxFee, rawFee));
+      return {
+        deliveryFee: clamped,
+        zoneCode: `REST-${restOverride.restaurantId}`,
+        zoneName: restOverride.zoneName,
+        pricingSource: 'restaurant_zone',
+      };
+    }
+    return {
+      deliveryFee: Math.max(0, Math.round(restOverride.deliveryFee)),
+      zoneCode: `REST-${restOverride.restaurantId}`,
+      zoneName: restOverride.zoneName,
+      pricingSource: 'restaurant_zone',
+    };
+  }
+
+  const matchedZone = matchDhakaDeliveryZone(input.area, cfg);
+  const zoneBaseFee = matchedZone
+    ? cfg.zoneFees[matchedZone.code] ?? matchedZone.defaultDeliveryFee
+    : undefined;
 
   const base = zoneBaseFee ?? cfg.distancePricing.baseFee ?? Math.max(0, Math.round(input.fallbackFee ?? 60));
 
@@ -5299,6 +5522,11 @@ export interface DhakaZoneRiderCoverageItem {
   suspendedCount: number;
   deliveryFee: number;
   hasActiveCoverage: boolean;
+  lat?: number;
+  lng?: number;
+  radiusMeters?: number;
+  isEnabled?: boolean;
+  isCustom?: boolean;
 }
 
 export function summarizeDhakaZoneRiderCoverage(
@@ -5310,17 +5538,60 @@ export function summarizeDhakaZoneRiderCoverage(
   config?: DeliveryFinancialConfig | null
 ): DhakaZoneRiderCoverageItem[] {
   const merged = mergeDeliveryFinancialConfig(config);
+  const baseDefs: Array<{
+    code: string;
+    name: string;
+    nameBn: string;
+    defaultDeliveryFee: number;
+    lat: number;
+    lng: number;
+    radiusMeters: number;
+    isEnabled: boolean;
+    isCustom: boolean;
+  }> = DHAKA_ZONE_PRESETS.map((preset) => {
+    const ov = merged.zoneMapAreas?.[preset.code];
+    return {
+      code: preset.code,
+      name: ov?.name || preset.name,
+      nameBn: ov?.nameBn || preset.nameBn,
+      defaultDeliveryFee: preset.defaultDeliveryFee,
+      lat: ov?.lat ?? preset.lat,
+      lng: ov?.lng ?? preset.lng,
+      radiusMeters: ov?.radiusMeters ?? preset.radiusMeters,
+      isEnabled: ov ? ov.isEnabled : true,
+      isCustom: false,
+    };
+  });
+
+  if (merged.zoneMapAreas) {
+    for (const ov of Object.values(merged.zoneMapAreas)) {
+      if (!DHAKA_ZONE_PRESETS.some((p) => p.code === ov.code)) {
+        baseDefs.push({
+          code: ov.code,
+          name: ov.name,
+          nameBn: ov.nameBn,
+          defaultDeliveryFee: merged.zoneFees[ov.code] ?? 60,
+          lat: ov.lat,
+          lng: ov.lng,
+          radiusMeters: ov.radiusMeters,
+          isEnabled: ov.isEnabled,
+          isCustom: true,
+        });
+      }
+    }
+  }
+
   const buckets = new Map<
     string,
     { approved: number; online: number; pending: number; suspended: number }
   >();
 
-  for (const preset of DHAKA_ZONE_PRESETS) {
-    buckets.set(preset.code, { approved: 0, online: 0, pending: 0, suspended: 0 });
+  for (const z of baseDefs) {
+    buckets.set(z.code, { approved: 0, online: 0, pending: 0, suspended: 0 });
   }
 
   for (const rider of ridersList) {
-    const matched = matchDhakaDeliveryZone(rider.zone);
+    const matched = matchDhakaDeliveryZone(rider.zone, merged);
     if (!matched) continue;
     const bucket = buckets.get(matched.code);
     if (!bucket) continue;
@@ -5335,21 +5606,398 @@ export function summarizeDhakaZoneRiderCoverage(
     }
   }
 
-  return DHAKA_ZONE_PRESETS.map((preset) => {
-    const bucket = buckets.get(preset.code) || { approved: 0, online: 0, pending: 0, suspended: 0 };
+  return baseDefs.map((def) => {
+    const bucket = buckets.get(def.code) || { approved: 0, online: 0, pending: 0, suspended: 0 };
     return {
-      zoneCode: preset.code,
-      zoneName: preset.name,
-      zoneNameBn: preset.nameBn,
-      zoneLabel: preset.label,
+      zoneCode: def.code,
+      zoneName: def.name,
+      zoneNameBn: def.nameBn,
+      zoneLabel: `${def.code} — ${def.name}`,
       approvedCount: bucket.approved,
       onlineCount: bucket.online,
       pendingCount: bucket.pending,
       suspendedCount: bucket.suspended,
-      deliveryFee: merged.zoneFees[preset.code] ?? preset.defaultDeliveryFee,
+      deliveryFee: merged.zoneFees[def.code] ?? def.defaultDeliveryFee,
       hasActiveCoverage: bucket.online > 0 || bucket.approved > 0,
+      lat: def.lat,
+      lng: def.lng,
+      radiusMeters: def.radiusMeters,
+      isEnabled: def.isEnabled,
+      isCustom: def.isCustom,
     };
   });
 }
+
+export interface DhakaZoneMapOverlayItem {
+  zoneCode: string;
+  zoneName: string;
+  zoneNameBn: string;
+  zoneLabel: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  deliveryFee: number;
+  approvedCount: number;
+  onlineCount: number;
+  pendingCount: number;
+  hasActiveCoverage: boolean;
+  isEnabled: boolean;
+  isCustom?: boolean;
+}
+
+export function buildDhakaZoneMapOverlays(
+  zoneCoverage?: ReadonlyArray<DhakaZoneRiderCoverageItem> | null,
+  financialConfig?: DeliveryFinancialConfig | null,
+  options?: { includeDisabled?: boolean }
+): DhakaZoneMapOverlayItem[] {
+  const merged = mergeDeliveryFinancialConfig(financialConfig);
+  const covMap = new Map<string, DhakaZoneRiderCoverageItem>();
+  for (const c of zoneCoverage || []) {
+    covMap.set(c.zoneCode, c);
+  }
+
+  const allItems: DhakaZoneMapOverlayItem[] = DHAKA_ZONE_PRESETS.map((preset) => {
+    const ov = merged.zoneMapAreas?.[preset.code];
+    const cov = covMap.get(preset.code);
+    const name = ov?.name || cov?.zoneName || preset.name;
+    const nameBn = ov?.nameBn || cov?.zoneNameBn || preset.nameBn;
+    return {
+      zoneCode: preset.code,
+      zoneName: name,
+      zoneNameBn: nameBn,
+      zoneLabel: `${preset.code} — ${name}`,
+      lat: ov?.lat ?? cov?.lat ?? preset.lat,
+      lng: ov?.lng ?? cov?.lng ?? preset.lng,
+      radiusMeters: ov?.radiusMeters ?? cov?.radiusMeters ?? preset.radiusMeters,
+      deliveryFee: merged.zoneFees[preset.code] ?? cov?.deliveryFee ?? preset.defaultDeliveryFee,
+      approvedCount: cov?.approvedCount ?? 0,
+      onlineCount: cov?.onlineCount ?? 0,
+      pendingCount: cov?.pendingCount ?? 0,
+      hasActiveCoverage: cov?.hasActiveCoverage ?? false,
+      isEnabled: ov ? ov.isEnabled : cov?.isEnabled ?? true,
+      isCustom: false,
+    };
+  });
+
+  if (merged.zoneMapAreas) {
+    for (const ov of Object.values(merged.zoneMapAreas)) {
+      if (DHAKA_ZONE_PRESETS.some((p) => p.code === ov.code)) continue;
+      const cov = covMap.get(ov.code);
+      allItems.push({
+        zoneCode: ov.code,
+        zoneName: ov.name,
+        zoneNameBn: ov.nameBn,
+        zoneLabel: `${ov.code} — ${ov.name}`,
+        lat: ov.lat,
+        lng: ov.lng,
+        radiusMeters: ov.radiusMeters,
+        deliveryFee: merged.zoneFees[ov.code] ?? cov?.deliveryFee ?? 60,
+        approvedCount: cov?.approvedCount ?? 0,
+        onlineCount: cov?.onlineCount ?? 0,
+        pendingCount: cov?.pendingCount ?? 0,
+        hasActiveCoverage: cov?.hasActiveCoverage ?? false,
+        isEnabled: ov.isEnabled,
+        isCustom: true,
+      });
+    }
+  }
+
+  return options?.includeDisabled ? allItems : allItems.filter((item) => item.isEnabled !== false);
+}
+
+export function findZoneAtCoordinates<
+  T extends { lat: number; lng: number; radiusMeters: number; isEnabled?: boolean }
+>(lat: number, lng: number, zones: ReadonlyArray<T>): T | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !zones || zones.length === 0) {
+    return null;
+  }
+  let best: T | null = null;
+  let bestDistKm = Infinity;
+  for (const z of zones) {
+    if (z.isEnabled === false) continue;
+    const distKm = haversineDistanceKm(lat, lng, z.lat, z.lng);
+    const radiusKm = (z.radiusMeters || 2000) / 1000;
+    if (distKm <= radiusKm && distKm < bestDistKm) {
+      bestDistKm = distKm;
+      best = z;
+    }
+  }
+  return best;
+}
+
+export function deleteCustomZoneFromFinancialConfig(
+  config: DeliveryFinancialConfig | null | undefined,
+  zoneCode: string
+): DeliveryFinancialConfig {
+  const merged = mergeDeliveryFinancialConfig(config);
+  const cleanCode = String(zoneCode || '').trim().toUpperCase();
+  if (!cleanCode || DHAKA_ZONE_PRESETS.some((p) => p.code === cleanCode)) {
+    return merged;
+  }
+  const nextZoneFees = { ...merged.zoneFees };
+  delete nextZoneFees[cleanCode];
+  const nextZoneMapAreas = { ...(merged.zoneMapAreas || {}) };
+  delete nextZoneMapAreas[cleanCode];
+  return {
+    ...merged,
+    zoneFees: nextZoneFees,
+    zoneMapAreas: nextZoneMapAreas,
+  };
+}
+
+export function resolveRiderAssignedZoneOverlay(
+  riderZone?: string | null,
+  zoneCoverage?: ReadonlyArray<DhakaZoneRiderCoverageItem> | null,
+  financialConfig?: DeliveryFinancialConfig | null
+): DhakaZoneMapOverlayItem | null {
+  const overlays = buildDhakaZoneMapOverlays(zoneCoverage, financialConfig, {
+    includeDisabled: true,
+  });
+  const matched = matchDhakaDeliveryZone(riderZone, financialConfig);
+  if (matched) {
+    return overlays.find((o) => o.zoneCode === matched.code) || null;
+  }
+  return null;
+}
+
+export interface ResolvedRestaurantDeliveryZone {
+  hasCustomZone: boolean;
+  isEnabled: boolean;
+  zoneCode: string;
+  zoneName: string;
+  zoneNameBn: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  deliveryFee: number;
+  distanceToZoneCenterKm: number;
+  isWithinRestaurantZone: boolean;
+}
+
+export function resolveRestaurantDeliveryZone(
+  restaurant: Pick<NearbyRestaurantCandidate, 'id' | 'name' | 'nameBn' | 'area' | 'lat' | 'lng' | 'deliveryFee'>,
+  userLat: number,
+  userLng: number,
+  financialConfig?: DeliveryFinancialConfig | null
+): ResolvedRestaurantDeliveryZone {
+  const merged = mergeDeliveryFinancialConfig(financialConfig);
+  const override = merged.restaurantZoneOverrides?.[String(restaurant.id)];
+  const lat = override?.lat ?? Number(restaurant.lat) ?? 23.7949;
+  const lng = override?.lng ?? Number(restaurant.lng) ?? 90.4144;
+  const radiusMeters = override?.radiusMeters ?? 2500;
+  const distKm =
+    Number.isFinite(userLat) && Number.isFinite(userLng) && Number.isFinite(lat) && Number.isFinite(lng)
+      ? haversineDistanceKm(userLat, userLng, lat, lng)
+      : 999;
+
+  return {
+    hasCustomZone: Boolean(override && override.isEnabled),
+    isEnabled: override ? override.isEnabled : false,
+    zoneCode: `REST-${restaurant.id}`,
+    zoneName: override?.zoneName || `${restaurant.area || restaurant.name} Zone`,
+    zoneNameBn: override?.zoneNameBn || override?.zoneName || `${restaurant.area || restaurant.nameBn} জোন`,
+    lat,
+    lng,
+    radiusMeters,
+    deliveryFee: override?.deliveryFee ?? Number(restaurant.deliveryFee ?? 60),
+    distanceToZoneCenterKm: distKm,
+    isWithinRestaurantZone: distKm <= radiusMeters / 1000,
+  };
+}
+
+export function buildRestaurantZoneMapOverlay(
+  restaurant: Pick<NearbyRestaurantCandidate, 'id' | 'name' | 'nameBn' | 'area' | 'lat' | 'lng' | 'deliveryFee'>,
+  override?: Partial<RestaurantZoneOverride> | null
+): DhakaZoneMapOverlayItem {
+  const lat =
+    typeof override?.lat === 'number' && Number.isFinite(override.lat)
+      ? override.lat
+      : Number(restaurant.lat) || 23.7949;
+  const lng =
+    typeof override?.lng === 'number' && Number.isFinite(override.lng)
+      ? override.lng
+      : Number(restaurant.lng) || 90.4144;
+  const radiusMeters =
+    typeof override?.radiusMeters === 'number' && Number.isFinite(override.radiusMeters)
+      ? Math.max(300, Math.min(15000, Math.round(override.radiusMeters)))
+      : 2500;
+  const zoneName =
+    typeof override?.zoneName === 'string' && override.zoneName.trim()
+      ? override.zoneName.trim()
+      : `${restaurant.area || restaurant.name} Delivery Zone`;
+  const zoneNameBn =
+    typeof override?.zoneNameBn === 'string' && override.zoneNameBn.trim()
+      ? override.zoneNameBn.trim()
+      : zoneName;
+  const deliveryFee =
+    typeof override?.deliveryFee === 'number' && Number.isFinite(override.deliveryFee)
+      ? Math.max(0, Math.round(override.deliveryFee))
+      : Math.max(0, Math.round(Number(restaurant.deliveryFee) || 60));
+  const isEnabled = typeof override?.isEnabled === 'boolean' ? override.isEnabled : true;
+
+  return {
+    zoneCode: `REST-${restaurant.id}`,
+    zoneName,
+    zoneNameBn,
+    zoneLabel: `${restaurant.name} — ${zoneName}`,
+    lat,
+    lng,
+    radiusMeters,
+    deliveryFee,
+    approvedCount: 1,
+    onlineCount: isEnabled ? 1 : 0,
+    pendingCount: 0,
+    hasActiveCoverage: isEnabled,
+    isEnabled,
+    isCustom: true,
+  };
+}
+
+export interface NearbyRestaurantCandidate {
+  id: number;
+  name: string;
+  nameBn: string;
+  slug: string;
+  cuisine: string;
+  area: string;
+  lat: number;
+  lng: number;
+  deliveryTimeMin: number;
+  deliveryFee: number;
+  minOrder: number;
+  rating: string | number;
+  reviewCount: number;
+  discountPct: number;
+  isOpen: boolean;
+  deliveryMode: DeliveryMode | string;
+}
+
+export interface NearbyRankedRestaurant<T extends NearbyRestaurantCandidate = NearbyRestaurantCandidate> {
+  restaurant: T;
+  distanceKm: number;
+  estimatedMinutes: number;
+  estimatedDeliveryFee: number;
+  zoneCode: string | null;
+  zoneName: string | null;
+  zoneNameBn: string | null;
+  hasActiveRiderZone: boolean;
+  zoneOnlineRiders: number;
+  zoneApprovedRiders: number;
+  isWithinRadius: boolean;
+  hasCustomRestaurantZone: boolean;
+  isWithinRestaurantZone: boolean;
+  restaurantZoneOverlay: DhakaZoneMapOverlayItem | null;
+}
+
+export function rankNearbyRestaurants<T extends NearbyRestaurantCandidate>(
+  restaurants: ReadonlyArray<T>,
+  userLat: number,
+  userLng: number,
+  options?: {
+    radiusKm?: number | null;
+    onlyOpen?: boolean;
+    searchQuery?: string;
+    zoneOverlays?: ReadonlyArray<DhakaZoneMapOverlayItem> | null;
+    deliveryFinancialConfig?: DeliveryFinancialConfig | null;
+  }
+): {
+  items: NearbyRankedRestaurant<T>[];
+  nearestOutsideRadius: NearbyRankedRestaurant<T>[];
+  totalMatchingFilters: number;
+  activeUserZone: DhakaZoneMapOverlayItem | null;
+} {
+  const overlays = options?.zoneOverlays || buildDhakaZoneMapOverlays(null, options?.deliveryFinancialConfig);
+  const activeUserZone = findZoneAtCoordinates(userLat, userLng, overlays);
+  const q = String(options?.searchQuery || '').trim().toLowerCase();
+  const radiusLimit =
+    typeof options?.radiusKm === 'number' && Number.isFinite(options.radiusKm) && options.radiusKm > 0
+      ? options.radiusKm
+      : null;
+
+  const enriched: NearbyRankedRestaurant<T>[] = [];
+  for (const r of restaurants) {
+    if (options?.onlyOpen && !r.isOpen) continue;
+    if (q) {
+      const hay = `${r.name} ${r.nameBn} ${r.cuisine} ${r.area}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    const rLat = Number(r.lat);
+    const rLng = Number(r.lng);
+    const distanceKm =
+      Number.isFinite(rLat) && Number.isFinite(rLng)
+        ? haversineDistanceKm(userLat, userLng, rLat, rLng)
+        : 999;
+
+    const travelMins = Math.round(12 + distanceKm * 5.2);
+    const estimatedMinutes = Math.max(12, Math.max(Number(r.deliveryTimeMin) || 20, travelMins));
+
+    const areaZone = matchDhakaDeliveryZone(r.area, options?.deliveryFinancialConfig);
+    const coordZone =
+      Number.isFinite(rLat) && Number.isFinite(rLng)
+        ? findZoneAtCoordinates(rLat, rLng, overlays)
+        : null;
+    const matchedOverlay =
+      (areaZone && overlays.find((o) => o.zoneCode === areaZone.code)) || coordZone || null;
+
+    const resolvedRestZone = resolveRestaurantDeliveryZone(
+      r,
+      userLat,
+      userLng,
+      options?.deliveryFinancialConfig
+    );
+    const customOverride =
+      options?.deliveryFinancialConfig?.restaurantZoneOverrides?.[String(r.id)] || null;
+    const restaurantZoneOverlay =
+      customOverride && customOverride.isEnabled
+        ? buildRestaurantZoneMapOverlay(r, customOverride)
+        : null;
+
+    const feeCalc = calculateZoneDistanceDeliveryFee({
+      area: matchedOverlay?.zoneName || r.area,
+      distanceKm,
+      fallbackFee: r.deliveryFee,
+      restaurantId: r.id,
+      config: options?.deliveryFinancialConfig,
+    });
+
+    enriched.push({
+      restaurant: r,
+      distanceKm,
+      estimatedMinutes,
+      estimatedDeliveryFee: feeCalc.deliveryFee,
+      zoneCode: matchedOverlay?.zoneCode || feeCalc.zoneCode,
+      zoneName: resolvedRestZone.hasCustomZone
+        ? resolvedRestZone.zoneName
+        : matchedOverlay?.zoneName || feeCalc.zoneName,
+      zoneNameBn: resolvedRestZone.hasCustomZone
+        ? resolvedRestZone.zoneNameBn
+        : matchedOverlay?.zoneNameBn || null,
+      hasActiveRiderZone: Boolean(matchedOverlay?.hasActiveCoverage),
+      zoneOnlineRiders: matchedOverlay?.onlineCount ?? 0,
+      zoneApprovedRiders: matchedOverlay?.approvedCount ?? 0,
+      isWithinRadius: radiusLimit === null || distanceKm <= radiusLimit,
+      hasCustomRestaurantZone: resolvedRestZone.hasCustomZone,
+      isWithinRestaurantZone: resolvedRestZone.isWithinRestaurantZone,
+      restaurantZoneOverlay,
+    });
+  }
+
+  enriched.sort((a, b) => {
+    if (a.restaurant.isOpen !== b.restaurant.isOpen) return a.restaurant.isOpen ? -1 : 1;
+    if (Math.abs(a.distanceKm - b.distanceKm) > 0.05) return a.distanceKm - b.distanceKm;
+    return Number(b.restaurant.rating) - Number(a.restaurant.rating);
+  });
+
+  const within = enriched.filter((e) => e.isWithinRadius);
+  const outside = radiusLimit === null ? [] : enriched.filter((e) => !e.isWithinRadius).slice(0, 6);
+
+  return {
+    items: within,
+    nearestOutsideRadius: outside,
+    totalMatchingFilters: enriched.length,
+    activeUserZone,
+  };
+}
+
 
 

@@ -498,8 +498,10 @@ var createPool = () => {
         connectionString,
         ssl: connectionString.includes("localhost") || connectionString.includes("127.0.0.1") ? void 0 : { rejectUnauthorized: false },
         max: isVercel ? 5 : 10,
-        idleTimeoutMillis: isVercel ? 15e3 : 3e4,
-        connectionTimeoutMillis: 15e3
+        idleTimeoutMillis: isVercel ? 12e3 : 15e3,
+        connectionTimeoutMillis: 15e3,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 1e4
       });
     } else if (process.env.SQL_HOST) {
       global._postgresPool = new Pool({
@@ -508,7 +510,10 @@ var createPool = () => {
         password: process.env.SQL_PASSWORD,
         database: process.env.SQL_DB_NAME,
         max: 10,
-        connectionTimeoutMillis: 15e3
+        idleTimeoutMillis: 15e3,
+        connectionTimeoutMillis: 15e3,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 1e4
       });
     } else {
       global._postgresPool = new Pool({
@@ -518,7 +523,7 @@ var createPool = () => {
       });
     }
     global._postgresPool.on("error", (err) => {
-      if (err.message && (err.message.includes("Connection terminated unexpectedly") || err.message.includes("terminating connection"))) {
+      if (err.message && (err.message.includes("Connection terminated unexpectedly") || err.message.includes("Connection ended unexpectedly") || err.message.includes("terminating connection"))) {
         return;
       }
       console.error("Unexpected error on idle SQL pool client:", err);
@@ -530,11 +535,12 @@ var pool = createPool();
 var db = drizzle(pool, { schema: schema_exports });
 function isTransientDbError(err) {
   const collectMsg = (val, depth = 0) => {
-    if (!val || depth > 3) return "";
+    if (!val || depth > 4) return "";
     if (typeof val === "string") return val;
     if (val instanceof Error) {
       const code = val.code || "";
-      return `${val.message} ${code} ${collectMsg(val.cause, depth + 1)}`;
+      const sub = Array.isArray(val.errors) ? val.errors.map((inner) => collectMsg(inner, depth + 1)).join(" ") : "";
+      return `${val.message} ${code} ${sub} ${collectMsg(val.cause, depth + 1)}`;
     }
     if (typeof val === "object") {
       const obj = val;
@@ -543,7 +549,7 @@ function isTransientDbError(err) {
     return String(val);
   };
   const msg = collectMsg(err).toUpperCase();
-  return msg.includes("ENOENT") || msg.includes("ECONNREFUSED") || msg.includes("ECONNRESET") || msg.includes("ETIMEDOUT") || msg.includes("EPIPE") || msg.includes("57P01") || msg.includes("CONNECTION TERMINATED UNEXPECTEDLY") || msg.includes("THE DATABASE SYSTEM IS STARTING UP");
+  return msg.includes("ENOENT") || msg.includes("ECONNREFUSED") || msg.includes("ECONNRESET") || msg.includes("ETIMEDOUT") || msg.includes("EPIPE") || msg.includes("SOCKET HANG UP") || msg.includes("57P01") || msg.includes("57P03") || msg.includes("08000") || msg.includes("08003") || msg.includes("08006") || msg.includes("CONNECTION TERMINATED UNEXPECTEDLY") || msg.includes("CONNECTION ENDED UNEXPECTEDLY") || msg.includes("CONNECTION CLOSED") || msg.includes("CLIENT HAS ENCOUNTERED A CONNECTION ERROR") || msg.includes("THE DATABASE SYSTEM IS STARTING UP");
 }
 async function withDbRetry(fn, maxAttempts = 4) {
   let lastErr;
@@ -4531,6 +4537,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u0997\u09C1\u09B2\u09B6\u09BE\u09A8",
     label: "ZONE 01 \u2014 GULSHAN",
     defaultDeliveryFee: 60,
+    lat: 23.7885,
+    lng: 90.4158,
+    radiusMeters: 2e3,
     keywords: ["gulshan", "niketan", "shahjadpur", "\u0997\u09C1\u09B2\u09B6\u09BE\u09A8", "\u09A8\u09BF\u0995\u09C7\u09A4\u09A8", "\u09B6\u09BE\u09B9\u099C\u09BE\u09A6\u09AA\u09C1\u09B0", "zone 01"]
   },
   {
@@ -4539,6 +4548,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u09AC\u09A8\u09BE\u09A8\u09C0",
     label: "ZONE 02 \u2014 BANANI",
     defaultDeliveryFee: 60,
+    lat: 23.7944,
+    lng: 90.4038,
+    radiusMeters: 1550,
     keywords: ["banani", "kakoli", "chairman bari", "\u09AC\u09A8\u09BE\u09A8\u09C0", "\u0995\u09BE\u0995\u09B2\u09C0", "zone 02"]
   },
   {
@@ -4547,6 +4559,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF",
     label: "ZONE 03 \u2014 DHANMONDI",
     defaultDeliveryFee: 60,
+    lat: 23.7465,
+    lng: 90.3742,
+    radiusMeters: 2e3,
     keywords: ["dhanmondi", "satmasjid", "jigatola", "kalabagan", "\u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF", "\u099C\u09BF\u0997\u09BE\u09A4\u09B2\u09BE", "\u0995\u09B2\u09BE\u09AC\u09BE\u0997\u09BE\u09A8", "zone 03"]
   },
   {
@@ -4555,6 +4570,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u09AE\u09BF\u09B0\u09AA\u09C1\u09B0",
     label: "ZONE 04 \u2014 MIRPUR",
     defaultDeliveryFee: 60,
+    lat: 23.8105,
+    lng: 90.3642,
+    radiusMeters: 2600,
     keywords: ["mirpur", "pallabi", "kazipara", "shewrapara", "\u09AE\u09BF\u09B0\u09AA\u09C1\u09B0", "\u09AA\u09B2\u09CD\u09B2\u09AC\u09C0", "\u0995\u09BE\u099C\u09C0\u09AA\u09BE\u09DC\u09BE", "zone 04"]
   },
   {
@@ -4563,6 +4581,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u0989\u09A4\u09CD\u09A4\u09B0\u09BE",
     label: "ZONE 05 \u2014 UTTARA",
     defaultDeliveryFee: 65,
+    lat: 23.8685,
+    lng: 90.3995,
+    radiusMeters: 2600,
     keywords: ["uttara", "rajlaxmi", "jashimuddin", "abdullahpur", "\u0989\u09A4\u09CD\u09A4\u09B0\u09BE", "\u09B0\u09BE\u099C\u09B2\u0995\u09CD\u09B7\u09CD\u09AE\u09C0", "zone 05"]
   },
   {
@@ -4571,6 +4592,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u09AE\u09CB\u09B9\u09BE\u09AE\u09CD\u09AE\u09A6\u09AA\u09C1\u09B0",
     label: "ZONE 06 \u2014 MOHAMMADPUR",
     defaultDeliveryFee: 60,
+    lat: 23.7652,
+    lng: 90.3585,
+    radiusMeters: 2050,
     keywords: ["mohammadpur", "town hall", "bosila", "adabor", "shyamoli", "\u09AE\u09CB\u09B9\u09BE\u09AE\u09CD\u09AE\u09A6\u09AA\u09C1\u09B0", "\u0986\u09A6\u09BE\u09AC\u09B0", "\u09B6\u09CD\u09AF\u09BE\u09AE\u09B2\u09C0", "zone 06"]
   },
   {
@@ -4579,6 +4603,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE",
     label: "ZONE 07 \u2014 BASHUNDHARA",
     defaultDeliveryFee: 65,
+    lat: 23.8165,
+    lng: 90.4332,
+    radiusMeters: 2400,
     keywords: ["bashundhara", "jamuna future", "kuril", "vatara", "\u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE", "\u0995\u09C1\u09DC\u09BF\u09B2", "\u09AD\u09BE\u099F\u09BE\u09B0\u09BE", "zone 07"]
   },
   {
@@ -4587,6 +4614,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u09AC\u09BE\u09A1\u09CD\u09A1\u09BE",
     label: "ZONE 08 \u2014 BADDA",
     defaultDeliveryFee: 60,
+    lat: 23.7722,
+    lng: 90.4262,
+    radiusMeters: 2100,
     keywords: ["badda", "merul", "rampura", "aftabnagar", "\u09AC\u09BE\u09A1\u09CD\u09A1\u09BE", "\u09B0\u09BE\u09AE\u09AA\u09C1\u09B0\u09BE", "\u0986\u09AB\u09A4\u09BE\u09AC\u09A8\u0997\u09B0", "zone 08"]
   },
   {
@@ -4595,6 +4625,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u09AE\u09A4\u09BF\u099D\u09BF\u09B2",
     label: "ZONE 09 \u2014 MOTIJHEEL",
     defaultDeliveryFee: 60,
+    lat: 23.7305,
+    lng: 90.4192,
+    radiusMeters: 1850,
     keywords: ["motijheel", "paltan", "fakirapool", "arambagh", "kamalapur", "\u09AE\u09A4\u09BF\u099D\u09BF\u09B2", "\u09AA\u09B2\u09CD\u099F\u09A8", "\u0995\u09AE\u09B2\u09BE\u09AA\u09C1\u09B0", "zone 09"]
   },
   {
@@ -4603,6 +4636,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u09AA\u09C1\u09B0\u09BE\u09A8 \u09A2\u09BE\u0995\u09BE",
     label: "ZONE 10 \u2014 OLD DHAKA",
     defaultDeliveryFee: 60,
+    lat: 23.7162,
+    lng: 90.4028,
+    radiusMeters: 2200,
     keywords: ["old dhaka", "chawkbazar", "bangshal", "lalbagh", "wari", "sutrapur", "\u09AA\u09C1\u09B0\u09BE\u09A8 \u09A2\u09BE\u0995\u09BE", "\u099A\u0995\u09AC\u09BE\u099C\u09BE\u09B0", "\u09B2\u09BE\u09B2\u09AC\u09BE\u0997", "\u0993\u09DF\u09BE\u09B0\u09C0", "zone 10"]
   },
   {
@@ -4611,6 +4647,9 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u09A4\u09C7\u099C\u0997\u09BE\u0981\u0993 / \u09AB\u09BE\u09B0\u09CD\u09AE\u0997\u09C7\u099F",
     label: "ZONE 11 \u2014 TEJGAON / FARMGATE",
     defaultDeliveryFee: 55,
+    lat: 23.7558,
+    lng: 90.3924,
+    radiusMeters: 1750,
     keywords: ["tejgaon", "farmgate", "karwan", "kawran", "\u09A4\u09C7\u099C\u0997\u09BE\u0981\u0993", "\u09AB\u09BE\u09B0\u09CD\u09AE\u0997\u09C7\u099F", "\u0995\u09BE\u09B0\u0993\u09DF\u09BE\u09A8", "zone 11"]
   },
   {
@@ -4619,12 +4658,17 @@ var DHAKA_ZONE_PRESETS = [
     nameBn: "\u0996\u09BF\u09B2\u0997\u09BE\u0981\u0993",
     label: "ZONE 12 \u2014 KHILGAON",
     defaultDeliveryFee: 60,
+    lat: 23.7506,
+    lng: 90.4242,
+    radiusMeters: 2050,
     keywords: ["khilgaon", "taltola", "malibagh", "goran", "\u0996\u09BF\u09B2\u0997\u09BE\u0981\u0993", "\u09AE\u09BE\u09B2\u09BF\u09AC\u09BE\u0997", "\u0997\u09CB\u09B0\u09BE\u09A8", "zone 12"]
   }
 ];
 var DEFAULT_DELIVERY_FINANCIAL_CONFIG = {
   paymentModel: "online_food_cash_delivery",
   zoneFees: Object.fromEntries(DHAKA_ZONE_PRESETS.map((z2) => [z2.code, z2.defaultDeliveryFee])),
+  zoneMapAreas: {},
+  restaurantZoneOverrides: {},
   distancePricing: {
     enabled: true,
     baseDistanceKm: 3,
@@ -4656,6 +4700,69 @@ function mergeDeliveryFinancialConfig(raw) {
       mergedZoneFees[preset.code] = Math.round(val);
     }
   }
+  const rawZoneMapAreas = input.zoneMapAreas || {};
+  const mergedZoneMapAreas = {};
+  for (const [rawKey, rawVal2] of Object.entries(rawZoneMapAreas)) {
+    if (!rawVal2 || typeof rawVal2 !== "object") continue;
+    const obj = rawVal2;
+    const code = String(obj.code || rawKey).trim().toUpperCase().slice(0, 24);
+    if (!code) continue;
+    const preset = DHAKA_ZONE_PRESETS.find((z2) => z2.code === code);
+    const lat = Number(obj.lat);
+    const lng = Number(obj.lng);
+    const radiusMeters = Number(obj.radiusMeters);
+    const cleanLat = Number.isFinite(lat) && lat >= -90 && lat <= 90 ? Math.round(lat * 1e6) / 1e6 : preset?.lat ?? 23.7949;
+    const cleanLng = Number.isFinite(lng) && lng >= -180 && lng <= 180 ? Math.round(lng * 1e6) / 1e6 : preset?.lng ?? 90.4144;
+    const cleanRadius = Number.isFinite(radiusMeters) && radiusMeters >= 300 && radiusMeters <= 25e3 ? Math.round(radiusMeters) : preset?.radiusMeters ?? 2e3;
+    const cleanName = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim().slice(0, 60) : preset?.name || code;
+    const cleanNameBn = typeof obj.nameBn === "string" && obj.nameBn.trim() ? obj.nameBn.trim().slice(0, 60) : preset?.nameBn || cleanName;
+    const cleanKeywords = Array.isArray(obj.keywords) ? obj.keywords.map((k) => String(k || "").trim().toLowerCase()).filter(Boolean).slice(0, 15) : preset?.keywords || [cleanName.toLowerCase(), code.toLowerCase()];
+    mergedZoneMapAreas[code] = {
+      code,
+      name: cleanName,
+      nameBn: cleanNameBn,
+      lat: cleanLat,
+      lng: cleanLng,
+      radiusMeters: cleanRadius,
+      isEnabled: typeof obj.isEnabled === "boolean" ? obj.isEnabled : true,
+      isCustom: preset ? false : true,
+      keywords: cleanKeywords
+    };
+    const customFeeVal = Number(rawZoneFees[code]);
+    if (Number.isFinite(customFeeVal) && customFeeVal >= 0 && customFeeVal <= 1e3) {
+      mergedZoneFees[code] = Math.round(customFeeVal);
+    } else if (!preset && mergedZoneFees[code] === void 0) {
+      mergedZoneFees[code] = 60;
+    }
+  }
+  const rawRestOverrides = input.restaurantZoneOverrides || {};
+  const mergedRestaurantZoneOverrides = {};
+  for (const [rawRestKey, rawOv] of Object.entries(rawRestOverrides)) {
+    if (!rawOv || typeof rawOv !== "object") continue;
+    const ov = rawOv;
+    const restId = Number(ov.restaurantId ?? rawRestKey);
+    if (!Number.isInteger(restId) || restId <= 0) continue;
+    const lat = Number(ov.lat);
+    const lng = Number(ov.lng);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      continue;
+    }
+    const radiusMeters = Number(ov.radiusMeters);
+    const feeVal = Number(ov.deliveryFee);
+    const cleanName = typeof ov.zoneName === "string" && ov.zoneName.trim() ? ov.zoneName.trim().slice(0, 60) : `Restaurant #${restId} Zone`;
+    const cleanNameBn = typeof ov.zoneNameBn === "string" && ov.zoneNameBn.trim() ? ov.zoneNameBn.trim().slice(0, 60) : cleanName;
+    mergedRestaurantZoneOverrides[String(restId)] = {
+      restaurantId: restId,
+      zoneName: cleanName,
+      zoneNameBn: cleanNameBn,
+      lat: Math.round(lat * 1e6) / 1e6,
+      lng: Math.round(lng * 1e6) / 1e6,
+      radiusMeters: Number.isFinite(radiusMeters) && radiusMeters >= 300 && radiusMeters <= 15e3 ? Math.round(radiusMeters) : 2500,
+      deliveryFee: Number.isFinite(feeVal) && feeVal >= 0 && feeVal <= 1e3 ? Math.round(feeVal) : 60,
+      isEnabled: typeof ov.isEnabled === "boolean" ? ov.isEnabled : true,
+      updatedAt: typeof ov.updatedAt === "string" ? ov.updatedAt : void 0
+    };
+  }
   const dp = input.distancePricing || {};
   const re = input.riderEarningRule || {};
   const sr = input.settlementRules || {};
@@ -4665,6 +4772,8 @@ function mergeDeliveryFinancialConfig(raw) {
   return {
     paymentModel: "online_food_cash_delivery",
     zoneFees: mergedZoneFees,
+    zoneMapAreas: mergedZoneMapAreas,
+    restaurantZoneOverrides: mergedRestaurantZoneOverrides,
     distancePricing: {
       enabled: typeof dp.enabled === "boolean" ? dp.enabled : DEFAULT_DELIVERY_FINANCIAL_CONFIG.distancePricing.enabled,
       baseDistanceKm: typeof dp.baseDistanceKm === "number" && Number.isFinite(dp.baseDistanceKm) && dp.baseDistanceKm >= 0 ? Math.min(30, dp.baseDistanceKm) : DEFAULT_DELIVERY_FINANCIAL_CONFIG.distancePricing.baseDistanceKm,
@@ -4686,9 +4795,28 @@ function mergeDeliveryFinancialConfig(raw) {
     }
   };
 }
-function matchDhakaDeliveryZone(areaOrZoneText) {
+function matchDhakaDeliveryZone(areaOrZoneText, config) {
   const clean = String(areaOrZoneText || "").trim().toLowerCase();
   if (!clean) return null;
+  if (config?.zoneMapAreas) {
+    for (const ov of Object.values(config.zoneMapAreas)) {
+      const kws = ov.keywords || [ov.name.toLowerCase(), ov.code.toLowerCase()];
+      const label = `${ov.code} \u2014 ${ov.name}`.toLowerCase();
+      if (clean === ov.code.toLowerCase() || clean === ov.name.toLowerCase() || clean === label || kws.some((kw) => clean.includes(kw))) {
+        return {
+          code: ov.code,
+          name: ov.name,
+          nameBn: ov.nameBn,
+          label: `${ov.code} \u2014 ${ov.name}`,
+          defaultDeliveryFee: config.zoneFees[ov.code] ?? 60,
+          lat: ov.lat,
+          lng: ov.lng,
+          radiusMeters: ov.radiusMeters,
+          keywords: kws
+        };
+      }
+    }
+  }
   for (const preset of DHAKA_ZONE_PRESETS) {
     if (clean === preset.code.toLowerCase() || clean === preset.name.toLowerCase() || clean === preset.label.toLowerCase() || preset.keywords.some((kw) => clean.includes(kw))) {
       return preset;
@@ -4698,9 +4826,30 @@ function matchDhakaDeliveryZone(areaOrZoneText) {
 }
 function calculateZoneDistanceDeliveryFee(input) {
   const cfg = mergeDeliveryFinancialConfig(input.config);
-  const matchedZone = matchDhakaDeliveryZone(input.area);
-  const zoneBaseFee = matchedZone ? cfg.zoneFees[matchedZone.code] ?? matchedZone.defaultDeliveryFee : void 0;
+  const restOverride = input.restaurantId && cfg.restaurantZoneOverrides ? cfg.restaurantZoneOverrides[String(input.restaurantId)] : void 0;
   const distKm = typeof input.distanceKm === "number" && Number.isFinite(input.distanceKm) && input.distanceKm >= 0 ? input.distanceKm : null;
+  if (restOverride && restOverride.isEnabled) {
+    const zoneRadiusKm = (restOverride.radiusMeters || 2500) / 1e3;
+    if (distKm !== null && cfg.distancePricing.enabled && distKm > zoneRadiusKm) {
+      const extraKm = Math.max(0, distKm - zoneRadiusKm);
+      const rawFee = Math.round(restOverride.deliveryFee + extraKm * cfg.distancePricing.perKmFee);
+      const clamped = Math.max(cfg.distancePricing.minFee, Math.min(cfg.distancePricing.maxFee, rawFee));
+      return {
+        deliveryFee: clamped,
+        zoneCode: `REST-${restOverride.restaurantId}`,
+        zoneName: restOverride.zoneName,
+        pricingSource: "restaurant_zone"
+      };
+    }
+    return {
+      deliveryFee: Math.max(0, Math.round(restOverride.deliveryFee)),
+      zoneCode: `REST-${restOverride.restaurantId}`,
+      zoneName: restOverride.zoneName,
+      pricingSource: "restaurant_zone"
+    };
+  }
+  const matchedZone = matchDhakaDeliveryZone(input.area, cfg);
+  const zoneBaseFee = matchedZone ? cfg.zoneFees[matchedZone.code] ?? matchedZone.defaultDeliveryFee : void 0;
   const base = zoneBaseFee ?? cfg.distancePricing.baseFee ?? Math.max(0, Math.round(input.fallbackFee ?? 60));
   if (cfg.distancePricing.enabled && distKm !== null) {
     const extraKm = Math.max(0, distKm - cfg.distancePricing.baseDistanceKm);
@@ -4830,12 +4979,43 @@ function canRiderAcceptOrders(input) {
 }
 function summarizeDhakaZoneRiderCoverage(ridersList, config) {
   const merged = mergeDeliveryFinancialConfig(config);
+  const baseDefs = DHAKA_ZONE_PRESETS.map((preset) => {
+    const ov = merged.zoneMapAreas?.[preset.code];
+    return {
+      code: preset.code,
+      name: ov?.name || preset.name,
+      nameBn: ov?.nameBn || preset.nameBn,
+      defaultDeliveryFee: preset.defaultDeliveryFee,
+      lat: ov?.lat ?? preset.lat,
+      lng: ov?.lng ?? preset.lng,
+      radiusMeters: ov?.radiusMeters ?? preset.radiusMeters,
+      isEnabled: ov ? ov.isEnabled : true,
+      isCustom: false
+    };
+  });
+  if (merged.zoneMapAreas) {
+    for (const ov of Object.values(merged.zoneMapAreas)) {
+      if (!DHAKA_ZONE_PRESETS.some((p) => p.code === ov.code)) {
+        baseDefs.push({
+          code: ov.code,
+          name: ov.name,
+          nameBn: ov.nameBn,
+          defaultDeliveryFee: merged.zoneFees[ov.code] ?? 60,
+          lat: ov.lat,
+          lng: ov.lng,
+          radiusMeters: ov.radiusMeters,
+          isEnabled: ov.isEnabled,
+          isCustom: true
+        });
+      }
+    }
+  }
   const buckets = /* @__PURE__ */ new Map();
-  for (const preset of DHAKA_ZONE_PRESETS) {
-    buckets.set(preset.code, { approved: 0, online: 0, pending: 0, suspended: 0 });
+  for (const z2 of baseDefs) {
+    buckets.set(z2.code, { approved: 0, online: 0, pending: 0, suspended: 0 });
   }
   for (const rider of ridersList) {
-    const matched = matchDhakaDeliveryZone(rider.zone);
+    const matched = matchDhakaDeliveryZone(rider.zone, merged);
     if (!matched) continue;
     const bucket = buckets.get(matched.code);
     if (!bucket) continue;
@@ -4849,19 +5029,24 @@ function summarizeDhakaZoneRiderCoverage(ridersList, config) {
       bucket.suspended += 1;
     }
   }
-  return DHAKA_ZONE_PRESETS.map((preset) => {
-    const bucket = buckets.get(preset.code) || { approved: 0, online: 0, pending: 0, suspended: 0 };
+  return baseDefs.map((def) => {
+    const bucket = buckets.get(def.code) || { approved: 0, online: 0, pending: 0, suspended: 0 };
     return {
-      zoneCode: preset.code,
-      zoneName: preset.name,
-      zoneNameBn: preset.nameBn,
-      zoneLabel: preset.label,
+      zoneCode: def.code,
+      zoneName: def.name,
+      zoneNameBn: def.nameBn,
+      zoneLabel: `${def.code} \u2014 ${def.name}`,
       approvedCount: bucket.approved,
       onlineCount: bucket.online,
       pendingCount: bucket.pending,
       suspendedCount: bucket.suspended,
-      deliveryFee: merged.zoneFees[preset.code] ?? preset.defaultDeliveryFee,
-      hasActiveCoverage: bucket.online > 0 || bucket.approved > 0
+      deliveryFee: merged.zoneFees[def.code] ?? def.defaultDeliveryFee,
+      hasActiveCoverage: bucket.online > 0 || bucket.approved > 0,
+      lat: def.lat,
+      lng: def.lng,
+      radiusMeters: def.radiusMeters,
+      isEnabled: def.isEnabled,
+      isCustom: def.isCustom
     };
   });
 }
@@ -4869,7 +5054,9 @@ function summarizeDhakaZoneRiderCoverage(ridersList, config) {
 // src/db/queries.ts
 async function getApprovedRestaurants() {
   try {
-    return await db.select().from(restaurants).where(eq(restaurants.status, "approved")).orderBy(desc(restaurants.isSponsored), desc(restaurants.rating));
+    return await withDbRetry(
+      () => db.select().from(restaurants).where(eq(restaurants.status, "approved")).orderBy(desc(restaurants.isSponsored), desc(restaurants.rating))
+    );
   } catch (error) {
     console.error("Failed to load approved restaurants:", error);
     throw new Error("Failed to load restaurants", { cause: error });
@@ -4877,42 +5064,44 @@ async function getApprovedRestaurants() {
 }
 async function getStorefrontProducts() {
   try {
-    const rows = await db.select({
-      id: foodItems.id,
-      restaurantId: foodItems.restaurantId,
-      category: foodItems.category,
-      name: foodItems.name,
-      nameBn: foodItems.nameBn,
-      description: foodItems.description,
-      imageUrl: foodItems.imageUrl,
-      price: foodItems.price,
-      discountPrice: foodItems.discountPrice,
-      variationsJson: foodItems.variationsJson,
-      addonsJson: foodItems.addonsJson,
-      inStock: foodItems.inStock,
-      isAvailable: foodItems.isAvailable,
-      isPopular: foodItems.isPopular,
-      isVisibleOnStorefront: foodItems.isVisibleOnStorefront,
-      restaurantName: restaurants.name,
-      restaurantNameBn: restaurants.nameBn,
-      restaurantSlug: restaurants.slug,
-      restaurantLogoUrl: restaurants.logoUrl,
-      restaurantCoverUrl: restaurants.coverUrl,
-      restaurantArea: restaurants.area,
-      restaurantCuisine: restaurants.cuisine,
-      deliveryTimeMin: restaurants.deliveryTimeMin,
-      deliveryFee: restaurants.deliveryFee,
-      deliveryMode: restaurants.deliveryMode,
-      minOrder: restaurants.minOrder,
-      rating: restaurants.rating,
-      isOpen: restaurants.isOpen
-    }).from(foodItems).innerJoin(restaurants, eq(foodItems.restaurantId, restaurants.id)).where(
-      and(
-        eq(restaurants.status, "approved"),
-        eq(foodItems.isVisibleOnStorefront, true),
-        eq(foodItems.isAvailable, true)
-      )
-    ).orderBy(desc(foodItems.isPopular), desc(foodItems.inStock), desc(foodItems.id));
+    const rows = await withDbRetry(
+      () => db.select({
+        id: foodItems.id,
+        restaurantId: foodItems.restaurantId,
+        category: foodItems.category,
+        name: foodItems.name,
+        nameBn: foodItems.nameBn,
+        description: foodItems.description,
+        imageUrl: foodItems.imageUrl,
+        price: foodItems.price,
+        discountPrice: foodItems.discountPrice,
+        variationsJson: foodItems.variationsJson,
+        addonsJson: foodItems.addonsJson,
+        inStock: foodItems.inStock,
+        isAvailable: foodItems.isAvailable,
+        isPopular: foodItems.isPopular,
+        isVisibleOnStorefront: foodItems.isVisibleOnStorefront,
+        restaurantName: restaurants.name,
+        restaurantNameBn: restaurants.nameBn,
+        restaurantSlug: restaurants.slug,
+        restaurantLogoUrl: restaurants.logoUrl,
+        restaurantCoverUrl: restaurants.coverUrl,
+        restaurantArea: restaurants.area,
+        restaurantCuisine: restaurants.cuisine,
+        deliveryTimeMin: restaurants.deliveryTimeMin,
+        deliveryFee: restaurants.deliveryFee,
+        deliveryMode: restaurants.deliveryMode,
+        minOrder: restaurants.minOrder,
+        rating: restaurants.rating,
+        isOpen: restaurants.isOpen
+      }).from(foodItems).innerJoin(restaurants, eq(foodItems.restaurantId, restaurants.id)).where(
+        and(
+          eq(restaurants.status, "approved"),
+          eq(foodItems.isVisibleOnStorefront, true),
+          eq(foodItems.isAvailable, true)
+        )
+      ).orderBy(desc(foodItems.isPopular), desc(foodItems.inStock), desc(foodItems.id))
+    );
     return rows;
   } catch (error) {
     console.error("Failed to load storefront products:", error);
@@ -4921,17 +5110,19 @@ async function getStorefrontProducts() {
 }
 async function getRestaurantBySlug(slug) {
   try {
-    const rows = await db.select().from(restaurants).where(eq(restaurants.slug, slug)).limit(1);
-    if (rows.length === 0) return null;
-    const restaurant = rows[0];
-    const items = await db.select().from(foodItems).where(
-      and(
-        eq(foodItems.restaurantId, restaurant.id),
-        eq(foodItems.isVisibleOnStorefront, true)
-      )
-    );
-    const restaurantReviews = await db.select().from(reviews).where(eq(reviews.restaurantId, restaurant.id)).orderBy(desc(reviews.createdAt));
-    return { restaurant, items, reviews: restaurantReviews };
+    return await withDbRetry(async () => {
+      const rows = await db.select().from(restaurants).where(eq(restaurants.slug, slug)).limit(1);
+      if (rows.length === 0) return null;
+      const restaurant = rows[0];
+      const items = await db.select().from(foodItems).where(
+        and(
+          eq(foodItems.restaurantId, restaurant.id),
+          eq(foodItems.isVisibleOnStorefront, true)
+        )
+      );
+      const restaurantReviews = await db.select().from(reviews).where(eq(reviews.restaurantId, restaurant.id)).orderBy(desc(reviews.createdAt));
+      return { restaurant, items, reviews: restaurantReviews };
+    });
   } catch (error) {
     console.error("Failed to load restaurant detail:", error);
     throw new Error("Failed to load restaurant details", { cause: error });
@@ -4939,7 +5130,7 @@ async function getRestaurantBySlug(slug) {
 }
 async function getActiveCoupons() {
   try {
-    return await db.select().from(coupons).where(eq(coupons.isActive, true));
+    return await withDbRetry(() => db.select().from(coupons).where(eq(coupons.isActive, true)));
   } catch (error) {
     console.error("Failed to load coupons:", error);
     throw new Error("Failed to load coupons", { cause: error });
@@ -4947,7 +5138,9 @@ async function getActiveCoupons() {
 }
 async function getCustomerAddresses(userUid) {
   try {
-    return await db.select().from(customerAddresses).where(eq(customerAddresses.userUid, userUid)).orderBy(desc(customerAddresses.isDefault));
+    return await withDbRetry(
+      () => db.select().from(customerAddresses).where(eq(customerAddresses.userUid, userUid)).orderBy(desc(customerAddresses.isDefault))
+    );
   } catch (error) {
     console.error("Failed to load addresses:", error);
     throw new Error("Failed to load saved addresses", { cause: error });
@@ -4955,7 +5148,9 @@ async function getCustomerAddresses(userUid) {
 }
 async function getCustomerOrders(customerUid) {
   try {
-    return await db.select().from(orders).where(eq(orders.customerUid, customerUid)).orderBy(desc(orders.createdAt));
+    return await withDbRetry(
+      () => db.select().from(orders).where(eq(orders.customerUid, customerUid)).orderBy(desc(orders.createdAt))
+    );
   } catch (error) {
     console.error("Failed to load customer orders:", error);
     throw new Error("Failed to load customer orders", { cause: error });
@@ -4963,74 +5158,76 @@ async function getCustomerOrders(customerUid) {
 }
 async function getOrderById(orderId) {
   try {
-    const rows = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-    if (rows.length === 0) return null;
-    const order = rows[0];
-    const history = await db.select().from(orderStatusHistory).where(eq(orderStatusHistory.orderId, orderId)).orderBy(orderStatusHistory.createdAt);
-    const restRows = await db.select().from(restaurants).where(eq(restaurants.id, order.restaurantId)).limit(1);
-    let riderLocation = null;
-    if (order.riderUid) {
-      const riderRows = await db.select().from(riders).where(eq(riders.uid, order.riderUid)).limit(1);
-      if (riderRows.length > 0) {
-        const r = riderRows[0];
-        riderLocation = {
-          uid: r.uid,
-          fullName: r.fullName,
-          phone: r.phone,
-          vehicleType: r.vehicleType,
-          zone: r.zone,
-          isAvailable: r.isAvailable,
-          lat: r.currentLat,
-          lng: r.currentLng,
-          locationUpdatedAt: r.locationUpdatedAt
-        };
+    return await withDbRetry(async () => {
+      const rows = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (rows.length === 0) return null;
+      const order = rows[0];
+      const history = await db.select().from(orderStatusHistory).where(eq(orderStatusHistory.orderId, orderId)).orderBy(orderStatusHistory.createdAt);
+      const restRows = await db.select().from(restaurants).where(eq(restaurants.id, order.restaurantId)).limit(1);
+      let riderLocation = null;
+      if (order.riderUid) {
+        const riderRows = await db.select().from(riders).where(eq(riders.uid, order.riderUid)).limit(1);
+        if (riderRows.length > 0) {
+          const r = riderRows[0];
+          riderLocation = {
+            uid: r.uid,
+            fullName: r.fullName,
+            phone: r.phone,
+            vehicleType: r.vehicleType,
+            zone: r.zone,
+            isAvailable: r.isAvailable,
+            lat: r.currentLat,
+            lng: r.currentLng,
+            locationUpdatedAt: r.locationUpdatedAt
+          };
+        }
       }
-    }
-    let nearestRider = null;
-    if (!riderLocation && order.deliveryMode === "platform" && order.status !== "delivered" && order.status !== "cancelled") {
-      const rest = restRows[0];
-      const targetLat = rest ? rest.lat : order.deliveryLat;
-      const targetLng = rest ? rest.lng : order.deliveryLng;
-      const approvedRiders = await db.select().from(riders).where(eq(riders.status, "approved"));
-      const picked = pickNearestStandbyRider(
-        approvedRiders.map((r) => ({
-          uid: r.uid,
-          fullName: r.fullName,
-          phone: r.phone,
-          vehicleType: r.vehicleType,
-          zone: r.zone,
-          isAvailable: r.isAvailable,
-          lat: r.currentLat,
-          lng: r.currentLng,
-          locationUpdatedAt: r.locationUpdatedAt
-        })),
-        targetLat,
-        targetLng
-      );
-      if (picked) {
-        nearestRider = {
-          ...picked.rider,
-          distanceToRestaurantKm: picked.distanceKm
-        };
+      let nearestRider = null;
+      if (!riderLocation && order.deliveryMode === "platform" && order.status !== "delivered" && order.status !== "cancelled") {
+        const rest = restRows[0];
+        const targetLat = rest ? rest.lat : order.deliveryLat;
+        const targetLng = rest ? rest.lng : order.deliveryLng;
+        const approvedRiders = await db.select().from(riders).where(eq(riders.status, "approved"));
+        const picked = pickNearestStandbyRider(
+          approvedRiders.map((r) => ({
+            uid: r.uid,
+            fullName: r.fullName,
+            phone: r.phone,
+            vehicleType: r.vehicleType,
+            zone: r.zone,
+            isAvailable: r.isAvailable,
+            lat: r.currentLat,
+            lng: r.currentLng,
+            locationUpdatedAt: r.locationUpdatedAt
+          })),
+          targetLat,
+          targetLng
+        );
+        if (picked) {
+          nearestRider = {
+            ...picked.rider,
+            distanceToRestaurantKm: picked.distanceKm
+          };
+        }
       }
-    }
-    const [emailLogs, transactions, settings] = await Promise.all([
-      db.select().from(orderEmailLogs).where(eq(orderEmailLogs.orderId, orderId)).orderBy(desc(orderEmailLogs.sentAt)),
-      db.select().from(paymentTransactions).where(eq(paymentTransactions.orderId, orderId)).orderBy(asc(paymentTransactions.id)),
-      getPlatformSettingsRow()
-    ]);
-    return {
-      order,
-      history,
-      restaurant: restRows[0] ?? null,
-      riderLocation,
-      nearestRider,
-      emailLogs,
-      transactions,
-      deliveryFinancialConfig: mergeDeliveryFinancialConfig(
-        settings?.deliveryFinancialConfig || null
-      )
-    };
+      const [emailLogs, transactions, settings] = await Promise.all([
+        db.select().from(orderEmailLogs).where(eq(orderEmailLogs.orderId, orderId)).orderBy(desc(orderEmailLogs.sentAt)),
+        db.select().from(paymentTransactions).where(eq(paymentTransactions.orderId, orderId)).orderBy(asc(paymentTransactions.id)),
+        getPlatformSettingsRow()
+      ]);
+      return {
+        order,
+        history,
+        restaurant: restRows[0] ?? null,
+        riderLocation,
+        nearestRider,
+        emailLogs,
+        transactions,
+        deliveryFinancialConfig: mergeDeliveryFinancialConfig(
+          settings?.deliveryFinancialConfig || null
+        )
+      };
+    });
   } catch (error) {
     console.error("Failed to fetch order detail:", error);
     throw new Error("Failed to fetch order details", { cause: error });
@@ -5119,58 +5316,72 @@ async function ensureDefaultAiProviders() {
 }
 async function getVendorWorkspace(ownerUid, isSuperAdmin, requestedRestaurantId) {
   try {
-    const rawList = isSuperAdmin ? await db.select().from(restaurants).orderBy(restaurants.id) : await db.select().from(restaurants).where(eq(restaurants.ownerUid, ownerUid)).orderBy(restaurants.id);
-    const partitioned = partitionOwnedVsPartnerRestaurants(rawList, ownerUid);
-    const owned = partitioned.ordered;
-    const isAllRestaurants = requestedRestaurantId === -1;
-    const requestedMatch = !isAllRestaurants && requestedRestaurantId && Number.isInteger(requestedRestaurantId) ? owned.find((r) => r.id === requestedRestaurantId) ?? null : null;
-    const target = requestedMatch ?? owned[0] ?? null;
-    if (!target) {
+    return await withDbRetry(async () => {
+      const rawList = isSuperAdmin ? await db.select().from(restaurants).orderBy(restaurants.id) : await db.select().from(restaurants).where(eq(restaurants.ownerUid, ownerUid)).orderBy(restaurants.id);
+      const partitioned = partitionOwnedVsPartnerRestaurants(rawList, ownerUid);
+      const owned = partitioned.ordered;
+      const isAllRestaurants = requestedRestaurantId === -1;
+      const requestedMatch = !isAllRestaurants && requestedRestaurantId && Number.isInteger(requestedRestaurantId) ? owned.find((r) => r.id === requestedRestaurantId) ?? null : null;
+      const target = requestedMatch ?? owned[0] ?? null;
+      if (!target) {
+        return {
+          restaurant: null,
+          restaurants: owned,
+          ownRestaurantIds: partitioned.own.map((r) => r.id),
+          menuItems: [],
+          orders: [],
+          ledger: [],
+          payouts: [],
+          riderJobs: [],
+          riderJobApplications: [],
+          unreadMessageCount: 0
+        };
+      }
+      const restaurantIdsToQuery = isAllRestaurants ? owned.map((r) => r.id) : [target.id];
+      const restaurantNameMap = new Map(owned.map((r) => [r.id, r.name]));
+      const rawMenuItems = restaurantIdsToQuery.length > 0 ? await db.select().from(foodItems).where(inArray(foodItems.restaurantId, restaurantIdsToQuery)).orderBy(desc(foodItems.id)) : [];
+      const menuItems = rawMenuItems.map((item) => ({
+        ...item,
+        restaurantName: restaurantNameMap.get(item.restaurantId) || target.name
+      }));
+      const restOrders = restaurantIdsToQuery.length > 0 ? await db.select().from(orders).where(inArray(orders.restaurantId, restaurantIdsToQuery)).orderBy(desc(orders.createdAt)) : [];
+      const [ledger, payouts, jobs, applications, unreadRows, settings, allRiders] = await Promise.all([
+        restaurantIdsToQuery.length > 0 ? db.select().from(commissionLedger).where(inArray(commissionLedger.restaurantId, restaurantIdsToQuery)).orderBy(desc(commissionLedger.createdAt)) : Promise.resolve([]),
+        restaurantIdsToQuery.length > 0 ? db.select().from(restaurantPayouts).where(inArray(restaurantPayouts.restaurantId, restaurantIdsToQuery)).orderBy(desc(restaurantPayouts.requestedAt)) : Promise.resolve([]),
+        restaurantIdsToQuery.length > 0 ? db.select().from(riderJobs).where(inArray(riderJobs.restaurantId, restaurantIdsToQuery)).orderBy(desc(riderJobs.createdAt)) : Promise.resolve([]),
+        restaurantIdsToQuery.length > 0 ? db.select().from(riderJobApplications).where(inArray(riderJobApplications.restaurantId, restaurantIdsToQuery)).orderBy(desc(riderJobApplications.createdAt)) : Promise.resolve([]),
+        restaurantIdsToQuery.length > 0 ? db.select({ id: vendorAdminMessages.id }).from(vendorAdminMessages).where(
+          and(
+            inArray(vendorAdminMessages.restaurantId, restaurantIdsToQuery),
+            eq(vendorAdminMessages.isReadByVendor, false)
+          )
+        ) : Promise.resolve([]),
+        getPlatformSettingsRow(),
+        db.select({
+          zone: riders.zone,
+          status: riders.status,
+          isAvailable: riders.isAvailable
+        }).from(riders).catch(() => [])
+      ]);
+      const deliveryFinancialConfig = mergeDeliveryFinancialConfig(
+        settings?.deliveryFinancialConfig || null
+      );
+      const dhakaZoneCoverage = summarizeDhakaZoneRiderCoverage(allRiders, deliveryFinancialConfig);
       return {
-        restaurant: null,
+        restaurant: target,
         restaurants: owned,
         ownRestaurantIds: partitioned.own.map((r) => r.id),
-        menuItems: [],
-        orders: [],
-        ledger: [],
-        payouts: [],
-        riderJobs: [],
-        riderJobApplications: [],
-        unreadMessageCount: 0
+        menuItems,
+        orders: restOrders,
+        ledger,
+        payouts,
+        riderJobs: jobs,
+        riderJobApplications: applications,
+        unreadMessageCount: unreadRows.length,
+        deliveryFinancialConfig,
+        dhakaZoneCoverage
       };
-    }
-    const restaurantIdsToQuery = isAllRestaurants ? owned.map((r) => r.id) : [target.id];
-    const restaurantNameMap = new Map(owned.map((r) => [r.id, r.name]));
-    const rawMenuItems = restaurantIdsToQuery.length > 0 ? await db.select().from(foodItems).where(inArray(foodItems.restaurantId, restaurantIdsToQuery)).orderBy(desc(foodItems.id)) : [];
-    const menuItems = rawMenuItems.map((item) => ({
-      ...item,
-      restaurantName: restaurantNameMap.get(item.restaurantId) || target.name
-    }));
-    const restOrders = restaurantIdsToQuery.length > 0 ? await db.select().from(orders).where(inArray(orders.restaurantId, restaurantIdsToQuery)).orderBy(desc(orders.createdAt)) : [];
-    const [ledger, payouts, jobs, applications, unreadRows] = await Promise.all([
-      restaurantIdsToQuery.length > 0 ? db.select().from(commissionLedger).where(inArray(commissionLedger.restaurantId, restaurantIdsToQuery)).orderBy(desc(commissionLedger.createdAt)) : Promise.resolve([]),
-      restaurantIdsToQuery.length > 0 ? db.select().from(restaurantPayouts).where(inArray(restaurantPayouts.restaurantId, restaurantIdsToQuery)).orderBy(desc(restaurantPayouts.requestedAt)) : Promise.resolve([]),
-      restaurantIdsToQuery.length > 0 ? db.select().from(riderJobs).where(inArray(riderJobs.restaurantId, restaurantIdsToQuery)).orderBy(desc(riderJobs.createdAt)) : Promise.resolve([]),
-      restaurantIdsToQuery.length > 0 ? db.select().from(riderJobApplications).where(inArray(riderJobApplications.restaurantId, restaurantIdsToQuery)).orderBy(desc(riderJobApplications.createdAt)) : Promise.resolve([]),
-      restaurantIdsToQuery.length > 0 ? db.select({ id: vendorAdminMessages.id }).from(vendorAdminMessages).where(
-        and(
-          inArray(vendorAdminMessages.restaurantId, restaurantIdsToQuery),
-          eq(vendorAdminMessages.isReadByVendor, false)
-        )
-      ) : Promise.resolve([])
-    ]);
-    return {
-      restaurant: target,
-      restaurants: owned,
-      ownRestaurantIds: partitioned.own.map((r) => r.id),
-      menuItems,
-      orders: restOrders,
-      ledger,
-      payouts,
-      riderJobs: jobs,
-      riderJobApplications: applications,
-      unreadMessageCount: unreadRows.length
-    };
+    });
   } catch (error) {
     console.error("Failed to fetch vendor workspace:", error);
     throw new Error("Failed to load restaurant dashboard", { cause: error });
@@ -5178,65 +5389,67 @@ async function getVendorWorkspace(ownerUid, isSuperAdmin, requestedRestaurantId)
 }
 async function getRiderWorkspace(riderUid) {
   try {
-    const [riderRows, userRows, allOrders, allRestaurants, walletEntries, settings, allRiders] = await Promise.all([
-      db.select().from(riders).where(eq(riders.uid, riderUid)).limit(1),
-      db.select({ avatarUrl: users.avatarUrl }).from(users).where(eq(users.uid, riderUid)).limit(1),
-      db.select().from(orders).orderBy(desc(orders.createdAt)),
-      db.select({
-        id: restaurants.id,
-        name: restaurants.name,
-        lat: restaurants.lat,
-        lng: restaurants.lng,
-        address: restaurants.address,
-        phone: restaurants.phone
-      }).from(restaurants),
-      db.select().from(riderWalletLedger).where(eq(riderWalletLedger.riderUid, riderUid)).orderBy(desc(riderWalletLedger.createdAt)),
-      getPlatformSettingsRow(),
-      db.select().from(riders)
-    ]);
-    const restCoordMap = new Map(
-      allRestaurants.map((r) => [
-        r.id,
-        { name: r.name, lat: r.lat, lng: r.lng, address: r.address, phone: r.phone }
-      ])
-    );
-    const withRestCoords = allOrders.map((o) => {
-      const coords = restCoordMap.get(o.restaurantId);
+    return await withDbRetry(async () => {
+      const [riderRows, userRows, allOrders, allRestaurants, walletEntries, settings, allRiders] = await Promise.all([
+        db.select().from(riders).where(eq(riders.uid, riderUid)).limit(1),
+        db.select({ avatarUrl: users.avatarUrl }).from(users).where(eq(users.uid, riderUid)).limit(1),
+        db.select().from(orders).orderBy(desc(orders.createdAt)),
+        db.select({
+          id: restaurants.id,
+          name: restaurants.name,
+          lat: restaurants.lat,
+          lng: restaurants.lng,
+          address: restaurants.address,
+          phone: restaurants.phone
+        }).from(restaurants),
+        db.select().from(riderWalletLedger).where(eq(riderWalletLedger.riderUid, riderUid)).orderBy(desc(riderWalletLedger.createdAt)),
+        getPlatformSettingsRow(),
+        db.select().from(riders)
+      ]);
+      const restCoordMap = new Map(
+        allRestaurants.map((r) => [
+          r.id,
+          { name: r.name, lat: r.lat, lng: r.lng, address: r.address, phone: r.phone }
+        ])
+      );
+      const withRestCoords = allOrders.map((o) => {
+        const coords = restCoordMap.get(o.restaurantId);
+        return {
+          ...o,
+          restaurantLat: coords?.lat,
+          restaurantLng: coords?.lng,
+          restaurantAddress: coords?.address || "",
+          restaurantPhone: coords?.phone || ""
+        };
+      });
+      const baseRider = riderRows[0] ?? null;
+      const isApprovedRider = baseRider?.status === "approved";
+      const availableOrders = isApprovedRider ? withRestCoords.filter(
+        (o) => o.deliveryMode === "platform" && !o.riderUid && ["accepted", "preparing", "ready"].includes(o.status) && (o.paymentMethod === "cod" || o.paymentStatus === "paid")
+      ) : [];
+      const assignedOrders = withRestCoords.filter((o) => o.riderUid === riderUid);
+      const walletSummary = summarizeRiderWalletLedger(walletEntries);
+      const financialConfig = mergeDeliveryFinancialConfig(
+        settings?.deliveryFinancialConfig || null
+      );
+      const zoneCoverage = summarizeDhakaZoneRiderCoverage(allRiders, financialConfig);
+      const enrichedRider = baseRider ? {
+        ...baseRider,
+        avatarUrl: userRows[0]?.avatarUrl || "",
+        restaurantName: baseRider.restaurantId ? restCoordMap.get(baseRider.restaurantId)?.name || null : null,
+        walletSummary
+      } : null;
       return {
-        ...o,
-        restaurantLat: coords?.lat,
-        restaurantLng: coords?.lng,
-        restaurantAddress: coords?.address || "",
-        restaurantPhone: coords?.phone || ""
+        rider: enrichedRider,
+        availableOrders,
+        assignedOrders,
+        walletSummary,
+        walletLedger: walletEntries,
+        settlementRules: financialConfig.settlementRules,
+        deliveryFinancialConfig: financialConfig,
+        zoneCoverage
       };
     });
-    const baseRider = riderRows[0] ?? null;
-    const isApprovedRider = baseRider?.status === "approved";
-    const availableOrders = isApprovedRider ? withRestCoords.filter(
-      (o) => o.deliveryMode === "platform" && !o.riderUid && ["accepted", "preparing", "ready"].includes(o.status) && (o.paymentMethod === "cod" || o.paymentStatus === "paid")
-    ) : [];
-    const assignedOrders = withRestCoords.filter((o) => o.riderUid === riderUid);
-    const walletSummary = summarizeRiderWalletLedger(walletEntries);
-    const financialConfig = mergeDeliveryFinancialConfig(
-      settings?.deliveryFinancialConfig || null
-    );
-    const zoneCoverage = summarizeDhakaZoneRiderCoverage(allRiders, financialConfig);
-    const enrichedRider = baseRider ? {
-      ...baseRider,
-      avatarUrl: userRows[0]?.avatarUrl || "",
-      restaurantName: baseRider.restaurantId ? restCoordMap.get(baseRider.restaurantId)?.name || null : null,
-      walletSummary
-    } : null;
-    return {
-      rider: enrichedRider,
-      availableOrders,
-      assignedOrders,
-      walletSummary,
-      walletLedger: walletEntries,
-      settlementRules: financialConfig.settlementRules,
-      deliveryFinancialConfig: financialConfig,
-      zoneCoverage
-    };
   } catch (error) {
     console.error("Failed to load rider workspace:", error);
     throw new Error("Failed to load rider dashboard", { cause: error });
@@ -5244,71 +5457,73 @@ async function getRiderWorkspace(riderUid) {
 }
 async function getAdminWorkspace() {
   try {
-    const [
-      allRestaurants,
-      allProducts,
-      allOrders,
-      allUsers,
-      allLedger,
-      allPayouts,
-      allCoupons,
-      allRiders,
-      recentAuditLogs,
-      settings,
-      adminPinCreds,
-      allTransactions,
-      allWalletLedger
-    ] = await Promise.all([
-      db.select().from(restaurants).orderBy(desc(restaurants.createdAt)),
-      db.select().from(foodItems).orderBy(desc(foodItems.id)),
-      db.select().from(orders).orderBy(desc(orders.createdAt)),
-      db.select().from(users).orderBy(desc(users.createdAt)),
-      db.select().from(commissionLedger).orderBy(desc(commissionLedger.createdAt)),
-      db.select().from(restaurantPayouts).orderBy(desc(restaurantPayouts.requestedAt)),
-      db.select().from(coupons).orderBy(desc(coupons.createdAt)),
-      db.select().from(riders).orderBy(desc(riders.createdAt)),
-      db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(60),
-      getPlatformSettingsRow(),
-      db.select({ email: localCredentials.email }).from(localCredentials).where(like(localCredentials.email, "__admin_pin__:%")),
-      db.select().from(paymentTransactions).orderBy(desc(paymentTransactions.createdAt)).limit(250),
-      db.select().from(riderWalletLedger).orderBy(desc(riderWalletLedger.createdAt)).limit(300)
-    ]);
-    const adminPinEmailSet = new Set(PROTECTED_SUPER_ADMIN_EMAILS);
-    for (const row of adminPinCreds) {
-      const stripped = row.email.replace(/^__admin_pin__:/, "").trim().toLowerCase();
-      if (stripped) adminPinEmailSet.add(stripped);
-    }
-    const deliveryFinancialConfig = mergeDeliveryFinancialConfig(
-      settings?.deliveryFinancialConfig || null
-    );
-    const ledgerByRider = /* @__PURE__ */ new Map();
-    for (const entry of allWalletLedger) {
-      const list = ledgerByRider.get(entry.riderUid) || [];
-      list.push(entry);
-      ledgerByRider.set(entry.riderUid, list);
-    }
-    const enrichedRiders = allRiders.map((r) => ({
-      ...r,
-      walletSummary: summarizeRiderWalletLedger(ledgerByRider.get(r.uid) || [])
-    }));
-    const dhakaZoneCoverage = summarizeDhakaZoneRiderCoverage(allRiders, deliveryFinancialConfig);
-    return {
-      restaurants: allRestaurants,
-      products: allProducts,
-      orders: allOrders,
-      users: allUsers,
-      ledger: allLedger,
-      payouts: allPayouts,
-      coupons: allCoupons,
-      riders: enrichedRiders,
-      auditLogs: recentAuditLogs,
-      settings,
-      adminPinEmails: Array.from(adminPinEmailSet),
-      deliveryFinancialConfig,
-      dhakaZoneCoverage,
-      paymentTransactions: allTransactions,
-      riderWalletLedger: allWalletLedger
-    };
+    return await withDbRetry(async () => {
+      const [
+        allRestaurants,
+        allProducts,
+        allOrders,
+        allUsers,
+        allLedger,
+        allPayouts,
+        allCoupons,
+        allRiders,
+        recentAuditLogs,
+        settings,
+        adminPinCreds,
+        allTransactions,
+        allWalletLedger
+      ] = await Promise.all([
+        db.select().from(restaurants).orderBy(desc(restaurants.createdAt)),
+        db.select().from(foodItems).orderBy(desc(foodItems.id)),
+        db.select().from(orders).orderBy(desc(orders.createdAt)),
+        db.select().from(users).orderBy(desc(users.createdAt)),
+        db.select().from(commissionLedger).orderBy(desc(commissionLedger.createdAt)),
+        db.select().from(restaurantPayouts).orderBy(desc(restaurantPayouts.requestedAt)),
+        db.select().from(coupons).orderBy(desc(coupons.createdAt)),
+        db.select().from(riders).orderBy(desc(riders.createdAt)),
+        db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(60),
+        getPlatformSettingsRow(),
+        db.select({ email: localCredentials.email }).from(localCredentials).where(like(localCredentials.email, "__admin_pin__:%")),
+        db.select().from(paymentTransactions).orderBy(desc(paymentTransactions.createdAt)).limit(250),
+        db.select().from(riderWalletLedger).orderBy(desc(riderWalletLedger.createdAt)).limit(300)
+      ]);
+      const adminPinEmailSet = new Set(PROTECTED_SUPER_ADMIN_EMAILS);
+      for (const row of adminPinCreds) {
+        const stripped = row.email.replace(/^__admin_pin__:/, "").trim().toLowerCase();
+        if (stripped) adminPinEmailSet.add(stripped);
+      }
+      const deliveryFinancialConfig = mergeDeliveryFinancialConfig(
+        settings?.deliveryFinancialConfig || null
+      );
+      const ledgerByRider = /* @__PURE__ */ new Map();
+      for (const entry of allWalletLedger) {
+        const list = ledgerByRider.get(entry.riderUid) || [];
+        list.push(entry);
+        ledgerByRider.set(entry.riderUid, list);
+      }
+      const enrichedRiders = allRiders.map((r) => ({
+        ...r,
+        walletSummary: summarizeRiderWalletLedger(ledgerByRider.get(r.uid) || [])
+      }));
+      const dhakaZoneCoverage = summarizeDhakaZoneRiderCoverage(allRiders, deliveryFinancialConfig);
+      return {
+        restaurants: allRestaurants,
+        products: allProducts,
+        orders: allOrders,
+        users: allUsers,
+        ledger: allLedger,
+        payouts: allPayouts,
+        coupons: allCoupons,
+        riders: enrichedRiders,
+        auditLogs: recentAuditLogs,
+        settings,
+        adminPinEmails: Array.from(adminPinEmailSet),
+        deliveryFinancialConfig,
+        dhakaZoneCoverage,
+        paymentTransactions: allTransactions,
+        riderWalletLedger: allWalletLedger
+      };
+    });
   } catch (error) {
     console.error("Failed to load admin workspace:", error);
     throw new Error("Failed to load admin dashboard", { cause: error });
@@ -5333,7 +5548,9 @@ async function getNotificationsForUser(uid, role) {
       eq(notifications.recipientUid, "broadcast-all"),
       eq(notifications.recipientUid, roleBroadcastUid)
     );
-    return await db.select().from(notifications).where(roleCondition).orderBy(desc(notifications.createdAt)).limit(25);
+    return await withDbRetry(
+      () => db.select().from(notifications).where(roleCondition).orderBy(desc(notifications.createdAt)).limit(25)
+    );
   } catch (error) {
     console.error("Failed to fetch notifications:", error);
     return [];
@@ -5341,7 +5558,9 @@ async function getNotificationsForUser(uid, role) {
 }
 async function getCustomerFavorites(customerUid) {
   try {
-    return await db.select().from(favorites).where(eq(favorites.customerUid, customerUid));
+    return await withDbRetry(
+      () => db.select().from(favorites).where(eq(favorites.customerUid, customerUid))
+    );
   } catch (error) {
     console.error("Failed to fetch favorites:", error);
     return [];
@@ -5349,13 +5568,15 @@ async function getCustomerFavorites(customerUid) {
 }
 async function toggleCustomerFavorite(customerUid, restaurantId) {
   try {
-    const existing = await db.select().from(favorites).where(and(eq(favorites.customerUid, customerUid), eq(favorites.restaurantId, restaurantId)));
-    if (existing.length > 0) {
-      await db.delete(favorites).where(and(eq(favorites.customerUid, customerUid), eq(favorites.restaurantId, restaurantId)));
-      return { favorited: false };
-    }
-    await db.insert(favorites).values({ customerUid, restaurantId });
-    return { favorited: true };
+    return await withDbRetry(async () => {
+      const existing = await db.select().from(favorites).where(and(eq(favorites.customerUid, customerUid), eq(favorites.restaurantId, restaurantId)));
+      if (existing.length > 0) {
+        await db.delete(favorites).where(and(eq(favorites.customerUid, customerUid), eq(favorites.restaurantId, restaurantId)));
+        return { favorited: false };
+      }
+      await db.insert(favorites).values({ customerUid, restaurantId });
+      return { favorited: true };
+    });
   } catch (error) {
     console.error("Failed to toggle favorite:", error);
     throw new Error("Failed to update favorite", { cause: error });
@@ -8899,6 +9120,7 @@ app.post("/api/delivery/quote", async (req, res) => {
       area: parsed.data.dropoffArea || rest.area,
       distanceKm: osrmRoute.distanceKm,
       fallbackFee: roadCalc.fee,
+      restaurantId: rest.id,
       config: deliveryFinancialConfig
     });
     res.json({
@@ -9277,6 +9499,7 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         area: input.deliveryArea,
         distanceKm: estRoadKm,
         fallbackFee: quote.fee,
+        restaurantId: rest.id,
         config: deliveryFinancialConfig
       });
       let discountAmount = 0;
@@ -10523,6 +10746,89 @@ app.patch(
       res.json({ restaurant: updated[0] });
     } catch (error) {
       res.status(500).json({ error: error.message });
+    }
+  }
+);
+app.patch(
+  "/api/vendor/delivery-zone",
+  requireAuth,
+  requireRole(["restaurant_owner", "admin", "super_admin"]),
+  async (req, res) => {
+    const schema = z.object({
+      restaurantId: z.number().int().positive(),
+      zoneName: z.string().trim().min(2).max(60),
+      zoneNameBn: z.string().trim().min(1).max(60).optional(),
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+      radiusMeters: z.number().int().min(300).max(15e3),
+      deliveryFee: z.number().int().min(0).max(1e3),
+      isEnabled: z.boolean().default(true)
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || "Invalid restaurant delivery zone payload"
+      });
+    }
+    try {
+      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.restaurantId)).limit(1);
+      if (restRows.length === 0) {
+        return res.status(404).json({ error: "Restaurant not found" });
+      }
+      const rest = restRows[0];
+      const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
+      if (!isAdmin && rest.ownerUid !== req.user.uid) {
+        return res.status(403).json({
+          error: "Forbidden: You can only edit the delivery zone of your own restaurant."
+        });
+      }
+      const settingsRows = await db.select().from(platformSettings).limit(1);
+      if (settingsRows.length === 0) {
+        return res.status(404).json({ error: "Platform settings missing" });
+      }
+      const curSettings = settingsRows[0];
+      const currentMerged = mergeDeliveryFinancialConfig(curSettings.deliveryFinancialConfig);
+      const nextOverride = {
+        restaurantId: rest.id,
+        zoneName: parsed.data.zoneName.trim(),
+        zoneNameBn: (parsed.data.zoneNameBn || parsed.data.zoneName).trim(),
+        lat: Math.round(parsed.data.lat * 1e6) / 1e6,
+        lng: Math.round(parsed.data.lng * 1e6) / 1e6,
+        radiusMeters: Math.round(parsed.data.radiusMeters),
+        deliveryFee: Math.round(parsed.data.deliveryFee),
+        isEnabled: parsed.data.isEnabled,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      const nextConfig = mergeDeliveryFinancialConfig({
+        ...currentMerged,
+        restaurantZoneOverrides: {
+          ...currentMerged.restaurantZoneOverrides || {},
+          [String(rest.id)]: nextOverride
+        }
+      });
+      await db.update(platformSettings).set({
+        deliveryFinancialConfig: nextConfig,
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(eq5(platformSettings.id, curSettings.id));
+      if (parsed.data.isEnabled) {
+        await db.update(restaurants).set({
+          deliveryFee: nextOverride.deliveryFee,
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(eq5(restaurants.id, rest.id));
+      }
+      await db.insert(auditLogs).values({
+        actorUid: req.user.uid,
+        action: "vendor_delivery_zone_updated",
+        targetType: "restaurant",
+        targetId: String(rest.id),
+        details: JSON.stringify(nextOverride)
+      });
+      res.json({
+        zoneOverride: nextOverride,
+        deliveryFinancialConfig: nextConfig
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message || "Failed to update restaurant delivery zone" });
     }
   }
 );
@@ -12157,7 +12463,8 @@ app.patch(
       note: z.string().trim().max(300).optional(),
       pickupRating: z.enum(["good", "bad"]).optional(),
       proofPhotoUrl: z.string().trim().max(2e6).optional(),
-      collectedCashAmount: z.number().nonnegative().optional()
+      collectedCashAmount: z.number().nonnegative().optional(),
+      cashCollectedConfirmed: z.boolean().optional()
     });
     const parsed = schema.safeParse(req.body);
     if (!Number.isInteger(orderId) || !parsed.success) {
@@ -12183,6 +12490,19 @@ app.patch(
       });
       if (!prepaidCheck.allowed) {
         return res.status(400).json({ error: prepaidCheck.reason });
+      }
+      if (parsed.data.status === "delivered" && !isAdmin) {
+        const expectedCashDue = order.paymentSplitMode === "online_food_cash_delivery" ? Math.max(0, order.cashDueToRider || order.deliveryFee || 0) : order.paymentMethod === "cod" ? Math.max(0, order.totalAmount) : 0;
+        const settingsRows = await db.select().from(platformSettings).limit(1);
+        const financialConfig = mergeDeliveryFinancialConfig(settingsRows[0]?.deliveryFinancialConfig);
+        const requireCashConfirm = financialConfig.settlementRules?.requireCashConfirmation ?? true;
+        const explicitlyDeclined = parsed.data.cashCollectedConfirmed === false;
+        const missingConfirm = requireCashConfirm && parsed.data.cashCollectedConfirmed !== true && typeof parsed.data.collectedCashAmount !== "number";
+        if (expectedCashDue > 0 && (explicitlyDeclined || missingConfirm)) {
+          return res.status(400).json({
+            error: "Please confirm cash delivery charge collection from the customer before marking delivered."
+          });
+        }
       }
       const updated = await db.update(orders).set({
         status: parsed.data.status,
@@ -12312,7 +12632,12 @@ app.patch(
         type: "order",
         relatedOrderId: order.id
       });
-      res.json({ order: updated[0] });
+      let finalOrder = updated[0];
+      if (parsed.data.status === "delivered") {
+        const refreshedRows = await db.select().from(orders).where(eq5(orders.id, order.id)).limit(1);
+        if (refreshedRows[0]) finalOrder = refreshedRows[0];
+      }
+      res.json({ order: finalOrder });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -13246,6 +13571,8 @@ app.patch(
       const body = req.body && typeof req.body === "object" ? req.body : {};
       const nextConfig = mergeDeliveryFinancialConfig({
         zoneFees: { ...currentMerged.zoneFees, ...body.zoneFees || {} },
+        zoneMapAreas: body.zoneMapAreas ?? currentMerged.zoneMapAreas,
+        restaurantZoneOverrides: body.restaurantZoneOverrides ?? currentMerged.restaurantZoneOverrides,
         distancePricing: { ...currentMerged.distancePricing, ...body.distancePricing || {} },
         riderEarningRule: { ...currentMerged.riderEarningRule, ...body.riderEarningRule || {} },
         settlementRules: { ...currentMerged.settlementRules, ...body.settlementRules || {} }

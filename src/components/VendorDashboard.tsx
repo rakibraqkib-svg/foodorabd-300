@@ -58,15 +58,20 @@ import {
   useRealtimeEvents,
 } from '../lib/realtime';
 import {
+  buildRestaurantZoneMapOverlay,
   buildVendorAnalytics,
   CUISINE_PRESET_OPTIONS,
+  DEFAULT_DELIVERY_FINANCIAL_CONFIG,
+  type DeliveryFinancialConfig,
   DeliveryMode,
   detectOrderBatchChanges,
   FOOD_CATEGORY_PRESET_OPTIONS,
   formatBdt,
   formatResolvedMapAddress,
+  mergeDeliveryFinancialConfig,
   normalizeAddonsList,
   normalizeVariationsList,
+  type RestaurantZoneOverride,
 } from '../lib/marketplace-logic';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
@@ -295,6 +300,22 @@ export function VendorDashboard({
   const [editCoverUrl, setEditCoverUrl] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
 
+  // Own Restaurant Delivery Zone editor state (isolated to active store)
+  const [deliveryFinancialConfig, setDeliveryFinancialConfig] = useState<DeliveryFinancialConfig>(
+    DEFAULT_DELIVERY_FINANCIAL_CONFIG
+  );
+  const [zoneDraft, setZoneDraft] = useState<RestaurantZoneOverride>({
+    restaurantId: 0,
+    zoneName: '',
+    zoneNameBn: '',
+    lat: BANGLADESH_AREAS[0].lat,
+    lng: BANGLADESH_AREAS[0].lng,
+    radiusMeters: 2500,
+    deliveryFee: 60,
+    isEnabled: true,
+  });
+  const [savingZone, setSavingZone] = useState(false);
+
   // Payout request
   const [payoutAmt, setPayoutAmt] = useState('500');
 
@@ -381,6 +402,7 @@ export function VendorDashboard({
           riderJobs?: RiderJob[];
           riderJobApplications?: RiderJobApplication[];
           unreadMessageCount?: number;
+          deliveryFinancialConfig?: DeliveryFinancialConfig;
         }>(`/api/vendor/workspace${query}`);
 
         setRestaurant(res.restaurant);
@@ -391,6 +413,9 @@ export function VendorDashboard({
         setRiderJobs(res.riderJobs || []);
         setRiderApps(res.riderJobApplications || []);
         setUnreadMessages(res.unreadMessageCount ?? 0);
+        if (res.deliveryFinancialConfig) {
+          setDeliveryFinancialConfig(mergeDeliveryFinancialConfig(res.deliveryFinancialConfig));
+        }
 
         const changes = detectOrderBatchChanges(orderSnapshotMapRef.current, res.orders);
         orderSnapshotMapRef.current = changes.nextMap;
@@ -1244,6 +1269,60 @@ export function VendorDashboard({
       showNotice(err instanceof Error ? err.message : 'Failed to save store settings', false);
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  useEffect(() => {
+    const store = activeStoreForActions;
+    if (!store) return;
+    const savedOverride = deliveryFinancialConfig.restaurantZoneOverrides?.[String(store.id)];
+    setZoneDraft({
+      restaurantId: store.id,
+      zoneName: savedOverride?.zoneName || `${store.area || store.name} Zone`,
+      zoneNameBn: savedOverride?.zoneNameBn || `${store.area || store.nameBn} জোন`,
+      lat: savedOverride?.lat ?? Number(store.lat) ?? BANGLADESH_AREAS[0].lat,
+      lng: savedOverride?.lng ?? Number(store.lng) ?? BANGLADESH_AREAS[0].lng,
+      radiusMeters: savedOverride?.radiusMeters ?? 2500,
+      deliveryFee: savedOverride?.deliveryFee ?? Number(store.deliveryFee ?? 60),
+      isEnabled: savedOverride ? savedOverride.isEnabled : true,
+    });
+  }, [activeStoreForActions?.id, deliveryFinancialConfig.restaurantZoneOverrides]);
+
+  const handleSaveOwnDeliveryZone = async () => {
+    const targetRest = activeStoreForActions;
+    if (!targetRest) return;
+    setSavingZone(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch<{
+        zoneOverride: RestaurantZoneOverride;
+        deliveryFinancialConfig: DeliveryFinancialConfig;
+      }>('/api/vendor/delivery-zone', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          restaurantId: targetRest.id,
+          zoneName: zoneDraft.zoneName.trim() || `${targetRest.area || targetRest.name} Zone`,
+          zoneNameBn: zoneDraft.zoneNameBn.trim() || zoneDraft.zoneName.trim() || `${targetRest.area} জোন`,
+          lat: zoneDraft.lat,
+          lng: zoneDraft.lng,
+          radiusMeters: Math.max(300, Math.min(15000, Math.round(zoneDraft.radiusMeters))),
+          deliveryFee: Math.max(0, Math.min(1000, Math.round(zoneDraft.deliveryFee))),
+          isEnabled: zoneDraft.isEnabled,
+        }),
+      });
+      setDeliveryFinancialConfig(mergeDeliveryFinancialConfig(res.deliveryFinancialConfig));
+      showNotice(
+        lang === 'bn'
+          ? `${targetRest.nameBn}-এর ডেলিভারি জোন ম্যাপে সফলভাবে সংরক্ষিত হয়েছে!`
+          : `Saved custom delivery zone for ${targetRest.name}!`,
+        true
+      );
+      await loadWorkspace(selectedRestaurantId, true);
+      await onMenuMutated?.();
+    } catch (err: unknown) {
+      showNotice(err instanceof Error ? err.message : 'Failed to save restaurant delivery zone', false);
+    } finally {
+      setSavingZone(false);
     }
   };
 
@@ -2355,13 +2434,13 @@ export function VendorDashboard({
                         const isPrepaidVerified =
                           ord.paymentMethod !== 'cod' && ord.paymentStatus === 'paid';
                         const onlineFoodAmount =
-                          typeof ord.onlineFoodPaidAmount === 'number'
+                          typeof ord.onlineFoodPaidAmount === 'number' && ord.onlineFoodPaidAmount > 0
                             ? ord.onlineFoodPaidAmount
                             : ord.paymentMethod === 'cod'
                             ? 0
                             : Math.max(0, ord.totalAmount - ord.deliveryFee);
                         const cashToRiderAmount =
-                          typeof ord.cashDueToRider === 'number'
+                          typeof ord.cashDueToRider === 'number' && ord.cashDueToRider > 0
                             ? ord.cashDueToRider
                             : ord.paymentMethod === 'cod'
                             ? ord.totalAmount
@@ -4512,6 +4591,200 @@ export function VendorDashboard({
                       ))}
                     </div>
                   </div>
+
+                  {/* Restaurant Owner Own Delivery Zone Map Editor (Strictly Own Restaurant Only) */}
+                  {activeStoreForActions && (() => {
+                    const targetRest = activeStoreForActions;
+                    const canEditOwnZone = isSuperAdmin || ownRestaurantIds.includes(targetRest.id);
+                    const vendorZoneOverlay = buildRestaurantZoneMapOverlay(targetRest, zoneDraft);
+                    return (
+                      <div
+                        data-testid="vendor-delivery-zone-card"
+                        className="bg-white rounded-2xl border border-[#E21B70]/25 p-5 sm:p-6 space-y-4 shadow-xs"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-2 py-0.5 rounded bg-[#FFF0F6] text-[#E21B70] text-[10px] font-extrabold uppercase tracking-wider">
+                                {lang === 'bn' ? 'নিজস্ব ডেলিভারি জোন' : 'Own Restaurant Zone'}
+                              </span>
+                              <span className="text-[11px] font-semibold text-neutral-500">
+                                {lang === 'bn' ? targetRest.nameBn : targetRest.name}
+                              </span>
+                            </div>
+                            <h2 className="font-bold text-base text-[#2E3138] mt-1">
+                              {lang === 'bn'
+                                ? 'আপনার রেস্টুরেন্টের ডেলিভারি জোন ম্যাপে এডিট করুন'
+                                : 'Edit Your Restaurant Delivery Zone on Map'}
+                            </h2>
+                            <p className="text-xs text-neutral-500">
+                              {lang === 'bn'
+                                ? 'ম্যাপে ক্লিক বা পিন টেনে শুধু আপনার নিজের রেস্টুরেন্টের কাভারেজ এলাকা, রেডিয়াস ও ডেলিভারি ফি নির্ধারণ করুন।'
+                                : 'Click the map or drag the pink pin to adjust only your own restaurant delivery area, coverage radius, and delivery fee.'}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setZoneDraft((prev) => ({
+                                ...prev,
+                                lat: Number(targetRest.lat) || prev.lat,
+                                lng: Number(targetRest.lng) || prev.lng,
+                              }))
+                            }
+                            className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-neutral-50 hover:border-[#E21B70] text-[11px] font-semibold text-neutral-700"
+                          >
+                            {lang === 'bn' ? 'স্টোর পিনে সেন্টার করুন' : 'Center on Store Pin'}
+                          </button>
+                        </div>
+
+                        <DhakaMapPicker
+                          mapsApiKey={mapsApiKey}
+                          lang={lang}
+                          center={{ lat: zoneDraft.lat, lng: zoneDraft.lng }}
+                          markerLabel={lang === 'bn' ? targetRest.nameBn : targetRest.name}
+                          pinType="vendor"
+                          restaurantName={targetRest.name}
+                          riderZones={[vendorZoneOverlay]}
+                          showRiderZones
+                          selectedZoneCode={vendorZoneOverlay.zoneCode}
+                          editableZoneCode={canEditOwnZone ? vendorZoneOverlay.zoneCode : null}
+                          onMoveEditableZone={({ lat, lng }) => {
+                            if (!canEditOwnZone) return;
+                            setZoneDraft((prev) => ({
+                              ...prev,
+                              lat: Number(lat.toFixed(6)),
+                              lng: Number(lng.toFixed(6)),
+                            }));
+                          }}
+                          disableInteractiveOriginLine
+                          hidePositioningControls
+                          interactive={canEditOwnZone}
+                          heightClass="h-[270px]"
+                        />
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          <div>
+                            <label className="block font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn' ? 'জোনের নাম (English)' : 'Zone Name (EN)'}
+                            </label>
+                            <input
+                              type="text"
+                              disabled={!canEditOwnZone}
+                              value={zoneDraft.zoneName}
+                              onChange={(e) =>
+                                setZoneDraft((prev) => ({ ...prev, zoneName: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn' ? 'জোনের নাম (বাংলা)' : 'Zone Name (BN)'}
+                            </label>
+                            <input
+                              type="text"
+                              disabled={!canEditOwnZone}
+                              value={zoneDraft.zoneNameBn}
+                              onChange={(e) =>
+                                setZoneDraft((prev) => ({ ...prev, zoneNameBn: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="font-semibold text-neutral-700">
+                                {lang === 'bn' ? 'ডেলিভারি কাভারেজ রেডিয়াস' : 'Delivery Coverage Radius'}
+                              </label>
+                              <span className="font-extrabold text-[#E21B70] tabular-nums">
+                                {(zoneDraft.radiusMeters / 1000).toFixed(1)} km ({zoneDraft.radiusMeters} m)
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              aria-label="Restaurant delivery coverage radius"
+                              disabled={!canEditOwnZone}
+                              min={500}
+                              max={10000}
+                              step={100}
+                              value={zoneDraft.radiusMeters}
+                              onChange={(e) =>
+                                setZoneDraft((prev) => ({
+                                  ...prev,
+                                  radiusMeters: Number(e.target.value),
+                                }))
+                              }
+                              className="w-full accent-[#E21B70]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn' ? 'জোন ডেলিভারি ফি (৳)' : 'Zone Delivery Fee (৳)'}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={1000}
+                              disabled={!canEditOwnZone}
+                              value={zoneDraft.deliveryFee}
+                              onChange={(e) =>
+                                setZoneDraft((prev) => ({
+                                  ...prev,
+                                  deliveryFee: Math.max(0, Number(e.target.value) || 0),
+                                }))
+                              }
+                              className="w-full px-3 py-2 rounded-lg border border-neutral-200 bg-white text-xs font-bold tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn' ? 'জোন সেন্টার GPS' : 'Zone Center Coordinates'}
+                            </label>
+                            <div className="px-3 py-2 rounded-lg border border-neutral-200 bg-neutral-50 text-[11px] font-mono-nums text-neutral-600 truncate">
+                              {zoneDraft.lat.toFixed(4)}, {zoneDraft.lng.toFixed(4)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-neutral-100 text-xs">
+                          <label className="inline-flex items-center gap-2 font-semibold text-neutral-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              disabled={!canEditOwnZone}
+                              checked={zoneDraft.isEnabled}
+                              onChange={(e) =>
+                                setZoneDraft((prev) => ({ ...prev, isEnabled: e.target.checked }))
+                              }
+                              className="accent-[#E21B70]"
+                            />
+                            <span>
+                              {lang === 'bn'
+                                ? 'কাস্টমারদের জন্য নিজস্ব ডেলিভারি জোন চালু রাখুন'
+                                : 'Enable custom restaurant delivery zone for customers'}
+                            </span>
+                          </label>
+
+                          <button
+                            type="button"
+                            data-testid="vendor-save-zone-btn"
+                            disabled={savingZone || !canEditOwnZone}
+                            onClick={handleSaveOwnDeliveryZone}
+                            className="px-4 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold disabled:opacity-50"
+                          >
+                            {savingZone
+                              ? lang === 'bn'
+                                ? 'সংরক্ষণ হচ্ছে...'
+                                : 'Saving Zone...'
+                              : lang === 'bn'
+                              ? 'নিজস্ব জোন সংরক্ষণ করুন'
+                              : 'Save My Delivery Zone'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <form
                     onSubmit={handleSaveSettings}

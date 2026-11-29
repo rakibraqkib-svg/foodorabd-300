@@ -117,6 +117,41 @@ export interface ExtraRiderMapPin {
   selected?: boolean;
 }
 
+export interface RiderZoneMapOverlay {
+  zoneCode: string;
+  zoneName: string;
+  zoneNameBn: string;
+  zoneLabel: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  deliveryFee: number;
+  approvedCount: number;
+  onlineCount: number;
+  pendingCount: number;
+  hasActiveCoverage: boolean;
+  isEnabled?: boolean;
+  isCustom?: boolean;
+}
+
+export interface NearbyRestaurantMapPin {
+  id: number;
+  name: string;
+  nameBn?: string;
+  slug: string;
+  cuisine: string;
+  area: string;
+  lat: number;
+  lng: number;
+  rating: number;
+  deliveryTimeMin: number;
+  deliveryFee: number;
+  distanceKm?: number;
+  isOpen: boolean;
+  discountPct?: number;
+  hasActiveRiderZone?: boolean;
+}
+
 class GoogleMapErrorBoundary extends React.Component<
   { children: React.ReactNode; onCrash: () => void },
   { hasError: boolean }
@@ -159,6 +194,19 @@ interface DhakaMapPickerProps {
   telemetryBadgeClassName?: string;
   extraRiders?: ExtraRiderMapPin[];
   onSelectRiderPin?: (riderId: number) => void;
+  riderZones?: RiderZoneMapOverlay[];
+  showRiderZones?: boolean;
+  selectedZoneCode?: string | null;
+  onSelectZoneOverlay?: (zone: RiderZoneMapOverlay) => void;
+  editableZoneCode?: string | null;
+  onMoveEditableZone?: (payload: { zoneCode: string; lat: number; lng: number }) => void;
+  nearbyRestaurants?: NearbyRestaurantMapPin[];
+  selectedRestaurantId?: number | null;
+  onSelectRestaurantPin?: (restaurantId: number) => void;
+  fitMode?: 'default' | 'dhaka_zones' | 'nearby';
+  disableInteractiveOriginLine?: boolean;
+  hideUserMarker?: boolean;
+  hidePositioningControls?: boolean;
   interactive?: boolean;
   enableInteractivePointRoute?: boolean;
   onSwapInteractiveRoute?: () => void;
@@ -857,7 +905,14 @@ function TrackingBoundsAndRiderVector({
         ? !currentBounds.contains({ lat: rLat, lng: rLng })
         : false;
 
-    if (fittedKeyRef.current !== endpointKey || riderOutsideView) {
+    if (
+      fittedKeyRef.current !== endpointKey ||
+      (riderOutsideView && !(typeof sLat !== 'number' && typeof tLat !== 'number' && cLat === rLat && cLng === rLng))
+    ) {
+      if (typeof sLat !== 'number' && typeof tLat !== 'number' && Math.abs(cLat - rLat) < 0.0001 && Math.abs(cLng - rLng) < 0.0001) {
+        fittedKeyRef.current = endpointKey;
+        return;
+      }
       const bounds = new LatLngBoundsCtor();
       bounds.extend({ lat: cLat, lng: cLng });
       bounds.extend({ lat: rLat, lng: rLng });
@@ -910,6 +965,133 @@ function MapCenterSync({
   return null;
 }
 
+function GoogleRiderZonesOverlay({
+  riderZones,
+  showRiderZones,
+  selectedZoneCode,
+  editableZoneCode,
+  onSelectZoneOverlay,
+  onMoveEditableZone,
+  fitMode,
+}: {
+  riderZones?: RiderZoneMapOverlay[];
+  showRiderZones?: boolean;
+  selectedZoneCode?: string | null;
+  editableZoneCode?: string | null;
+  onSelectZoneOverlay?: (zone: RiderZoneMapOverlay) => void;
+  onMoveEditableZone?: (payload: { zoneCode: string; lat: number; lng: number }) => void;
+  fitMode?: 'default' | 'dhaka_zones' | 'nearby';
+}) {
+  const map = useMap();
+  const mapsLib = useMapsLibrary('maps');
+  const coreLib = useMapsLibrary('core');
+  const circlesRef = useRef<Array<{ setMap: (m: unknown) => void }>>([]);
+  const onSelectRef = useRef(onSelectZoneOverlay);
+  const onMoveRef = useRef(onMoveEditableZone);
+  const fittedRef = useRef<string>('');
+  onSelectRef.current = onSelectZoneOverlay;
+  onMoveRef.current = onMoveEditableZone;
+
+  useEffect(() => {
+    circlesRef.current.forEach((c) => c.setMap(null));
+    circlesRef.current = [];
+    if (!map || !mapsLib || !showRiderZones || !riderZones || riderZones.length === 0) {
+      return;
+    }
+
+    const CircleCtor = (
+      mapsLib as unknown as {
+        Circle?: new (opts: Record<string, unknown>) => {
+          setMap: (m: unknown) => void;
+          addListener?: (
+            ev: string,
+            cb: (e: { latLng?: { lat: () => number; lng: () => number } }) => void
+          ) => void;
+        };
+      }
+    ).Circle;
+    if (!CircleCtor) return;
+
+    const created = riderZones.map((z) => {
+      const isFocused = editableZoneCode === z.zoneCode || selectedZoneCode === z.zoneCode;
+      const isDisabled = z.isEnabled === false;
+      const strokeColor = isFocused
+        ? '#E21B70'
+        : isDisabled
+        ? '#6B7280'
+        : z.hasActiveCoverage
+        ? '#059669'
+        : '#D97706';
+      const fillColor = isFocused
+        ? '#E21B70'
+        : isDisabled
+        ? '#9CA3AF'
+        : z.hasActiveCoverage
+        ? '#10B981'
+        : '#F59E0B';
+      const circle = new CircleCtor({
+        map,
+        center: { lat: z.lat, lng: z.lng },
+        radius: Math.max(400, z.radiusMeters || 2400),
+        strokeColor,
+        strokeOpacity: isFocused ? 0.95 : 0.72,
+        strokeWeight: isFocused ? 2.5 : 1.5,
+        fillColor,
+        fillOpacity: isFocused ? 0.2 : isDisabled ? 0.08 : 0.13,
+        clickable: true,
+        zIndex: isFocused ? 20 : 10,
+      });
+      circle.addListener?.('click', (ev) => {
+        if (editableZoneCode && onMoveRef.current && ev?.latLng) {
+          onMoveRef.current({
+            zoneCode: editableZoneCode,
+            lat: ev.latLng.lat(),
+            lng: ev.latLng.lng(),
+          });
+          return;
+        }
+        onSelectRef.current?.(z);
+      });
+      return circle;
+    });
+
+    circlesRef.current = created;
+
+    if (fitMode === 'dhaka_zones' && coreLib) {
+      const zoneCodesKey = riderZones.map((z) => z.zoneCode).join('|');
+      if (fittedRef.current !== zoneCodesKey) {
+        const LatLngBoundsCtor = (
+          coreLib as unknown as {
+            LatLngBounds?: new () => { extend: (pt: { lat: number; lng: number }) => void };
+          }
+        ).LatLngBounds;
+        if (LatLngBoundsCtor) {
+          const bounds = new LatLngBoundsCtor();
+          riderZones.forEach((z) => {
+            const radiusM = Math.max(500, z.radiusMeters || 1800);
+            const dLat = radiusM / 111320;
+            const dLng = dLat / Math.max(0.2, Math.cos((z.lat * Math.PI) / 180));
+            bounds.extend({ lat: z.lat + dLat, lng: z.lng + dLng });
+            bounds.extend({ lat: z.lat - dLat, lng: z.lng - dLng });
+          });
+          (map as unknown as { fitBounds: (b: unknown, padding?: unknown) => void }).fitBounds(
+            bounds,
+            FIT_BOUNDS_PADDING
+          );
+          fittedRef.current = zoneCodesKey;
+        }
+      }
+    }
+
+    return () => {
+      created.forEach((c) => c.setMap(null));
+      circlesRef.current = [];
+    };
+  }, [map, mapsLib, coreLib, riderZones, showRiderZones, selectedZoneCode, editableZoneCode, fitMode]);
+
+  return null;
+}
+
 function GoogleMapInner({
   lang,
   center,
@@ -928,6 +1110,17 @@ function GoogleMapInner({
   telemetryBadgeClassName,
   extraRiders,
   onSelectRiderPin,
+  riderZones,
+  showRiderZones,
+  selectedZoneCode,
+  onSelectZoneOverlay,
+  editableZoneCode,
+  onMoveEditableZone,
+  nearbyRestaurants,
+  selectedRestaurantId,
+  onSelectRestaurantPin,
+  fitMode = 'default',
+  hideUserMarker,
   interactive,
   showTraffic,
   routeSummary,
@@ -1060,6 +1253,17 @@ function GoogleMapInner({
         telemetryBadgeClassName={telemetryBadgeClassName}
         extraRiders={extraRiders}
         onSelectRiderPin={onSelectRiderPin}
+        riderZones={riderZones}
+        showRiderZones={showRiderZones}
+        selectedZoneCode={selectedZoneCode}
+        onSelectZoneOverlay={onSelectZoneOverlay}
+        editableZoneCode={editableZoneCode}
+        onMoveEditableZone={onMoveEditableZone}
+        nearbyRestaurants={nearbyRestaurants}
+        selectedRestaurantId={selectedRestaurantId}
+        onSelectRestaurantPin={onSelectRestaurantPin}
+        fitMode={fitMode}
+        hideUserMarker={hideUserMarker}
         interactive={interactive}
         showTraffic={showTraffic}
         routeSummary={routeSummary}
@@ -1071,7 +1275,8 @@ function GoogleMapInner({
   }
 
   const showBangladeshZoom = Boolean(
-    (extraRiders && extraRiders.length > 0) || !isPointInsideDhakaMetro(center.lat, center.lng)
+    fitMode === 'default' &&
+      ((extraRiders && extraRiders.length > 0) || !isPointInsideDhakaMetro(center.lat, center.lng))
   );
   const isGoogleMapsReady =
     status === APILoadingStatus.LOADED &&
@@ -1086,7 +1291,7 @@ function GoogleMapInner({
     >
       <GoogleMap
         defaultCenter={center}
-        defaultZoom={showBangladeshZoom ? 7 : 14}
+        defaultZoom={fitMode === 'dhaka_zones' ? 12 : fitMode === 'nearby' ? 13 : showBangladeshZoom ? 7 : 14}
         mapId="DEMO_MAP_ID"
         gestureHandling="greedy"
         clickableIcons={false}
@@ -1094,25 +1299,114 @@ function GoogleMapInner({
         internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
         className="w-full h-full"
         onClick={(ev) => {
-          if (!interactive || !ev.detail?.latLng) return;
+          if (!ev.detail?.latLng) return;
           const rawLatLng = ev.detail.latLng as unknown as {
             lat: number | (() => number);
             lng: number | (() => number);
           };
           const lat = typeof rawLatLng.lat === 'function' ? rawLatLng.lat() : rawLatLng.lat;
           const lng = typeof rawLatLng.lng === 'function' ? rawLatLng.lng() : rawLatLng.lng;
+          if (editableZoneCode && onMoveEditableZone) {
+            skipPanRef.current = { lat, lng };
+            onMoveEditableZone({ zoneCode: editableZoneCode, lat, lng });
+            return;
+          }
+          if (!interactive) return;
           emitLocation(lat, lng);
         }}
       >
         <MapCenterSync center={center} skipPanRef={skipPanRef} />
         {isGoogleMapsReady && <TrafficLayerOverlay enabled={trafficLayerOn} />}
         {isGoogleMapsReady && (
+          <GoogleRiderZonesOverlay
+            riderZones={riderZones}
+            showRiderZones={showRiderZones}
+            selectedZoneCode={selectedZoneCode}
+            editableZoneCode={editableZoneCode}
+            onSelectZoneOverlay={onSelectZoneOverlay}
+            onMoveEditableZone={onMoveEditableZone}
+            fitMode={fitMode}
+          />
+        )}
+        {isGoogleMapsReady &&
+          showRiderZones &&
+          riderZones?.map((z) => {
+            const isEditable = editableZoneCode === z.zoneCode;
+            const isSelected = selectedZoneCode === z.zoneCode || isEditable;
+            return (
+              <AdvancedMarker
+                key={`gzone-${z.zoneCode}`}
+                position={{ lat: z.lat, lng: z.lng }}
+                title={`${z.zoneCode} — ${lang === 'bn' ? z.zoneNameBn : z.zoneName}`}
+                draggable={Boolean(isEditable)}
+                zIndex={isEditable ? 80 : 15}
+                onClick={() => onSelectZoneOverlay?.(z)}
+                onDragEnd={(ev) => {
+                  if (isEditable && ev.latLng && onMoveEditableZone) {
+                    skipPanRef.current = { lat: ev.latLng.lat(), lng: ev.latLng.lng() };
+                    onMoveEditableZone({
+                      zoneCode: z.zoneCode,
+                      lat: ev.latLng.lat(),
+                      lng: ev.latLng.lng(),
+                    });
+                  }
+                }}
+              >
+                <div
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border shadow-md whitespace-nowrap cursor-pointer transition-transform ${
+                    isSelected
+                      ? 'bg-[#E21B70] text-white border-white scale-110'
+                      : z.isEnabled === false
+                      ? 'bg-neutral-500 text-white border-white opacity-80'
+                      : z.hasActiveCoverage
+                      ? 'bg-emerald-700 text-white border-white'
+                      : 'bg-amber-600 text-white border-white'
+                  }`}
+                >
+                  {z.zoneCode.replace('ZONE ', 'Z')} · {lang === 'bn' ? z.zoneNameBn : z.zoneName}
+                  {z.onlineCount > 0 ? ` (${z.onlineCount}🟢)` : ''}
+                </div>
+              </AdvancedMarker>
+            );
+          })}
+        {isGoogleMapsReady &&
+          nearbyRestaurants?.map((rest) => {
+            const isSel = selectedRestaurantId === rest.id;
+            return (
+              <AdvancedMarker
+                key={`grest-${rest.id}`}
+                position={{ lat: rest.lat, lng: rest.lng }}
+                title={`${rest.name} (${rest.area})`}
+                zIndex={isSel ? 90 : 50}
+                onClick={() => onSelectRestaurantPin?.(rest.id)}
+              >
+                <div
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-lg border-2 cursor-pointer transition-transform ${
+                    isSel
+                      ? 'bg-[#E21B70] text-white border-white scale-110'
+                      : rest.isOpen
+                      ? 'bg-white text-[#2E3138] border-[#E21B70]'
+                      : 'bg-neutral-200 text-neutral-600 border-white'
+                  }`}
+                >
+                  <span>🍽️</span>
+                  <span className="max-w-[110px] truncate">
+                    {lang === 'bn' && rest.nameBn ? rest.nameBn : rest.name}
+                  </span>
+                  <span className={isSel ? 'text-white/90' : 'text-amber-600'}>
+                    ★{rest.rating.toFixed(1)}
+                  </span>
+                </div>
+              </AdvancedMarker>
+            );
+          })}
+        {isGoogleMapsReady && !hideUserMarker && (
           <AdvancedMarker
             position={center}
             title={pinAppearance.primaryLabel}
-            draggable={Boolean(interactive)}
+            draggable={Boolean(interactive && !editableZoneCode)}
             onDragEnd={(ev) => {
-              if (interactive && ev.latLng) {
+              if (interactive && !editableZoneCode && ev.latLng) {
                 emitLocation(ev.latLng.lat(), ev.latLng.lng());
               }
             }}
@@ -1231,14 +1525,18 @@ function GoogleMapInner({
           vehicleMode={vehicleMode}
           className={
             telemetryBadgeClassName ||
-            (interactive ? 'absolute bottom-12 left-2.5' : 'absolute bottom-6 left-2.5')
+            (interactive ? 'absolute bottom-14 left-2.5' : 'absolute bottom-6 left-2.5')
           }
         />
       )}
       {interactive && (
-        <div className="absolute bottom-2.5 left-2.5 right-12 flex items-center justify-between gap-2 bg-white/95 backdrop-blur-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-neutral-700 shadow-xs">
+        <div className="absolute bottom-5 left-2.5 right-14 flex items-center justify-between gap-2 bg-white/95 backdrop-blur-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-neutral-700 shadow-xs">
           <span className="truncate">
-            {resolving
+            {editableZoneCode
+              ? lang === 'bn'
+                ? `${editableZoneCode} সম্পাদনা: ম্যাপে ক্লিক বা পিন টানুন`
+                : `Editing ${editableZoneCode}: Click map or drag pin to reposition`
+              : resolving
               ? lang === 'bn'
                 ? 'ঠিকানা নির্ধারণ হচ্ছে...'
                 : 'Setting pinned location...'
@@ -1247,28 +1545,32 @@ function GoogleMapInner({
               : lang === 'bn'
               ? 'ম্যাপে ক্লিক বা পিন টানুন · '
               : 'Click map or drag pin · '}
-            <span className="font-mono-nums text-neutral-500">
-              {center.lat.toFixed(4)}, {center.lng.toFixed(4)}
-              {typeof displayDistanceKm === 'number' && typeof displayEtaMinutes === 'number'
-                ? ` · ${displayDistanceKm.toFixed(1)} ${lang === 'bn' ? 'কিমি' : 'km'} · ~${formatDurationEstimate(displayEtaMinutes, lang)}`
-                : ''}
-            </span>
+            {!editableZoneCode && (
+              <span className="font-mono-nums text-neutral-500">
+                {center.lat.toFixed(4)}, {center.lng.toFixed(4)}
+                {typeof displayDistanceKm === 'number' && typeof displayEtaMinutes === 'number'
+                  ? ` · ${displayDistanceKm.toFixed(1)} ${lang === 'bn' ? 'কিমি' : 'km'} · ~${formatDurationEstimate(displayEtaMinutes, lang)}`
+                  : ''}
+              </span>
+            )}
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(
-                  (pos) => emitLocation(pos.coords.latitude, pos.coords.longitude, false),
-                  () => emitLocation(23.7949, 90.4144, false)
-                );
-              }
-            }}
-            className="inline-flex items-center gap-1 text-[#E21B70] font-bold hover:underline whitespace-nowrap shrink-0"
-          >
-            <LocateFixed className="w-3.5 h-3.5" />
-            <span>GPS</span>
-          </button>
+          {!editableZoneCode && (
+            <button
+              type="button"
+              onClick={() => {
+                if (navigator.geolocation) {
+                  navigator.geolocation.getCurrentPosition(
+                    (pos) => emitLocation(pos.coords.latitude, pos.coords.longitude, false),
+                    () => emitLocation(23.7949, 90.4144, false)
+                  );
+                }
+              }}
+              className="inline-flex items-center gap-1 text-[#E21B70] font-bold hover:underline whitespace-nowrap shrink-0"
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+              <span>GPS</span>
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -1322,6 +1624,46 @@ function buildLeafletRiderHtml(
   `;
 }
 
+function buildLeafletZoneBadgeHtml(
+  zone: RiderZoneMapOverlay,
+  lang: Lang,
+  selected: boolean,
+  editable: boolean
+): string {
+  const shortCode = zone.zoneCode.replace('ZONE ', 'Z');
+  const zoneTitle = lang === 'bn' ? zone.zoneNameBn : zone.zoneName;
+  const bg = selected || editable ? '#E21B70' : zone.isEnabled === false ? '#6B7280' : zone.hasActiveCoverage ? '#047857' : '#D97706';
+  const onlineDot = zone.onlineCount > 0 ? ` · ${zone.onlineCount}🟢` : '';
+  const dragHint = editable ? ' ✥' : '';
+  return `
+    <div style="transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:9999px;background:${bg};color:#ffffff;font-size:10px;font-weight:800;border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.28);white-space:nowrap;cursor:pointer;">
+      <span>${escapeHtml(`${shortCode} · ${zoneTitle}${onlineDot}${dragHint}`)}</span>
+    </div>
+  `;
+}
+
+function buildLeafletRestaurantPinHtml(
+  rest: NearbyRestaurantMapPin,
+  lang: Lang,
+  selected: boolean
+): string {
+  const name = lang === 'bn' && rest.nameBn ? rest.nameBn : rest.name;
+  const bg = selected ? '#E21B70' : rest.isOpen ? '#FFFFFF' : '#E5E7EB';
+  const color = selected ? '#FFFFFF' : rest.isOpen ? '#2E3138' : '#6B7280';
+  const border = selected ? '#FFFFFF' : rest.isOpen ? '#E21B70' : '#9CA3AF';
+  const starColor = selected ? '#FDE68A' : '#D97706';
+  return `
+    <div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
+      <div style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:9999px;background:${bg};color:${color};border:2px solid ${border};font-size:11px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.25);">
+        <span>🍽️</span>
+        <span style="max-width:115px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(name)}</span>
+        <span style="color:${starColor};font-size:10px;">★${rest.rating.toFixed(1)}</span>
+      </div>
+      <span style="width:8px;height:8px;background:${border};transform:rotate(45deg);margin-top:-4px;"></span>
+    </div>
+  `;
+}
+
 function FallbackDhakaMap({
   lang,
   center,
@@ -1340,6 +1682,17 @@ function FallbackDhakaMap({
   telemetryBadgeClassName,
   extraRiders,
   onSelectRiderPin,
+  riderZones,
+  showRiderZones,
+  selectedZoneCode,
+  onSelectZoneOverlay,
+  editableZoneCode,
+  onMoveEditableZone,
+  nearbyRestaurants,
+  selectedRestaurantId,
+  onSelectRestaurantPin,
+  fitMode = 'default',
+  hideUserMarker,
   interactive,
   routeSummary,
   onRouteSummary,
@@ -1356,9 +1709,15 @@ function FallbackDhakaMap({
   const fittedKeyRef = useRef<string>('');
   const onSelectRef = useRef(onSelectLocation);
   const onSelectRiderRef = useRef(onSelectRiderPin);
+  const onSelectZoneRef = useRef(onSelectZoneOverlay);
+  const onMoveZoneRef = useRef(onMoveEditableZone);
+  const onSelectRestaurantRef = useRef(onSelectRestaurantPin);
   const onRouteSummaryRef = useRef(onRouteSummary);
   onSelectRef.current = onSelectLocation;
   onSelectRiderRef.current = onSelectRiderPin;
+  onSelectZoneRef.current = onSelectZoneOverlay;
+  onMoveZoneRef.current = onMoveEditableZone;
+  onSelectRestaurantRef.current = onSelectRestaurantPin;
   onRouteSummaryRef.current = onRouteSummary;
 
   const reverseSeqRef = useRef(0);
@@ -1497,7 +1856,11 @@ function FallbackDhakaMap({
     if (!el) return;
 
     const initialZoom =
-      (extraRiders && extraRiders.length > 0) || !isPointInsideDhakaMetro(center.lat, center.lng)
+      fitMode === 'dhaka_zones'
+        ? 12
+        : fitMode === 'nearby'
+        ? 13
+        : (extraRiders && extraRiders.length > 0) || !isPointInsideDhakaMetro(center.lat, center.lng)
         ? 8
         : 15;
 
@@ -1539,6 +1902,14 @@ function FallbackDhakaMap({
     const map = mapRef.current;
     if (!map) return;
     const handleClick = (ev: L.LeafletMouseEvent) => {
+      if (editableZoneCode && onMoveZoneRef.current) {
+        onMoveZoneRef.current({
+          zoneCode: editableZoneCode,
+          lat: ev.latlng.lat,
+          lng: ev.latlng.lng,
+        });
+        return;
+      }
       if (!interactive) return;
       emitOsmLocation(ev.latlng.lat, ev.latlng.lng);
     };
@@ -1547,7 +1918,7 @@ function FallbackDhakaMap({
       map.off('click', handleClick);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [interactive, lang]);
+  }, [interactive, editableZoneCode, lang]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1612,23 +1983,123 @@ function FallbackDhakaMap({
       ).addTo(group);
     }
 
-    const primaryIcon = L.divIcon({
-      className: 'foodora-osm-pin-wrapper !bg-transparent !border-0',
-      html: buildLeafletPinHtml(pinAppearance.primaryLabel, pinAppearance.primaryRole),
-      iconSize: [0, 0],
-      iconAnchor: [0, 0],
-    });
-    const primaryMarker = L.marker([center.lat, center.lng], {
-      icon: primaryIcon,
-      draggable: Boolean(interactive),
-      title: pinAppearance.primaryLabel,
-    }).addTo(group);
+    if (showRiderZones && riderZones && riderZones.length > 0) {
+      riderZones.forEach((z) => {
+        const isEditable = editableZoneCode === z.zoneCode;
+        const isSelected = selectedZoneCode === z.zoneCode || isEditable;
+        const isDisabled = z.isEnabled === false;
+        const strokeColor = isSelected
+          ? '#E21B70'
+          : isDisabled
+          ? '#6B7280'
+          : z.hasActiveCoverage
+          ? '#059669'
+          : '#D97706';
+        const fillColor = isSelected
+          ? '#E21B70'
+          : isDisabled
+          ? '#9CA3AF'
+          : z.hasActiveCoverage
+          ? '#10B981'
+          : '#F59E0B';
 
-    if (interactive) {
-      primaryMarker.on('dragend', () => {
-        const ll = primaryMarker.getLatLng();
-        emitOsmLocation(ll.lat, ll.lng);
+        const circle = L.circle([z.lat, z.lng], {
+          radius: Math.max(400, z.radiusMeters || 2400),
+          color: strokeColor,
+          weight: isSelected ? 2.5 : 1.6,
+          opacity: isSelected ? 0.95 : 0.78,
+          fillColor,
+          fillOpacity: isSelected ? 0.2 : isDisabled ? 0.08 : 0.12,
+          dashArray: isDisabled || (!z.hasActiveCoverage && !isSelected) ? '6 5' : undefined,
+        }).addTo(group);
+
+        circle.on('click', (ev) => {
+          if (editableZoneCode && onMoveZoneRef.current) {
+            L.DomEvent.stopPropagation(ev);
+            onMoveZoneRef.current({
+              zoneCode: editableZoneCode,
+              lat: ev.latlng.lat,
+              lng: ev.latlng.lng,
+            });
+            return;
+          }
+          if (onSelectZoneRef.current) {
+            L.DomEvent.stopPropagation(ev);
+            onSelectZoneRef.current(z);
+          }
+        });
+
+        const zoneBadgeIcon = L.divIcon({
+          className: 'foodora-osm-zone-badge !bg-transparent !border-0',
+          html: buildLeafletZoneBadgeHtml(z, lang, isSelected, isEditable),
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        });
+        const zoneMarker = L.marker([z.lat, z.lng], {
+          icon: zoneBadgeIcon,
+          draggable: Boolean(isEditable),
+          zIndexOffset: isEditable ? 450 : isSelected ? 200 : -40,
+          title: `${z.zoneCode} — ${lang === 'bn' ? z.zoneNameBn : z.zoneName}`,
+        }).addTo(group);
+
+        zoneMarker.on('click', (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          onSelectZoneRef.current?.(z);
+        });
+        if (isEditable) {
+          zoneMarker.on('dragend', () => {
+            const ll = zoneMarker.getLatLng();
+            onMoveZoneRef.current?.({
+              zoneCode: z.zoneCode,
+              lat: ll.lat,
+              lng: ll.lng,
+            });
+          });
+        }
       });
+    }
+
+    if (nearbyRestaurants && nearbyRestaurants.length > 0) {
+      nearbyRestaurants.forEach((rest) => {
+        const isSel = selectedRestaurantId === rest.id;
+        const restIcon = L.divIcon({
+          className: 'foodora-osm-restaurant-pin !bg-transparent !border-0',
+          html: buildLeafletRestaurantPinHtml(rest, lang, isSel),
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        });
+        const rm = L.marker([rest.lat, rest.lng], {
+          icon: restIcon,
+          zIndexOffset: isSel ? 600 : 300,
+          title: `${rest.name} (${rest.area})`,
+        }).addTo(group);
+        rm.on('click', (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          onSelectRestaurantRef.current?.(rest.id);
+        });
+      });
+    }
+
+    if (!hideUserMarker) {
+      const primaryIcon = L.divIcon({
+        className: 'foodora-osm-pin-wrapper !bg-transparent !border-0',
+        html: buildLeafletPinHtml(pinAppearance.primaryLabel, pinAppearance.primaryRole),
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      });
+      const primaryMarker = L.marker([center.lat, center.lng], {
+        icon: primaryIcon,
+        draggable: Boolean(interactive && !editableZoneCode),
+        zIndexOffset: 500,
+        title: pinAppearance.primaryLabel,
+      }).addTo(group);
+
+      if (interactive && !editableZoneCode) {
+        primaryMarker.on('dragend', () => {
+          const ll = primaryMarker.getLatLng();
+          emitOsmLocation(ll.lat, ll.lng);
+        });
+      }
     }
 
     if (secondaryPoint) {
@@ -1677,28 +2148,49 @@ function FallbackDhakaMap({
       });
     });
 
-    const multiPoints: Array<[number, number]> = [[center.lat, center.lng]];
-    if (secondaryPoint) multiPoints.push([secondaryPoint.lat, secondaryPoint.lng]);
-    if (riderPoint) multiPoints.push([riderPoint.lat, riderPoint.lng]);
-    if (extraRiders && extraRiders.length > 0) {
-      extraRiders.forEach((er) => multiPoints.push([er.lat, er.lng]));
-    }
-
-    if (multiPoints.length > 1) {
-      const boundsKey = multiPoints.map((pt) => `${pt[0].toFixed(4)},${pt[1].toFixed(4)}`).join('|');
-      if (fittedKeyRef.current !== boundsKey) {
-        map.fitBounds(L.latLngBounds(multiPoints), { padding: [42, 42], maxZoom: 15 });
-        fittedKeyRef.current = boundsKey;
+    if (fitMode === 'dhaka_zones' && riderZones && riderZones.length > 0) {
+      const zonesKey = `zones:${riderZones.map((z) => z.zoneCode).join('|')}`;
+      if (fittedKeyRef.current !== zonesKey) {
+        const zBounds = L.latLngBounds(riderZones.map((z) => [z.lat, z.lng] as [number, number]));
+        map.fitBounds(zBounds, { padding: [36, 36], maxZoom: 13 });
+        fittedKeyRef.current = zonesKey;
+      }
+    } else if (fitMode === 'nearby') {
+      const nearbyKey = `nearby:${center.lat.toFixed(4)},${center.lng.toFixed(4)}`;
+      if (fittedKeyRef.current !== nearbyKey) {
+        const pts: Array<[number, number]> = [[center.lat, center.lng]];
+        (nearbyRestaurants || []).slice(0, 4).forEach((r) => pts.push([r.lat, r.lng]));
+        if (pts.length > 1) {
+          map.fitBounds(L.latLngBounds(pts), { padding: [46, 46], maxZoom: 14 });
+        } else {
+          map.setView([center.lat, center.lng], 13, { animate: true });
+        }
+        fittedKeyRef.current = nearbyKey;
       }
     } else {
-      const singleKey = `single:${center.lat.toFixed(5)},${center.lng.toFixed(5)}`;
-      if (fittedKeyRef.current !== singleKey) {
-        map.setView(
-          [center.lat, center.lng],
-          Math.max(map.getZoom(), isPointInsideDhakaMetro(center.lat, center.lng) ? 15 : 13),
-          { animate: true }
-        );
-        fittedKeyRef.current = singleKey;
+      const multiPoints: Array<[number, number]> = [[center.lat, center.lng]];
+      if (secondaryPoint) multiPoints.push([secondaryPoint.lat, secondaryPoint.lng]);
+      if (riderPoint) multiPoints.push([riderPoint.lat, riderPoint.lng]);
+      if (extraRiders && extraRiders.length > 0) {
+        extraRiders.forEach((er) => multiPoints.push([er.lat, er.lng]));
+      }
+
+      if (multiPoints.length > 1) {
+        const boundsKey = multiPoints.map((pt) => `${pt[0].toFixed(4)},${pt[1].toFixed(4)}`).join('|');
+        if (fittedKeyRef.current !== boundsKey) {
+          map.fitBounds(L.latLngBounds(multiPoints), { padding: [42, 42], maxZoom: 15 });
+          fittedKeyRef.current = boundsKey;
+        }
+      } else {
+        const singleKey = `single:${center.lat.toFixed(5)},${center.lng.toFixed(5)}`;
+        if (fittedKeyRef.current !== singleKey) {
+          map.setView(
+            [center.lat, center.lng],
+            Math.max(map.getZoom(), isPointInsideDhakaMetro(center.lat, center.lng) ? 15 : 13),
+            { animate: true }
+          );
+          fittedKeyRef.current = singleKey;
+        }
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1719,6 +2211,15 @@ function FallbackDhakaMap({
     osmRouteCoords,
     routeSummary?.trafficSeverity,
     extraRiders,
+    riderZones,
+    showRiderZones,
+    selectedZoneCode,
+    editableZoneCode,
+    nearbyRestaurants,
+    selectedRestaurantId,
+    fitMode,
+    hideUserMarker,
+    lang,
     interactive,
   ]);
 
@@ -1751,7 +2252,7 @@ function FallbackDhakaMap({
         />
       )}
 
-      {interactive && (
+      {interactive && !editableZoneCode && (
         <div className="absolute top-2 left-12 right-36 z-[400] hidden sm:flex items-center gap-1 overflow-x-auto no-scrollbar pointer-events-auto">
           {pinButtons.map((area) => {
             const isClose =
@@ -1779,7 +2280,13 @@ function FallbackDhakaMap({
 
       <div className="absolute bottom-2 left-2 right-2 z-[400] flex items-center justify-between gap-2 bg-white/95 backdrop-blur-xs border border-neutral-200 rounded-lg px-3 py-1.5 text-xs text-neutral-600 shadow-xs">
         <span className="truncate">
-          {resolving ? (
+          {editableZoneCode ? (
+            <span className="font-semibold text-[#E21B70]">
+              {lang === 'bn'
+                ? `${editableZoneCode} সম্পাদনা: ম্যাপে ক্লিক বা পিন টানুন`
+                : `Editing ${editableZoneCode}: Click map or drag pink pin`}
+            </span>
+          ) : resolving ? (
             <span className="font-medium text-[#E21B70]">
               {lang === 'bn' ? 'ঠিকানা নির্ধারণ হচ্ছে...' : 'Resolving street address...'}
             </span>
@@ -1798,7 +2305,7 @@ function FallbackDhakaMap({
             </span>
           )}
         </span>
-        {interactive && (
+        {interactive && !editableZoneCode && (
           <button
             type="button"
             onClick={(ev) => {
@@ -1848,8 +2355,9 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
   }, [props.riderVehicleType]);
 
   const interactiveRouteEnabled =
-    props.enableInteractivePointRoute ??
-    Boolean(props.interactive && !props.secondaryPoint && !props.riderPoint);
+    !props.disableInteractiveOriginLine &&
+    (props.enableInteractivePointRoute ??
+      Boolean(props.interactive && !props.secondaryPoint && !props.riderPoint));
 
   // Capture interactive starting point when moving from place A -> B across all interactive maps
   const [interactiveStartPoint, setInteractiveStartPoint] = useState<{
@@ -1877,6 +2385,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
   }, [interactiveRouteEnabled, interactiveStartPoint, props.center.lat, props.center.lng, props.markerLabel, props.lang]);
 
   const movedFromExternalOrigin =
+    !props.disableInteractiveOriginLine &&
     Boolean(props.originPoint) &&
     !props.secondaryPoint &&
     !props.riderPoint &&
@@ -1884,6 +2393,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
       Math.abs((props.originPoint?.lng ?? 0) - props.center.lng) > 0.0012);
 
   const movedEnoughFromInteractiveStart =
+    !props.disableInteractiveOriginLine &&
     !movedFromExternalOrigin &&
     interactiveRouteEnabled &&
     Boolean(interactiveStartPoint) &&
@@ -2086,6 +2596,17 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
         telemetryBadgeClassName={props.telemetryBadgeClassName}
         extraRiders={props.extraRiders}
         onSelectRiderPin={props.onSelectRiderPin}
+        riderZones={props.riderZones}
+        showRiderZones={props.showRiderZones}
+        selectedZoneCode={props.selectedZoneCode}
+        onSelectZoneOverlay={props.onSelectZoneOverlay}
+        editableZoneCode={props.editableZoneCode}
+        onMoveEditableZone={props.onMoveEditableZone}
+        nearbyRestaurants={props.nearbyRestaurants}
+        selectedRestaurantId={props.selectedRestaurantId}
+        onSelectRestaurantPin={props.onSelectRestaurantPin}
+        fitMode={props.fitMode}
+        hideUserMarker={props.hideUserMarker}
         interactive={props.interactive}
         showTraffic={trafficEnabled}
         routeSummary={routeSummary}
@@ -2120,6 +2641,17 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
             telemetryBadgeClassName={props.telemetryBadgeClassName}
             extraRiders={props.extraRiders}
             onSelectRiderPin={props.onSelectRiderPin}
+            riderZones={props.riderZones}
+            showRiderZones={props.showRiderZones}
+            selectedZoneCode={props.selectedZoneCode}
+            onSelectZoneOverlay={props.onSelectZoneOverlay}
+            editableZoneCode={props.editableZoneCode}
+            onMoveEditableZone={props.onMoveEditableZone}
+            nearbyRestaurants={props.nearbyRestaurants}
+            selectedRestaurantId={props.selectedRestaurantId}
+            onSelectRestaurantPin={props.onSelectRestaurantPin}
+            fitMode={props.fitMode}
+            hideUserMarker={props.hideUserMarker}
             interactive={props.interactive}
             showTraffic={trafficEnabled}
             routeSummary={routeSummary}
@@ -2213,7 +2745,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
       ? `গন্তব্য (${props.center.lat.toFixed(4)}, ${props.center.lng.toFixed(4)})`
       : `Destination (${props.center.lat.toFixed(4)}, ${props.center.lng.toFixed(4)})`);
 
-  const interactiveAbBar = hasRouteContext ? (
+  const interactiveAbBar = props.showDirectionsSummary !== false && hasRouteContext ? (
     <div
       data-testid="interactive-ab-bar"
       className="mb-2 rounded-xl border border-neutral-200 bg-white px-3 py-2 shadow-xs flex items-center justify-between gap-2 text-xs"
@@ -2497,7 +3029,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
     </div>
   ) : null;
 
-  if (!props.interactive) {
+  if (!props.interactive || props.hidePositioningControls) {
     return (
       <div>
         {interactiveAbBar}
