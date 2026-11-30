@@ -58,7 +58,9 @@ import {
   useRealtimeEvents,
 } from '../lib/realtime';
 import {
+  buildDhakaZoneMapOverlays,
   buildRestaurantZoneMapOverlay,
+  buildRiderAssignedAreaOverlay,
   buildVendorAnalytics,
   CUISINE_PRESET_OPTIONS,
   DEFAULT_DELIVERY_FINANCIAL_CONFIG,
@@ -72,6 +74,7 @@ import {
   normalizeAddonsList,
   normalizeVariationsList,
   type RestaurantZoneOverride,
+  type RiderAssignedAreaOverride,
 } from '../lib/marketplace-logic';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
@@ -94,6 +97,7 @@ interface VendorRiderOption {
   restaurantId?: number | null;
   addedByUid?: string | null;
   isOwnRider?: boolean;
+  assignedArea?: RiderAssignedAreaOverride | null;
   fullName: string;
   phone: string;
   email?: string;
@@ -123,6 +127,7 @@ type VendorTab =
   | 'orders'
   | 'menu'
   | 'riders'
+  | 'rider-zones'
   | 'messages'
   | 'analytics'
   | 'earnings'
@@ -193,6 +198,23 @@ export function VendorDashboard({
   const [dmZone, setDmZone] = useState(BANGLADESH_AREAS[0].name);
   const [dmNid, setDmNid] = useState('');
   const [addingDeliveryMan, setAddingDeliveryMan] = useState(false);
+
+  // Per-own-rider map delivery area editor state
+  const [editingRiderAreaId, setEditingRiderAreaId] = useState<number | null>(null);
+  const [riderAreaDraft, setRiderAreaDraft] = useState<{
+    areaName: string;
+    areaNameBn: string;
+    lat: number;
+    lng: number;
+    radiusMeters: number;
+  }>({
+    areaName: BANGLADESH_AREAS[0].name,
+    areaNameBn: BANGLADESH_AREAS[0].nameBn,
+    lat: BANGLADESH_AREAS[0].lat,
+    lng: BANGLADESH_AREAS[0].lng,
+    radiusMeters: 2000,
+  });
+  const [savingRiderArea, setSavingRiderArea] = useState(false);
 
   // Rider Job form state
   const [jobTitle, setJobTitle] = useState('Delivery Rider (Full-Time)');
@@ -508,6 +530,10 @@ export function VendorDashboard({
   const primaryOwnedRestaurant = useMemo(
     () => allRestaurants.find((r) => ownRestaurantIds.includes(r.id)) || restaurant,
     [allRestaurants, ownRestaurantIds, restaurant]
+  );
+  const ownerZoneOverlays = useMemo(
+    () => buildDhakaZoneMapOverlays([], deliveryFinancialConfig),
+    [deliveryFinancialConfig]
   );
 
   const openAddBranchModal = useCallback(() => {
@@ -1046,6 +1072,13 @@ export function VendorDashboard({
           vehicleType: dmVehicle,
           zone: dmZone.trim() || targetRest.area,
           nidNumber: dmNid.trim(),
+          assignedArea: {
+            areaName: dmZone.trim() || targetRest.area,
+            areaNameBn: dmZone.trim() || targetRest.area,
+            lat: Number(targetRest.lat) || BANGLADESH_AREAS[0].lat,
+            lng: Number(targetRest.lng) || BANGLADESH_AREAS[0].lng,
+            radiusMeters: zoneDraft.radiusMeters || 2000,
+          },
         }),
       });
       setDmName('');
@@ -1102,6 +1135,75 @@ export function VendorDashboard({
       );
     } catch (err: unknown) {
       showNotice(err instanceof Error ? err.message : 'Failed to remove delivery man', false);
+    }
+  };
+
+  const openOwnRiderAreaEditor = (rider: VendorRiderOption) => {
+    const existing =
+      rider.assignedArea ||
+      deliveryFinancialConfig.riderAssignedAreas?.[rider.uid] ||
+      null;
+    const baseLat =
+      existing?.lat ??
+      (Number(rider.currentLat) || Number(activeStoreForActions?.lat) || BANGLADESH_AREAS[0].lat);
+    const baseLng =
+      existing?.lng ??
+      (Number(rider.currentLng) || Number(activeStoreForActions?.lng) || BANGLADESH_AREAS[0].lng);
+    setEditingRiderAreaId(rider.id);
+    setRiderAreaDraft({
+      areaName: existing?.areaName || rider.zone || activeStoreForActions?.area || 'Delivery Area',
+      areaNameBn: existing?.areaNameBn || existing?.areaName || rider.zone || 'ডেলিভারি এলাকা',
+      lat: baseLat,
+      lng: baseLng,
+      radiusMeters: existing?.radiusMeters ?? 2000,
+    });
+  };
+
+  const handleSaveOwnRiderArea = async (
+    rider: VendorRiderOption,
+    overrideDraft?: {
+      areaName: string;
+      areaNameBn: string;
+      lat: number;
+      lng: number;
+      radiusMeters: number;
+    }
+  ) => {
+    const sourceDraft = overrideDraft || riderAreaDraft;
+    setSavingRiderArea(true);
+    try {
+      const res = await apiFetch<{
+        rider: VendorRiderOption;
+        deliveryFinancialConfig?: DeliveryFinancialConfig;
+      }>(`/api/vendor/riders/${rider.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          assignedArea: {
+            areaName: sourceDraft.areaName.trim() || rider.zone,
+            areaNameBn:
+              sourceDraft.areaNameBn.trim() || sourceDraft.areaName.trim() || rider.zone,
+            lat: sourceDraft.lat,
+            lng: sourceDraft.lng,
+            radiusMeters: Math.max(300, Math.min(15000, Math.round(sourceDraft.radiusMeters))),
+          },
+        }),
+      });
+      if (res.deliveryFinancialConfig) {
+        setDeliveryFinancialConfig(mergeDeliveryFinancialConfig(res.deliveryFinancialConfig));
+      }
+      setAvailableRiders((prev) =>
+        prev.map((r) => (r.id === rider.id ? { ...r, ...res.rider, isOwnRider: true } : r))
+      );
+      showNotice(
+        lang === 'bn'
+          ? `${rider.fullName}-এর ডেলিভারি জোন ম্যাপে সফলভাবে সেট হয়েছে!`
+          : `Saved map delivery zone for ${rider.fullName}!`,
+        true
+      );
+    } catch (err: unknown) {
+      showNotice(err instanceof Error ? err.message : 'Failed to save rider delivery area', false);
+    } finally {
+      setSavingRiderArea(false);
     }
   };
 
@@ -1423,6 +1525,10 @@ export function VendorDashboard({
   }, [menuItems, menuSearch, stockFilter]);
 
   const pendingRiderAppsCount = riderApps.filter((a) => a.status === 'pending').length;
+  const ownRiders = useMemo(
+    () => availableRiders.filter((r) => r.isOwnRider),
+    [availableRiders]
+  );
 
   // Messages scoped to active message restaurant
   const activeMsgStoreId =
@@ -1486,6 +1592,14 @@ export function VendorDashboard({
       badgeTone: 'pink',
     },
     {
+      id: 'rider-zones',
+      labelBn: 'মাই রাইডার জোন',
+      labelEn: 'My Rider Zone',
+      icon: MapPin,
+      badge: ownRiders.length > 0 ? ownRiders.length : undefined,
+      badgeTone: 'pink',
+    },
+    {
       id: 'messages',
       labelBn: 'অ্যাডমিন মেসেজ',
       labelEn: 'Message Admin',
@@ -1512,6 +1626,448 @@ export function VendorDashboard({
       icon: Settings,
     },
   ];
+
+  const renderMyRiderZoneEditor = (fullSection = false) => {
+    if (ownRiders.length === 0) return null;
+    const editingRider = ownRiders.find((r) => r.id === editingRiderAreaId) || ownRiders[0];
+    const activeSavedArea =
+      editingRider.assignedArea ||
+      deliveryFinancialConfig.riderAssignedAreas?.[editingRider.uid] ||
+      null;
+    const activeDraftForMap =
+      editingRiderAreaId === editingRider.id
+        ? riderAreaDraft
+        : {
+            areaName:
+              activeSavedArea?.areaName ||
+              editingRider.zone ||
+              activeStoreForActions?.area ||
+              'Delivery Area',
+            areaNameBn:
+              activeSavedArea?.areaNameBn ||
+              activeSavedArea?.areaName ||
+              editingRider.zone ||
+              'ডেলিভারি এলাকা',
+            lat:
+              activeSavedArea?.lat ??
+              (Number(editingRider.currentLat) ||
+                Number(activeStoreForActions?.lat) ||
+                BANGLADESH_AREAS[0].lat),
+            lng:
+              activeSavedArea?.lng ??
+              (Number(editingRider.currentLng) ||
+                Number(activeStoreForActions?.lng) ||
+                BANGLADESH_AREAS[0].lng),
+            radiusMeters: activeSavedArea?.radiusMeters ?? 2000,
+          };
+    const draftConfig = mergeDeliveryFinancialConfig({
+      ...deliveryFinancialConfig,
+      riderAssignedAreas: {
+        ...(deliveryFinancialConfig.riderAssignedAreas || {}),
+        [editingRider.uid]: {
+          riderUid: editingRider.uid,
+          areaName: activeDraftForMap.areaName,
+          areaNameBn: activeDraftForMap.areaNameBn,
+          lat: activeDraftForMap.lat,
+          lng: activeDraftForMap.lng,
+          radiusMeters: activeDraftForMap.radiusMeters,
+        },
+      },
+    });
+    const overlay = buildRiderAssignedAreaOverlay(editingRider, draftConfig);
+    const storeZoneOverlay = activeStoreForActions
+      ? buildRestaurantZoneMapOverlay(
+          activeStoreForActions,
+          deliveryFinancialConfig.restaurantZoneOverrides?.[activeStoreForActions.id]
+        )
+      : null;
+    const matchedPresetZone = ownerZoneOverlays.find(
+      (z) =>
+        `${z.zoneCode} — ${z.zoneName}`.toLowerCase() ===
+          activeDraftForMap.areaName.trim().toLowerCase() ||
+        z.zoneName.toLowerCase() === activeDraftForMap.areaName.trim().toLowerCase() ||
+        z.zoneCode.toLowerCase() === activeDraftForMap.areaName.trim().toLowerCase()
+    );
+    const applyZoneSelectionToDraft = (
+      zoneName: string,
+      zoneNameBn: string,
+      lat: number,
+      lng: number,
+      radiusMeters: number
+    ) => {
+      setEditingRiderAreaId(editingRider.id);
+      setRiderAreaDraft({
+        areaName: zoneName,
+        areaNameBn: zoneNameBn,
+        lat: Number(lat.toFixed(6)),
+        lng: Number(lng.toFixed(6)),
+        radiusMeters: Math.max(500, Math.min(10000, radiusMeters)),
+      });
+    };
+    const mapZonesList = [
+      ...ownerZoneOverlays.filter((z) => z.zoneCode !== overlay.zoneCode),
+      overlay,
+    ];
+    const hasUnsavedChanges =
+      !activeSavedArea ||
+      activeSavedArea.areaName !== activeDraftForMap.areaName ||
+      Math.abs(activeSavedArea.lat - activeDraftForMap.lat) > 0.0001 ||
+      Math.abs(activeSavedArea.lng - activeDraftForMap.lng) > 0.0001 ||
+      Math.round(activeSavedArea.radiusMeters) !== Math.round(activeDraftForMap.radiusMeters);
+
+    return (
+      <div
+        data-testid="vendor-rider-area-editor"
+        className={`rounded-2xl border border-[#E21B70]/35 bg-[#FFF9FB] space-y-3 ${
+          fullSection ? 'p-5' : 'p-4'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#E21B70]">
+              {lang === 'bn'
+                ? 'মাই রাইডার জোন ম্যাপ · জোন সিলেক্ট ও এডিট'
+                : 'My Rider Zone Map · Select & Edit Zone'}
+            </p>
+            <h4 className="font-bold text-sm text-[#2E3138]">
+              {editingRider.fullName} —{' '}
+              {lang === 'bn' ? activeDraftForMap.areaNameBn : activeDraftForMap.areaName}
+            </h4>
+            <p className="text-[11px] text-neutral-500">
+              {lang === 'bn'
+                ? 'ম্যাপের যেকোনো জোন ব্যাজে ক্লিক করুন, ড্রপডাউন থেকে জোন সিলেক্ট করুন, অথবা গোলাপি পিন টেনে নিজস্ব রাইডারের জোন এডিট করুন (শুধু ওই রাইডার দেখতে পারবে)।'
+                : 'Pick a delivery zone from the selector, tap any zone badge on the map, or click/drag the pink pin to edit this rider zone (visible only to this rider).'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {activeStoreForActions && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRiderAreaId(editingRider.id);
+                  setRiderAreaDraft({
+                    ...activeDraftForMap,
+                    lat: Number(activeStoreForActions.lat) || activeDraftForMap.lat,
+                    lng: Number(activeStoreForActions.lng) || activeDraftForMap.lng,
+                  });
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white hover:border-[#E21B70] text-[11px] font-semibold text-neutral-700"
+              >
+                {lang === 'bn' ? 'রেস্টুরেন্ট পিনে আনুন' : 'Center on Store'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {ownRiders.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-neutral-600 mr-1">
+              {lang === 'bn' ? 'রাইডার নির্বাচন:' : 'My Rider:'}
+            </span>
+            {ownRiders.map((r) => (
+              <button
+                key={r.uid}
+                type="button"
+                onClick={() => openOwnRiderAreaEditor(r)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                  r.id === editingRider.id
+                    ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                    : 'bg-white text-neutral-700 border-neutral-200 hover:border-[#E21B70]'
+                }`}
+              >
+                {r.fullName}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <DhakaMapPicker
+          mapsApiKey={mapsApiKey}
+          lang={lang}
+          center={{
+            lat: activeDraftForMap.lat,
+            lng: activeDraftForMap.lng,
+          }}
+          markerLabel={`${editingRider.fullName} — ${activeDraftForMap.areaName}`}
+          pinType="user"
+          userName={editingRider.fullName}
+          extraRiders={ownRiders.map((r) => ({
+            id: r.id,
+            label: r.fullName,
+            lat:
+              r.assignedArea?.lat ??
+              (Number(r.currentLat) ||
+                Number(activeStoreForActions?.lat) ||
+                BANGLADESH_AREAS[0].lat),
+            lng:
+              r.assignedArea?.lng ??
+              (Number(r.currentLng) ||
+                Number(activeStoreForActions?.lng) ||
+                BANGLADESH_AREAS[0].lng),
+            isAvailable: r.isAvailable,
+            selected: r.id === editingRider.id,
+          }))}
+          onSelectRiderPin={(id) => {
+            const target = ownRiders.find((r) => r.id === id);
+            if (target) openOwnRiderAreaEditor(target);
+          }}
+          riderZones={mapZonesList}
+          showRiderZones
+          selectedZoneCode={overlay.zoneCode}
+          editableZoneCode={overlay.zoneCode}
+          onSelectZoneOverlay={(z) => {
+            if (z.zoneCode === overlay.zoneCode) return;
+            const label = `${z.zoneCode} — ${z.zoneName}`;
+            applyZoneSelectionToDraft(
+              label,
+              `${z.zoneCode} — ${z.zoneNameBn}`,
+              z.lat,
+              z.lng,
+              z.radiusMeters || 2000
+            );
+          }}
+          onMoveEditableZone={({ lat, lng }) => {
+            setEditingRiderAreaId(editingRider.id);
+            setRiderAreaDraft({
+              ...activeDraftForMap,
+              lat: Number(lat.toFixed(6)),
+              lng: Number(lng.toFixed(6)),
+            });
+          }}
+          onSelectLocation={(loc) => {
+            setEditingRiderAreaId(editingRider.id);
+            setRiderAreaDraft({
+              ...activeDraftForMap,
+              lat: Number(loc.lat.toFixed(6)),
+              lng: Number(loc.lng.toFixed(6)),
+              ...(loc.areaName
+                ? {
+                    areaName: loc.areaName,
+                    areaNameBn: loc.areaName,
+                  }
+                : {}),
+            });
+          }}
+          disableInteractiveOriginLine
+          hidePositioningControls
+          fitMode="dhaka_zones"
+          interactive
+          heightClass={fullSection ? 'h-[360px]' : 'h-[270px]'}
+        />
+
+        {fullSection && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="font-bold text-neutral-600 mr-1">
+              {lang === 'bn' ? 'দ্রুত জোন বাছুন:' : 'Quick Zones:'}
+            </span>
+            {storeZoneOverlay && (
+              <button
+                type="button"
+                onClick={() =>
+                  applyZoneSelectionToDraft(
+                    storeZoneOverlay.zoneName,
+                    storeZoneOverlay.zoneNameBn,
+                    storeZoneOverlay.lat,
+                    storeZoneOverlay.lng,
+                    storeZoneOverlay.radiusMeters
+                  )
+                }
+                className="px-2.5 py-1 rounded-lg border border-[#E21B70]/35 bg-white hover:bg-[#FFF0F6] text-[#E21B70] font-bold"
+              >
+                {lang === 'bn' ? 'স্টোর জোন' : 'Store Zone'}
+              </button>
+            )}
+            {ownerZoneOverlays.slice(0, 6).map((z) => {
+              const active = matchedPresetZone?.zoneCode === z.zoneCode;
+              return (
+                <button
+                  key={z.zoneCode}
+                  type="button"
+                  onClick={() =>
+                    applyZoneSelectionToDraft(
+                      `${z.zoneCode} — ${z.zoneName}`,
+                      `${z.zoneCode} — ${z.zoneNameBn}`,
+                      z.lat,
+                      z.lng,
+                      z.radiusMeters || 2000
+                    )
+                  }
+                  className={`px-2.5 py-1 rounded-lg border font-semibold transition-colors ${
+                    active
+                      ? 'bg-[#2E3138] text-white border-[#2E3138]'
+                      : 'bg-white text-neutral-700 border-neutral-200 hover:border-[#E21B70]'
+                  }`}
+                >
+                  {lang === 'bn' ? z.zoneNameBn : z.zoneName}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs items-end">
+          <div>
+            <label className="block font-semibold text-neutral-700 mb-1">
+              {lang === 'bn' ? 'জোন সিলেক্ট করুন' : 'Select Zone Preset'}
+            </label>
+            <select
+              data-testid="vendor-rider-zone-select"
+              value={matchedPresetZone?.zoneCode || ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === '__store__' && storeZoneOverlay) {
+                  applyZoneSelectionToDraft(
+                    storeZoneOverlay.zoneName,
+                    storeZoneOverlay.zoneNameBn,
+                    storeZoneOverlay.lat,
+                    storeZoneOverlay.lng,
+                    storeZoneOverlay.radiusMeters
+                  );
+                  return;
+                }
+                const picked = ownerZoneOverlays.find((z) => z.zoneCode === val);
+                if (picked) {
+                  applyZoneSelectionToDraft(
+                    `${picked.zoneCode} — ${picked.zoneName}`,
+                    `${picked.zoneCode} — ${picked.zoneNameBn}`,
+                    picked.lat,
+                    picked.lng,
+                    picked.radiusMeters || 2000
+                  );
+                }
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold"
+            >
+              <option value="">
+                {lang === 'bn' ? 'ম্যাপ / কাস্টম জোন...' : 'Custom / Map Pin'}
+              </option>
+              {storeZoneOverlay && (
+                <option value="__store__">
+                  {lang === 'bn'
+                    ? `রেস্টুরেন্ট জোন (${storeZoneOverlay.zoneNameBn})`
+                    : `Store Zone (${storeZoneOverlay.zoneName})`}
+                </option>
+              )}
+              {ownerZoneOverlays.map((z) => (
+                <option key={z.zoneCode} value={z.zoneCode}>
+                  {z.zoneCode} — {lang === 'bn' ? z.zoneNameBn : z.zoneName}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block font-semibold text-neutral-700 mb-1">
+              {lang === 'bn' ? 'জোন / এরিয়ার নাম' : 'Zone / Area Name'}
+            </label>
+            <input
+              type="text"
+              data-testid="vendor-rider-area-name-input"
+              value={activeDraftForMap.areaName}
+              onChange={(e) => {
+                setEditingRiderAreaId(editingRider.id);
+                setRiderAreaDraft({
+                  ...activeDraftForMap,
+                  areaName: e.target.value,
+                  areaNameBn: e.target.value,
+                });
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold"
+            />
+          </div>
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="font-semibold text-neutral-700">
+                {lang === 'bn' ? 'রেডিয়াস' : 'Radius'}
+              </label>
+              <div className="flex items-center gap-1">
+                {[1000, 2000, 3000, 5000].map((presetM) => (
+                  <button
+                    key={presetM}
+                    type="button"
+                    onClick={() => {
+                      setEditingRiderAreaId(editingRider.id);
+                      setRiderAreaDraft({
+                        ...activeDraftForMap,
+                        radiusMeters: presetM,
+                      });
+                    }}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                      Math.round(activeDraftForMap.radiusMeters) === presetM
+                        ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                        : 'bg-white text-neutral-600 border-neutral-200 hover:border-[#E21B70]'
+                    }`}
+                  >
+                    {presetM / 1000}km
+                  </button>
+                ))}
+                <span className="font-bold text-[#E21B70] tabular-nums ml-1">
+                  {(activeDraftForMap.radiusMeters / 1000).toFixed(1)} km
+                </span>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={500}
+              max={10000}
+              step={100}
+              value={activeDraftForMap.radiusMeters}
+              onChange={(e) => {
+                setEditingRiderAreaId(editingRider.id);
+                setRiderAreaDraft({
+                  ...activeDraftForMap,
+                  radiusMeters: Number(e.target.value),
+                });
+              }}
+              className="w-full accent-[#E21B70]"
+            />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 pb-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              data-testid="vendor-save-rider-area-btn"
+              disabled={savingRiderArea}
+              onClick={() => {
+                if (editingRiderAreaId !== editingRider.id) {
+                  setEditingRiderAreaId(editingRider.id);
+                  setRiderAreaDraft(activeDraftForMap);
+                }
+                void handleSaveOwnRiderArea(editingRider, activeDraftForMap);
+              }}
+              className="px-4 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold disabled:opacity-50 shadow-xs"
+            >
+              {savingRiderArea
+                ? lang === 'bn'
+                  ? 'সংরক্ষণ হচ্ছে...'
+                  : 'Saving...'
+                : lang === 'bn'
+                ? 'রাইডার জোন সেভ করুন'
+                : 'Save Rider Zone'}
+            </button>
+            <span
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+                hasUnsavedChanges
+                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              }`}
+            >
+              {hasUnsavedChanges
+                ? lang === 'bn'
+                  ? 'সেভ করা হয়নি — সেভ বাটনে ক্লিক করুন'
+                  : 'Unsaved edits — click Save Rider Zone'
+                : lang === 'bn'
+                ? 'ম্যাপ জোন সেভ করা আছে'
+                : 'Saved on Map'}
+            </span>
+          </div>
+          <span className="text-[11px] font-mono text-neutral-500 tabular-nums">
+            GPS: {activeDraftForMap.lat.toFixed(4)}, {activeDraftForMap.lng.toFixed(4)}
+          </span>
+        </div>
+      </div>
+    );
+  };
 
   if (loading) {
     return (
@@ -2230,6 +2786,7 @@ export function VendorDashboard({
                     <button
                       key={item.id}
                       type="button"
+                      data-testid={`vendor-nav-${item.id}`}
                       onClick={() => setTab(item.id)}
                       className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                         active
@@ -2286,6 +2843,7 @@ export function VendorDashboard({
                     <button
                       key={item.id}
                       type="button"
+                      data-testid={`vendor-mobile-nav-${item.id}`}
                       onClick={() => setTab(item.id)}
                       className={`px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border whitespace-nowrap ${
                         active
@@ -3730,7 +4288,7 @@ export function VendorDashboard({
                     <div className="lg:col-span-7 space-y-4">
                       {/* Own Added Delivery Men & Approved Riders */}
                       <div className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-3">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <h3 className="font-bold text-sm text-[#2E3138] flex items-center gap-2">
                             <Users className="w-4 h-4 text-[#E21B70]" />
                             <span>
@@ -3739,10 +4297,23 @@ export function VendorDashboard({
                                 : 'Your Delivery Men & Approved Dispatch Riders'}
                             </span>
                           </h3>
-                          <span className="text-xs text-neutral-500 tabular-nums">
-                            {availableRiders.filter((r) => r.isOwnRider).length} own ·{' '}
-                            {availableRiders.length} total
-                          </span>
+                          <div className="flex items-center gap-2">
+                            {ownRiders.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setTab('rider-zones')}
+                                className="px-2.5 py-1 rounded-lg border border-[#E21B70]/35 bg-[#FFF0F6] hover:bg-[#FFE4EF] text-[11px] font-bold text-[#E21B70] inline-flex items-center gap-1"
+                              >
+                                <MapPin className="w-3 h-3" />
+                                <span>
+                                  {lang === 'bn' ? 'মাই রাইডার জোন খুলুন' : 'Open My Rider Zone'}
+                                </span>
+                              </button>
+                            )}
+                            <span className="text-xs text-neutral-500 tabular-nums">
+                              {ownRiders.length} own · {availableRiders.length} total
+                            </span>
+                          </div>
                         </div>
                         {availableRiders.length === 0 ? (
                           <p className="text-xs text-neutral-500">
@@ -3751,67 +4322,132 @@ export function VendorDashboard({
                               : 'No approved riders found yet.'}
                           </p>
                         ) : (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            {availableRiders.map((r) => (
-                              <div
-                                key={r.uid}
-                                className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-xs ${
-                                  r.isOwnRider
-                                    ? 'border-[#E21B70]/35 bg-[#FFF0F6]/40'
-                                    : 'border-neutral-200'
-                                }`}
-                              >
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <p className="font-bold text-[#2E3138] truncate">{r.fullName}</p>
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              {availableRiders.map((r) => {
+                                const savedArea =
+                                  r.assignedArea ||
+                                  deliveryFinancialConfig.riderAssignedAreas?.[r.uid] ||
+                                  null;
+                                const isEditingThisArea = editingRiderAreaId === r.id;
+                                return (
+                                  <div
+                                    key={r.uid}
+                                    data-testid={`vendor-rider-card-${r.id}`}
+                                    className={`p-3 rounded-xl border flex flex-col justify-between gap-2 text-xs ${
+                                      isEditingThisArea
+                                        ? 'border-[#E21B70] bg-[#FFF5F9] ring-1 ring-[#E21B70]/25'
+                                        : r.isOwnRider
+                                        ? 'border-[#E21B70]/35 bg-[#FFF0F6]/40'
+                                        : 'border-neutral-200'
+                                    }`}
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <p className="font-bold text-[#2E3138] truncate">{r.fullName}</p>
+                                          {r.isOwnRider && (
+                                            <span className="px-1.5 py-0.5 rounded bg-[#E21B70] text-white text-[9px] font-bold uppercase">
+                                              {lang === 'bn' ? 'নিজস্ব' : 'Own'}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="text-neutral-500 tabular-nums truncate">
+                                          {r.phone} · {r.zone} · {r.vehicleType}
+                                          {r.distanceKm !== null ? ` · ${r.distanceKm} km` : ''}
+                                        </p>
+                                        {r.isOwnRider && savedArea && (
+                                          <p className="text-[11px] font-semibold text-emerald-700 mt-0.5 truncate">
+                                            {lang === 'bn' ? 'ম্যাপ এরিয়া:' : 'Map Area:'}{' '}
+                                            {lang === 'bn' ? savedArea.areaNameBn : savedArea.areaName} (
+                                            {(savedArea.radiusMeters / 1000).toFixed(1)} km)
+                                          </p>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-1 shrink-0">
+                                        {r.isOwnRider ? (
+                                          <>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleToggleOwnRiderAvailability(r)}
+                                              className={`px-2 py-1 rounded font-bold text-[10px] border ${
+                                                r.isAvailable
+                                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                  : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                                              }`}
+                                            >
+                                              {r.isAvailable ? 'Online' : 'Offline'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleRemoveOwnRider(r)}
+                                              aria-label={`Remove delivery man ${r.fullName}`}
+                                              className="p-1 rounded text-neutral-400 hover:text-red-600 hover:bg-red-50"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          </>
+                                        ) : (
+                                          <span
+                                            className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                                              r.isAvailable
+                                                ? 'bg-emerald-50 text-emerald-700'
+                                                : 'bg-neutral-100 text-neutral-500'
+                                            }`}
+                                          >
+                                            {r.isAvailable ? 'Online' : 'Offline'}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+
                                     {r.isOwnRider && (
-                                      <span className="px-1.5 py-0.5 rounded bg-[#E21B70] text-white text-[9px] font-bold uppercase">
-                                        {lang === 'bn' ? 'নিজস্ব' : 'Own'}
-                                      </span>
+                                      <div className="pt-1.5 border-t border-neutral-200/70 flex items-center justify-between gap-2">
+                                        <span className="text-[10px] text-neutral-500">
+                                          {savedArea
+                                            ? lang === 'bn'
+                                              ? 'শুধু রাইডার দেখতে পারবে'
+                                              : 'Visible only to this rider'
+                                            : lang === 'bn'
+                                            ? 'ম্যাপে এলাকা নির্ধারণ করুন'
+                                            : 'Set rider area on map'}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          data-testid={`vendor-edit-rider-area-${r.id}`}
+                                          onClick={() => {
+                                            openOwnRiderAreaEditor(r);
+                                            setTimeout(() => {
+                                              document
+                                                .querySelector('[data-testid="vendor-rider-area-editor"]')
+                                                ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                                            }, 60);
+                                          }}
+                                          className={`px-2.5 py-1 rounded-lg font-bold text-[11px] inline-flex items-center gap-1 transition-colors ${
+                                            isEditingThisArea
+                                              ? 'bg-[#E21B70] text-white'
+                                              : 'bg-white border border-[#E21B70]/40 text-[#E21B70] hover:bg-[#FFF0F6]'
+                                          }`}
+                                        >
+                                          <MapPin className="w-3 h-3" />
+                                          <span>
+                                            {isEditingThisArea
+                                              ? lang === 'bn'
+                                                ? 'ম্যাপে নির্বাচিত'
+                                                : 'Editing on Map'
+                                              : lang === 'bn'
+                                              ? 'ম্যাপে জোন এডিট'
+                                              : 'Edit Zone on Map'}
+                                          </span>
+                                        </button>
+                                      </div>
                                     )}
                                   </div>
-                                  <p className="text-neutral-500 tabular-nums truncate">
-                                    {r.phone} · {r.zone} · {r.vehicleType}
-                                    {r.distanceKm !== null ? ` · ${r.distanceKm} km` : ''}
-                                  </p>
-                                </div>
-                                <div className="flex items-center gap-1 shrink-0">
-                                  {r.isOwnRider ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleToggleOwnRiderAvailability(r)}
-                                        className={`px-2 py-1 rounded font-bold text-[10px] border ${
-                                          r.isAvailable
-                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                            : 'bg-neutral-100 text-neutral-600 border-neutral-200'
-                                        }`}
-                                      >
-                                        {r.isAvailable ? 'Online' : 'Offline'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRemoveOwnRider(r)}
-                                        aria-label={`Remove delivery man ${r.fullName}`}
-                                        className="p-1 rounded text-neutral-400 hover:text-red-600 hover:bg-red-50"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <span
-                                      className={`px-2 py-0.5 rounded font-bold text-[10px] ${
-                                        r.isAvailable
-                                          ? 'bg-emerald-50 text-emerald-700'
-                                          : 'bg-neutral-100 text-neutral-500'
-                                      }`}
-                                    >
-                                      {r.isAvailable ? 'Online' : 'Offline'}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            ))}
+                                );
+                              })}
+                            </div>
+
+                            {renderMyRiderZoneEditor(false)}
                           </div>
                         )}
                       </div>
@@ -3965,6 +4601,315 @@ export function VendorDashboard({
                       </div>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {/* ---------------- TAB 3B: MY RIDER ZONE ---------------- */}
+              {tab === 'rider-zones' && (
+                <div data-testid="vendor-my-rider-zone-section" className="space-y-4">
+                  <div className="bg-white rounded-2xl border border-neutral-200 p-5 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#E21B70]">
+                        {lang === 'bn'
+                          ? 'রেস্টুরেন্ট ওনার · নিজস্ব রাইডার জোন কন্ট্রোল'
+                          : 'Restaurant Owner · Own Rider Zone Control'}
+                      </p>
+                      <h2 className="text-lg font-bold text-[#2E3138] flex items-center gap-2 mt-0.5">
+                        <MapPin className="w-5 h-5 text-[#E21B70]" />
+                        <span>{lang === 'bn' ? 'মাই রাইডার জোন' : 'My Rider Zone'}</span>
+                      </h2>
+                      <p className="text-xs text-neutral-500 mt-0.5">
+                        {lang === 'bn'
+                          ? 'আপনার নিজস্ব ডেলিভারি ম্যানদের জন্য ম্যাপে ডেলিভারি জোন সিলেক্ট, এডিট ও সংরক্ষণ করুন। প্রতিটি জোন শুধু ওই নির্দিষ্ট রাইডার দেখতে পারবে।'
+                          : 'Select, edit, and save delivery operating zones on the map for your own delivery men. Each assigned zone is visible only to that rider.'}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="px-3 py-2 rounded-xl bg-neutral-50 border border-neutral-200 text-xs tabular-nums">
+                        <span className="text-neutral-500">
+                          {lang === 'bn' ? 'নিজস্ব রাইডার: ' : 'My Riders: '}
+                        </span>
+                        <span className="font-bold text-[#2E3138]">{ownRiders.length}</span>
+                      </div>
+                      <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs tabular-nums">
+                        <span className="text-emerald-700">
+                          {lang === 'bn' ? 'জোন সেট করা: ' : 'Assigned Zones: '}
+                        </span>
+                        <span className="font-bold text-emerald-800">
+                          {
+                            ownRiders.filter(
+                              (r) =>
+                                Boolean(r.assignedArea) ||
+                                Boolean(deliveryFinancialConfig.riderAssignedAreas?.[r.uid])
+                            ).length
+                          }
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab('riders')}
+                        className="px-3 py-2 rounded-xl bg-[#2E3138] hover:bg-black text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'bn' ? 'ডেলিভারি ম্যান যোগ / পরিচালনা' : 'Add / Manage Riders'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {ownRiders.length === 0 ? (
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                      <form
+                        onSubmit={handleAddDeliveryMan}
+                        className="lg:col-span-5 bg-white rounded-2xl border border-[#E21B70]/25 p-5 space-y-3"
+                      >
+                        <div>
+                          <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#E21B70]">
+                            {lang === 'bn' ? 'দ্রুত শুরু করুন' : 'Quick Setup'}
+                          </p>
+                          <h3 className="text-sm font-bold text-[#2E3138] mt-0.5">
+                            {lang === 'bn'
+                              ? 'নিজস্ব ডেলিভারি ম্যান যোগ করে জোন দিন'
+                              : 'Add Your Own Delivery Man & Assign Zone'}
+                          </h3>
+                          <p className="text-xs text-neutral-500 mt-0.5">
+                            {lang === 'bn'
+                              ? 'রাইডার যোগ করলেই সাথে সাথে ম্যাপে জোন সেট করতে পারবেন।'
+                              : 'Register your store delivery person here to assign their map zone right away.'}
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          <div>
+                            <label className="block font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn' ? 'পুরো নাম' : 'Full Name'}
+                            </label>
+                            <input
+                              required
+                              value={dmName}
+                              onChange={(e) => setDmName(e.target.value)}
+                              placeholder="e.g. Arif Hasan"
+                              className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn' ? 'মোবাইল নম্বর' : 'Mobile Number'}
+                            </label>
+                            <input
+                              required
+                              value={dmPhone}
+                              onChange={(e) => setDmPhone(e.target.value)}
+                              placeholder="017XXXXXXXX"
+                              className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn' ? 'ইমেইল (রাইডার লগইন)' : 'Email Address'}
+                            </label>
+                            <input
+                              required
+                              type="email"
+                              value={dmEmail}
+                              onChange={(e) => setDmEmail(e.target.value)}
+                              placeholder="rider@restaurant.bd"
+                              className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn' ? 'প্রাথমিক জোন' : 'Initial Zone'}
+                            </label>
+                            <SelectWithCustom
+                              required
+                              lang={lang}
+                              value={dmZone}
+                              onChange={setDmZone}
+                              storageKey="bd_areas"
+                              ariaLabel="Initial delivery zone"
+                              customOptionLabel={lang === 'bn' ? '+ কাস্টম জোন...' : '+ Custom Zone...'}
+                              presets={getBangladeshAreaSelectPresets(lang)}
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn' ? 'যানবাহন' : 'Vehicle Type'}
+                            </label>
+                            <select
+                              value={dmVehicle}
+                              onChange={(e) => setDmVehicle(e.target.value)}
+                              className="w-full px-2.5 py-2 border border-neutral-200 rounded-lg bg-white"
+                            >
+                              <option value="Motorbike">Motorbike</option>
+                              <option value="Bicycle">Bicycle</option>
+                              <option value="E-Bike">E-Bike / Scooter</option>
+                              <option value="On Foot">On Foot</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={addingDeliveryMan}
+                          className="w-full py-2.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold disabled:opacity-50"
+                        >
+                          {addingDeliveryMan
+                            ? lang === 'bn'
+                              ? 'যোগ হচ্ছে...'
+                              : 'Adding Delivery Man...'
+                            : lang === 'bn'
+                            ? 'ডেলিভারি ম্যান যোগ করুন ও জোন খুলুন'
+                            : 'Add Delivery Man & Open Map Zone'}
+                        </button>
+                      </form>
+
+                      <div className="lg:col-span-7 bg-white rounded-2xl border border-neutral-200 p-4 space-y-2">
+                        <p className="text-xs font-bold text-[#2E3138]">
+                          {lang === 'bn'
+                            ? 'ঢাকা ও স্টোর ডেলিভারি জোন প্রিভিউ'
+                            : 'Store & Dhaka Delivery Zones Preview'}
+                        </p>
+                        <DhakaMapPicker
+                          mapsApiKey={mapsApiKey}
+                          lang={lang}
+                          center={{
+                            lat: Number(activeStoreForActions?.lat) || BANGLADESH_AREAS[0].lat,
+                            lng: Number(activeStoreForActions?.lng) || BANGLADESH_AREAS[0].lng,
+                          }}
+                          markerLabel={
+                            activeStoreForActions
+                              ? lang === 'bn'
+                                ? activeStoreForActions.nameBn
+                                : activeStoreForActions.name
+                              : 'Dhaka Delivery Zones'
+                          }
+                          pinType="vendor"
+                          restaurantName={activeStoreForActions?.name}
+                          riderZones={
+                            activeStoreForActions
+                              ? [
+                                  ...ownerZoneOverlays,
+                                  buildRestaurantZoneMapOverlay(
+                                    activeStoreForActions,
+                                    deliveryFinancialConfig.restaurantZoneOverrides?.[
+                                      activeStoreForActions.id
+                                    ]
+                                  ),
+                                ]
+                              : ownerZoneOverlays
+                          }
+                          showRiderZones
+                          disableInteractiveOriginLine
+                          hidePositioningControls
+                          fitMode="dhaka_zones"
+                          heightClass="h-[320px]"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="bg-white rounded-2xl border border-neutral-200 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500">
+                            {lang === 'bn'
+                              ? `নিজস্ব ডেলিভারি ম্যান তালিকা (${ownRiders.length})`
+                              : `Select Rider to Edit Zone (${ownRiders.length})`}
+                          </h3>
+                          <span className="text-[11px] text-neutral-500">
+                            {lang === 'bn'
+                              ? 'যেকোনো রাইডার কার্ডে ক্লিক করলে নিচের ম্যাপে তার জোন খুলবে'
+                              : 'Click any rider card to focus and edit their zone on the map'}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {ownRiders.map((r) => {
+                            const savedArea =
+                              r.assignedArea ||
+                              deliveryFinancialConfig.riderAssignedAreas?.[r.uid] ||
+                              null;
+                            const isSelected =
+                              (editingRiderAreaId ?? ownRiders[0]?.id) === r.id;
+                            return (
+                              <div
+                                key={r.uid}
+                                data-testid={`my-rider-zone-card-${r.id}`}
+                                className={`p-3.5 rounded-xl border transition-colors flex flex-col justify-between gap-2.5 text-xs ${
+                                  isSelected
+                                    ? 'border-[#E21B70] bg-[#FFF5F9] ring-1 ring-[#E21B70]/25'
+                                    : 'border-neutral-200 bg-white hover:border-[#E21B70]/50'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <p className="font-bold text-[#2E3138] truncate">
+                                        {r.fullName}
+                                      </p>
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                          r.isAvailable
+                                            ? 'bg-emerald-50 text-emerald-700'
+                                            : 'bg-neutral-100 text-neutral-500'
+                                        }`}
+                                      >
+                                        {r.isAvailable ? 'Online' : 'Offline'}
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-neutral-500 tabular-nums truncate mt-0.5">
+                                      {r.phone} · {r.vehicleType}
+                                    </p>
+                                    <p className="text-[11px] font-semibold text-emerald-700 mt-1 truncate">
+                                      {savedArea
+                                        ? `${
+                                            lang === 'bn'
+                                              ? savedArea.areaNameBn
+                                              : savedArea.areaName
+                                          } (${(savedArea.radiusMeters / 1000).toFixed(1)} km)`
+                                        : r.zone}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleOwnRiderAvailability(r)}
+                                    className="px-2 py-1 rounded-lg border border-neutral-200 bg-white text-[10px] font-bold text-neutral-600 hover:border-[#E21B70] shrink-0"
+                                  >
+                                    {r.isAvailable ? 'Set Offline' : 'Set Online'}
+                                  </button>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => openOwnRiderAreaEditor(r)}
+                                  className={`w-full py-1.5 rounded-lg font-bold text-[11px] inline-flex items-center justify-center gap-1.5 transition-colors ${
+                                    isSelected
+                                      ? 'bg-[#E21B70] text-white'
+                                      : 'bg-[#FFF0F6] text-[#E21B70] hover:bg-[#FFE4EF]'
+                                  }`}
+                                >
+                                  <MapPin className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isSelected
+                                      ? lang === 'bn'
+                                        ? 'ম্যাপে নির্বাচিত'
+                                        : 'Active on Map'
+                                      : lang === 'bn'
+                                      ? 'ম্যাপে জোন এডিট করুন'
+                                      : 'Select & Edit Zone'}
+                                  </span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {renderMyRiderZoneEditor(true)}
+                    </>
+                  )}
                 </div>
               )}
 

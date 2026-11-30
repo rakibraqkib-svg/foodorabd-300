@@ -34,7 +34,6 @@ import { apiFetch, getAuthToken, setAuthToken } from '../lib/api';
 import { BANGLADESH_AREAS, DHAKA_DELIVERY_ZONES, getBangladeshAreaSelectPresets } from '../lib/i18n';
 import {
   advanceRiderAlongRoute,
-  buildDhakaZoneMapOverlays,
   calculateLiveRiderEta,
   calculateRiderLegEtaMin,
   calculateRiderProfileStats,
@@ -109,15 +108,10 @@ export function RiderDashboard({
   const [deliveryFinancialConfig, setDeliveryFinancialConfig] =
     useState<DeliveryFinancialConfig>(DEFAULT_DELIVERY_FINANCIAL_CONFIG);
   const [zoneCoverage, setZoneCoverage] = useState<DhakaZoneCoverageItem[]>([]);
-  const riderZoneOverlays = useMemo(
-    () => buildDhakaZoneMapOverlays(zoneCoverage, deliveryFinancialConfig),
-    [zoneCoverage, deliveryFinancialConfig]
-  );
   const assignedZoneOverlay = useMemo(
-    () => resolveRiderAssignedZoneOverlay(rider?.zone, zoneCoverage, deliveryFinancialConfig),
-    [rider?.zone, zoneCoverage, deliveryFinancialConfig]
+    () => resolveRiderAssignedZoneOverlay(rider?.zone, zoneCoverage, deliveryFinancialConfig, rider?.uid),
+    [rider?.zone, rider?.uid, zoneCoverage, deliveryFinancialConfig]
   );
-  const [showAllZonesOnMap, setShowAllZonesOnMap] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showJobForm, setShowJobForm] = useState(initialOnboarding);
@@ -1154,8 +1148,7 @@ export function RiderDashboard({
                 markerLabel={resolvedApplyZone || 'Rider Start Pin'}
                 pinType="user"
                 userName={fullName || user?.fullName}
-                riderZones={riderZoneOverlays}
-                showRiderZones
+                showRiderZones={false}
                 interactive
                 heightClass="h-[200px]"
                 onSelectLocation={(loc) => {
@@ -1485,16 +1478,24 @@ export function RiderDashboard({
                     </span>
                     {assignedZoneOverlay && (
                       <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-extrabold">
-                        {assignedZoneOverlay.zoneCode}
+                        {assignedZoneOverlay.zoneCode.startsWith('RIDER-')
+                          ? lang === 'bn'
+                            ? 'নির্ধারিত এরিয়া'
+                            : 'ASSIGNED AREA'
+                          : assignedZoneOverlay.zoneCode}
                       </span>
                     )}
                     <span className="px-2 py-0.5 rounded bg-white border border-neutral-200 text-neutral-600 text-[10px] font-bold">
-                      {lang === 'bn' ? 'শুধু দেখার জন্য (Read-only)' : 'Read-only · Managed by Admin'}
+                      {lang === 'bn'
+                        ? 'শুধু দেখার জন্য (Read-only · অ্যাডমিন / ওনার নির্ধারিত)'
+                        : 'Read-only · Assigned by Admin / Owner'}
                     </span>
                   </div>
                   <p className="text-sm font-bold text-[#2E3138] mt-0.5 truncate">
                     {assignedZoneOverlay
-                      ? lang === 'bn'
+                      ? assignedZoneOverlay.zoneName === assignedZoneOverlay.zoneNameBn
+                        ? assignedZoneOverlay.zoneName
+                        : lang === 'bn'
                         ? `${assignedZoneOverlay.zoneNameBn} (${assignedZoneOverlay.zoneName})`
                         : `${assignedZoneOverlay.zoneName} (${assignedZoneOverlay.zoneNameBn})`
                       : rider.zone}
@@ -1502,8 +1503,8 @@ export function RiderDashboard({
                   <p className="text-xs text-neutral-600 tabular-nums">
                     {assignedZoneOverlay
                       ? lang === 'bn'
-                        ? `কভারেজ ব্যাসার্ধ ${(assignedZoneOverlay.radiusMeters / 1000).toFixed(1)} কিমি · জোন ফি ৳${assignedZoneOverlay.deliveryFee} · ${assignedZoneOverlay.onlineCount} অনলাইন রাইডার`
-                        : `Coverage radius ${(assignedZoneOverlay.radiusMeters / 1000).toFixed(1)} km · Zone fee ৳${assignedZoneOverlay.deliveryFee} · ${assignedZoneOverlay.onlineCount} online riders`
+                        ? `নির্ধারিত কভারেজ ব্যাসার্ধ ${(assignedZoneOverlay.radiusMeters / 1000).toFixed(1)} কিমি · জোন ফি ৳${assignedZoneOverlay.deliveryFee}`
+                        : `Assigned coverage radius ${(assignedZoneOverlay.radiusMeters / 1000).toFixed(1)} km · Zone fee ৳${assignedZoneOverlay.deliveryFee}`
                       : lang === 'bn'
                       ? `নির্ধারিত এলাকা: ${rider.zone}`
                       : `Designated operating area: ${rider.zone}`}
@@ -1747,7 +1748,13 @@ export function RiderDashboard({
                       mapsApiKey={mapsApiKey}
                       lang={lang}
                       center={
-                        sheetMode === 'offer' || isDropoffStage ? customerCoords : vendorCoords
+                        displayOrder
+                          ? sheetMode === 'offer' || isDropoffStage
+                            ? customerCoords
+                            : vendorCoords
+                          : assignedZoneOverlay
+                          ? { lat: assignedZoneOverlay.lat, lng: assignedZoneOverlay.lng }
+                          : riderCoords
                       }
                       markerLabel={
                         displayOrder
@@ -1765,6 +1772,7 @@ export function RiderDashboard({
                           : rider?.fullName
                       }
                       restaurantName={displayOrder?.restaurantName}
+                      hideUserMarker={!displayOrder}
                       secondaryPoint={
                         displayOrder && (sheetMode === 'offer' || isPickupStage)
                           ? {
@@ -1785,12 +1793,12 @@ export function RiderDashboard({
                       liveEtaMinutes={activeLegEtaMin}
                       trackingStatus={displayOrder?.status}
                       fitMode={
-                        !displayOrder && (assignedZoneOverlay || riderZoneOverlays.length > 0)
+                        !displayOrder && assignedZoneOverlay
                           ? 'dhaka_zones'
                           : 'default'
                       }
-                      riderZones={assignedZoneOverlay ? [assignedZoneOverlay] : riderZoneOverlays}
-                      showRiderZones={Boolean(assignedZoneOverlay || riderZoneOverlays.length > 0)}
+                      riderZones={assignedZoneOverlay ? [assignedZoneOverlay] : []}
+                      showRiderZones={Boolean(assignedZoneOverlay)}
                       selectedZoneCode={assignedZoneOverlay?.zoneCode || null}
                       showTraffic
                       showDirectionsSummary={Boolean(displayOrder)}
@@ -1812,7 +1820,13 @@ export function RiderDashboard({
                         </button>
                       ) : (
                         <span className="pointer-events-auto px-3 py-1.5 rounded-full bg-white/95 text-[#2E3138] text-[11px] font-bold shadow-sm border border-neutral-200/80">
-                          {sheetBn ? 'নতুন ডেলিভারি অফার' : 'Incoming Delivery Offer'}
+                          {sheetMode === 'offer'
+                            ? sheetBn
+                              ? 'নতুন ডেলিভারি অফার'
+                              : 'Incoming Delivery Offer'
+                            : sheetBn
+                            ? 'নির্ধারিত এলাকা · শুধু দেখুন'
+                            : 'Assigned Area · Standby'}
                         </span>
                       )}
 
@@ -2947,27 +2961,6 @@ export function RiderDashboard({
                     <LocateFixed className="w-3.5 h-3.5 text-[#E21B70]" />
                     <span>{lang === 'bn' ? 'এলাকায় সিঙ্ক' : 'Sync Area'}</span>
                   </button>
-                  <button
-                    type="button"
-                    data-testid="rider-zone-scope-toggle"
-                    onClick={() => setShowAllZonesOnMap((v) => !v)}
-                    className={`px-3 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                      showAllZonesOnMap
-                        ? 'bg-[#2E3138] border-[#2E3138] text-white'
-                        : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                    }`}
-                  >
-                    <MapPin className="w-3.5 h-3.5" />
-                    <span>
-                      {showAllZonesOnMap
-                        ? lang === 'bn'
-                          ? 'সব জোন দেখাচ্ছে'
-                          : 'Showing All Zones'
-                        : lang === 'bn'
-                        ? 'আমার নির্ধারিত জোন'
-                        : 'My Assigned Zone Only'}
-                    </span>
-                  </button>
                 </div>
               </div>
 
@@ -2983,6 +2976,8 @@ export function RiderDashboard({
                 center={
                   primaryActiveOrder
                     ? { lat: primaryActiveOrder.deliveryLat, lng: primaryActiveOrder.deliveryLng }
+                    : assignedZoneOverlay
+                    ? { lat: assignedZoneOverlay.lat, lng: assignedZoneOverlay.lng }
                     : riderCoords
                 }
                 markerLabel={
@@ -2992,6 +2987,7 @@ export function RiderDashboard({
                 }
                 pinType="user"
                 userName={primaryActiveOrder ? primaryActiveOrder.customerName : rider.fullName}
+                hideUserMarker={!primaryActiveOrder}
                 secondaryPoint={
                   primaryActiveOrder &&
                   typeof primaryActiveOrder.restaurantLat === 'number' &&
@@ -3021,21 +3017,11 @@ export function RiderDashboard({
                 }
                 riderVehicleType={rider?.vehicleType}
                 trackingStatus={primaryActiveOrder?.status}
-                riderZones={
-                  showAllZonesOnMap
-                    ? riderZoneOverlays
-                    : assignedZoneOverlay
-                    ? [assignedZoneOverlay]
-                    : riderZoneOverlays
-                }
-                showRiderZones={Boolean(
-                  showAllZonesOnMap
-                    ? riderZoneOverlays.length > 0
-                    : assignedZoneOverlay || riderZoneOverlays.length > 0
-                )}
+                riderZones={assignedZoneOverlay ? [assignedZoneOverlay] : []}
+                showRiderZones={Boolean(assignedZoneOverlay)}
                 selectedZoneCode={assignedZoneOverlay?.zoneCode || null}
                 fitMode={
-                  !primaryActiveOrder && (assignedZoneOverlay || riderZoneOverlays.length > 0)
+                  !primaryActiveOrder && assignedZoneOverlay
                     ? 'dhaka_zones'
                     : 'default'
                 }

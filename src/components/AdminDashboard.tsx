@@ -58,6 +58,7 @@ import {
   AI_PROVIDER_PRESETS,
   type AiProviderType,
   buildDhakaZoneMapOverlays,
+  buildRiderAssignedAreaOverlay,
   calculateSplitOrderFinancials,
   canActorModifyUserAccount,
   CUISINE_PRESET_OPTIONS,
@@ -364,11 +365,16 @@ export function AdminDashboard({
   >({});
   const [copiedWebhookCode, setCopiedWebhookCode] = useState<string | null>(null);
 
-  // Multi-AI Provider Integrations (Gemini, ChatGPT/OpenAI, Groq, DeepSeek, Claude, Custom)
+  // Multi-AI Provider Integrations (Gemini, NVIDIA NIM, OpenRouter, ChatGPT/OpenAI, Groq, DeepSeek, Claude, Custom)
   const [aiProviders, setAiProviders] = useState<AdminAiProvider[]>([]);
   const [aiProviderModal, setAiProviderModal] = useState<AiProviderFormState | null>(null);
   const [savingAiProvider, setSavingAiProvider] = useState(false);
   const [testingAiCode, setTestingAiCode] = useState<string | null>(null);
+  const [showAiApiKey, setShowAiApiKey] = useState(false);
+  const [quickNvidiaApiKey, setQuickNvidiaApiKey] = useState('');
+  const [quickNvidiaModel, setQuickNvidiaModel] = useState('nvidia/nemotron-3.5-lightning-30b-a3b');
+  const [quickNvidiaMakeDefault, setQuickNvidiaMakeDefault] = useState(false);
+  const [savingQuickNvidia, setSavingQuickNvidia] = useState(false);
   const [aiTestResults, setAiTestResults] = useState<
     Record<string, { ok: boolean; message: string }>
   >({});
@@ -401,6 +407,16 @@ export function AdminDashboard({
   const [dispatchOrderByRider, setDispatchOrderByRider] = useState<Record<number, string>>({});
   const [editingZoneCode, setEditingZoneCode] = useState<string>('ZONE 01');
   const [savingZoneMap, setSavingZoneMap] = useState(false);
+  const [riderMapTool, setRiderMapTool] = useState<'area' | 'gps'>('area');
+  const [adminRiderAreaDraft, setAdminRiderAreaDraft] = useState<{
+    riderUid: string;
+    areaName: string;
+    areaNameBn: string;
+    lat: number;
+    lng: number;
+    radiusMeters: number;
+  } | null>(null);
+  const [savingAdminRiderArea, setSavingAdminRiderArea] = useState(false);
 
   const adminZoneOverlays = useMemo(
     () =>
@@ -1348,6 +1364,7 @@ export function AdminDashboard({
 
   // Multi-AI Provider Handlers
   const openEditAiProviderModal = (p: AdminAiProvider) => {
+    setShowAiApiKey(false);
     setAiProviderModal({
       isNew: false,
       code: p.code,
@@ -1369,6 +1386,7 @@ export function AdminDashboard({
     model: string;
     apiBaseUrl: string;
   }) => {
+    setShowAiApiKey(false);
     setAiProviderModal({
       isNew: true,
       code: preset?.code || '',
@@ -1383,11 +1401,12 @@ export function AdminDashboard({
     });
   };
 
-  const handleSaveAiProviderModal = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveAiProviderAndMaybeTest = async (runTestAfterSave: boolean) => {
     if (!aiProviderModal) return;
     setSavingAiProvider(true);
     setErrorMsg(null);
+    const savedCode = aiProviderModal.code;
+    const savedName = aiProviderModal.name;
     try {
       await apiFetch('/api/admin/ai-providers', {
         method: 'PUT',
@@ -1403,18 +1422,71 @@ export function AdminDashboard({
           sortOrder: Number(aiProviderModal.sortOrder) || 10,
         }),
       });
-      setFeedback(
-        lang === 'bn'
-          ? `${aiProviderModal.name} AI API কনফিগারেশন সংরক্ষণ হয়েছে।`
-          : `Saved ${aiProviderModal.name} AI provider settings.`
-      );
-      setAiProviderModal(null);
       const aiRes = await apiFetch<{ aiProviders: AdminAiProvider[] }>('/api/admin/ai-providers');
       setAiProviders(aiRes.aiProviders || []);
+      setAiProviderModal(null);
+      if (runTestAfterSave) {
+        await handleTestAiProvider(savedCode);
+      }
+      setFeedback(
+        lang === 'bn'
+          ? `${savedName} AI API কনফিগারেশন সংরক্ষণ হয়েছে।`
+          : `Saved ${savedName} AI provider settings.`
+      );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to save AI provider');
     } finally {
       setSavingAiProvider(false);
+    }
+  };
+
+  const handleSaveAiProviderModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveAiProviderAndMaybeTest(false);
+  };
+
+  const handleQuickSaveAndTestNvidia = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const existingNvidia = aiProviders.find((p) => p.code === 'nvidia');
+    const cleanKey = quickNvidiaApiKey.trim();
+    if (!cleanKey && !existingNvidia?.hasApiKey) {
+      setErrorMsg(
+        lang === 'bn'
+          ? 'NVIDIA NIM API Key পেস্ট করুন।'
+          : 'Please paste your NVIDIA NIM API Key first.'
+      );
+      return;
+    }
+    setSavingQuickNvidia(true);
+    setErrorMsg(null);
+    try {
+      await apiFetch('/api/admin/ai-providers', {
+        method: 'PUT',
+        body: JSON.stringify({
+          code: 'nvidia',
+          name: existingNvidia?.name || 'NVIDIA NIM AI',
+          providerType: 'nvidia',
+          model: quickNvidiaModel.trim() || 'nvidia/nemotron-3.5-lightning-30b-a3b',
+          apiBaseUrl: 'https://integrate.api.nvidia.com/v1',
+          ...(cleanKey ? { apiKey: cleanKey } : {}),
+          isActive: true,
+          isDefault: quickNvidiaMakeDefault || Boolean(existingNvidia?.isDefault),
+          sortOrder: existingNvidia?.sortOrder ?? 4,
+        }),
+      });
+      setQuickNvidiaApiKey('');
+      const aiRes = await apiFetch<{ aiProviders: AdminAiProvider[] }>('/api/admin/ai-providers');
+      setAiProviders(aiRes.aiProviders || []);
+      await handleTestAiProvider('nvidia');
+      setFeedback(
+        lang === 'bn'
+          ? 'NVIDIA NIM AI API সেভ ও টেস্ট সম্পন্ন হয়েছে।'
+          : 'Saved and tested NVIDIA NIM AI configuration.'
+      );
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to configure NVIDIA API');
+    } finally {
+      setSavingQuickNvidia(false);
     }
   };
 
@@ -1846,16 +1918,29 @@ export function AdminDashboard({
       vehicleType: string;
       currentLat: number;
       currentLng: number;
+      assignedArea: {
+        areaName?: string;
+        areaNameBn?: string;
+        lat: number;
+        lng: number;
+        radiusMeters?: number;
+      };
     }>
   ) => {
     setErrorMsg(null);
     try {
-      await apiFetch(`/api/admin/riders/${r.id}`, {
+      const res = await apiFetch<{
+        rider: RiderRecord;
+        deliveryFinancialConfig?: DeliveryFinancialConfig;
+      }>(`/api/admin/riders/${r.id}`, {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
+      if (res.deliveryFinancialConfig) {
+        setDeliveryFinancialConfig(mergeDeliveryFinancialConfig(res.deliveryFinancialConfig));
+      }
       setFeedback(`Updated rider ${r.fullName}.`);
-      await loadAdmin();
+      await loadAdmin(true);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to update rider');
     }
@@ -3479,6 +3564,156 @@ export function AdminDashboard({
                   </button>
                 </div>
               </div>
+
+              {(() => {
+                const nvidiaCard = aiProviders.find((p) => p.code === 'nvidia');
+                const nvidiaTest = aiTestResults['nvidia'];
+                return (
+                  <form
+                    onSubmit={handleQuickSaveAndTestNvidia}
+                    data-testid="quick-nvidia-setup"
+                    className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                          {lang === 'bn'
+                            ? '১-ক্লিক NVIDIA NIM AI সেটআপ'
+                            : '1-Step Quick NVIDIA NIM Setup'}
+                        </p>
+                        <h4 className="font-bold text-sm text-[#2E3138]">
+                          {lang === 'bn'
+                            ? 'NVIDIA API Key দিন এবং সাথে সাথে চালু করুন (Endpoint অটো-সেট)'
+                            : 'Paste NVIDIA API Key & Save (Auto-configured for integrate.api.nvidia.com)'}
+                        </h4>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] ${
+                          nvidiaCard?.hasApiKey
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-white border border-emerald-200 text-emerald-800'
+                        }`}
+                      >
+                        {nvidiaCard?.hasApiKey
+                          ? `Key Saved (${nvidiaCard.apiKeyPreview || 'Ready'})`
+                          : lang === 'bn'
+                          ? 'Key যোগ করা হয়নি'
+                          : 'Needs API Key'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                      <div className="sm:col-span-5">
+                        <label className="block font-semibold text-neutral-700 mb-1">
+                          {lang === 'bn' ? 'NVIDIA API Key (nvapi-...)' : 'NVIDIA API Key (nvapi-...)'}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showAiApiKey ? 'text' : 'password'}
+                            data-testid="quick-nvidia-key-input"
+                            value={quickNvidiaApiKey}
+                            onChange={(e) => setQuickNvidiaApiKey(e.target.value)}
+                            placeholder={
+                              nvidiaCard?.hasApiKey
+                                ? `Saved (${nvidiaCard.apiKeyPreview}) — paste new key to replace`
+                                : 'nvapi-... (from build.nvidia.com)'
+                            }
+                            className="w-full pr-9 pl-3 py-2 rounded-lg border border-neutral-200 bg-white text-xs font-mono-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowAiApiKey((v) => !v)}
+                            aria-label={showAiApiKey ? 'Hide API key' : 'Show API key'}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700"
+                          >
+                            {showAiApiKey ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <label className="block font-semibold text-neutral-700 mb-1">
+                          {lang === 'bn' ? 'NVIDIA মডেল বাছুন' : 'NVIDIA Model'}
+                        </label>
+                        <select
+                          data-testid="quick-nvidia-model-select"
+                          value={quickNvidiaModel}
+                          onChange={(e) => setQuickNvidiaModel(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-lg border border-neutral-200 bg-white text-xs font-semibold"
+                        >
+                          <option value="nvidia/nemotron-3.5-lightning-30b-a3b">
+                            nvidia/nemotron-3.5-lightning-30b-a3b (Recommended)
+                          </option>
+                          <option value="nvidia/nemotron-3.5-bolt-e4b">
+                            nvidia/nemotron-3.5-bolt-e4b (Ultra Fast)
+                          </option>
+                          <option value="nvidia/nemotron-3.5-super-vl-120b-a12b">
+                            nvidia/nemotron-3.5-super-vl-120b-a12b
+                          </option>
+                          <option value="nvidia/nemotron-3-ultra-550b-a55b">
+                            nvidia/nemotron-3-ultra-550b-a55b
+                          </option>
+                          <option value="google/gemma-3-12b-it">
+                            google/gemma-3-12b-it
+                          </option>
+                          <option value="mistralai/mistral-large-4-1t-a52b">
+                            mistralai/mistral-large-4-1t-a52b
+                          </option>
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-3 flex items-center gap-2">
+                        <button
+                          type="submit"
+                          data-testid="quick-nvidia-save-test-btn"
+                          disabled={savingQuickNvidia}
+                          className="w-full px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50"
+                        >
+                          {savingQuickNvidia
+                            ? lang === 'bn'
+                              ? 'সেভ ও টেস্ট হচ্ছে...'
+                              : 'Saving & Testing...'
+                            : lang === 'bn'
+                            ? 'সেভ ও টেস্ট করুন'
+                            : 'Save & Test NVIDIA API'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-1.5 font-semibold text-neutral-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={quickNvidiaMakeDefault}
+                          onChange={(e) => setQuickNvidiaMakeDefault(e.target.checked)}
+                          className="accent-emerald-600"
+                        />
+                        <span>
+                          {lang === 'bn'
+                            ? 'NVIDIA কে ডিফল্ট AI হিসেবে সেট করুন'
+                            : 'Set NVIDIA NIM as Default AI Assistant'}
+                        </span>
+                      </label>
+                      {nvidiaTest && (
+                        <span
+                          data-testid="quick-nvidia-test-status"
+                          className={`px-2.5 py-1 rounded-lg border font-semibold ${
+                            nvidiaTest.ok
+                              ? 'bg-emerald-100 border-emerald-300 text-emerald-800'
+                              : 'bg-red-50 border-red-200 text-red-700'
+                          }`}
+                        >
+                          {nvidiaTest.message}
+                        </span>
+                      )}
+                    </div>
+                  </form>
+                );
+              })()}
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
                 {aiProviders.map((provider) => {
@@ -6347,8 +6582,70 @@ export function AdminDashboard({
                 </button>
               </div>
 
-              {riders.length > 0 && selectedRider && (
-                <div className="space-y-3">
+              {riders.length > 0 && selectedRider && (() => {
+                const baseRiderOverlay = buildRiderAssignedAreaOverlay(
+                  selectedRider,
+                  deliveryFinancialConfig,
+                  dhakaZoneCoverage
+                );
+                const activeDraft =
+                  adminRiderAreaDraft && adminRiderAreaDraft.riderUid === selectedRider.uid
+                    ? adminRiderAreaDraft
+                    : {
+                        riderUid: selectedRider.uid,
+                        areaName: baseRiderOverlay.zoneName,
+                        areaNameBn: baseRiderOverlay.zoneNameBn,
+                        lat: baseRiderOverlay.lat,
+                        lng: baseRiderOverlay.lng,
+                        radiusMeters: baseRiderOverlay.radiusMeters,
+                      };
+                const selectedRiderOverlay = {
+                  ...baseRiderOverlay,
+                  zoneName: activeDraft.areaName,
+                  zoneNameBn: activeDraft.areaNameBn,
+                  lat: activeDraft.lat,
+                  lng: activeDraft.lng,
+                  radiusMeters: activeDraft.radiusMeters,
+                };
+                const riderTabZones = [
+                  ...adminZoneOverlays.filter((z) => z.zoneCode !== selectedRiderOverlay.zoneCode),
+                  selectedRiderOverlay,
+                ];
+                const matchedAdminPresetZone = adminZoneOverlays.find(
+                  (z) =>
+                    `${z.zoneCode} — ${z.zoneName}`.toLowerCase() ===
+                      activeDraft.areaName.trim().toLowerCase() ||
+                    z.zoneName.toLowerCase() === activeDraft.areaName.trim().toLowerCase() ||
+                    z.zoneCode.toLowerCase() === activeDraft.areaName.trim().toLowerCase()
+                );
+                return (
+                <div id="admin-riders-map-panel" className="space-y-3">
+                  {/* All-Riders Quick Focus Selector */}
+                  <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                    <span className="text-[11px] font-bold text-neutral-600 mr-1">
+                      {lang === 'bn' ? 'যেকোনো রাইডার নির্বাচন:' : 'Select Rider:'}
+                    </span>
+                    {riders.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedRiderId(r.id);
+                          setAdminRiderAreaDraft(null);
+                          setRiderMapTool('area');
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                          r.id === selectedRider.id
+                            ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                            : 'bg-white text-neutral-700 border-neutral-200 hover:border-[#E21B70]'
+                        }`}
+                      >
+                        {r.fullName}
+                        <span className="ml-1 opacity-75 font-normal">({r.zone})</span>
+                      </button>
+                    ))}
+                  </div>
+
                   <div className="p-3 rounded-xl bg-[#FFF0F6]/70 border border-[#E21B70]/25 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div>
                       <span className="font-bold text-[#E21B70]">
@@ -6361,6 +6658,30 @@ export function AdminDashboard({
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex rounded-lg border border-neutral-200 bg-white p-0.5 text-[11px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setRiderMapTool('area')}
+                          className={`px-2.5 py-1 rounded-md transition-colors ${
+                            riderMapTool === 'area'
+                              ? 'bg-[#E21B70] text-white'
+                              : 'text-neutral-600 hover:text-[#2E3138]'
+                          }`}
+                        >
+                          {lang === 'bn' ? 'রাইডার এরিয়া সেট' : 'Set Rider Area'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRiderMapTool('gps')}
+                          className={`px-2.5 py-1 rounded-md transition-colors ${
+                            riderMapTool === 'gps'
+                              ? 'bg-[#2E3138] text-white'
+                              : 'text-neutral-600 hover:text-[#2E3138]'
+                          }`}
+                        >
+                          {lang === 'bn' ? 'লাইভ GPS সরান' : 'Move Live GPS'}
+                        </button>
+                      </div>
                       <select
                         value={showCustomRiderMove ? '__custom__' : ''}
                         aria-label="Move selected rider GPS to Bangladesh hub"
@@ -6446,8 +6767,14 @@ export function AdminDashboard({
                     mapsApiKey={mapsApiKey}
                     lang={lang}
                     center={{
-                      lat: Number(selectedRider.currentLat) || BANGLADESH_AREAS[0].lat,
-                      lng: Number(selectedRider.currentLng) || BANGLADESH_AREAS[0].lng,
+                      lat:
+                        riderMapTool === 'area'
+                          ? activeDraft.lat
+                          : Number(selectedRider.currentLat) || BANGLADESH_AREAS[0].lat,
+                      lng:
+                        riderMapTool === 'area'
+                          ? activeDraft.lng
+                          : Number(selectedRider.currentLng) || BANGLADESH_AREAS[0].lng,
                     }}
                     markerLabel={`Selected: ${selectedRider.fullName}`}
                     pinType="user"
@@ -6460,21 +6787,186 @@ export function AdminDashboard({
                       isAvailable: r.isAvailable,
                       selected: r.id === selectedRider.id,
                     }))}
-                    onSelectRiderPin={(id) => setSelectedRiderId(id)}
-                    riderZones={adminZoneOverlays}
+                    onSelectRiderPin={(id) => {
+                      setSelectedRiderId(id);
+                      setAdminRiderAreaDraft(null);
+                    }}
+                    riderZones={riderTabZones}
                     showRiderZones
-                    interactive
-                    heightClass="h-[250px]"
-                    onSelectLocation={(c) => {
-                      handleUpdateRider(selectedRider, {
-                        currentLat: c.lat,
-                        currentLng: c.lng,
-                        ...(c.areaName ? { zone: c.areaName } : {}),
+                    fitMode={riderMapTool === 'area' ? 'dhaka_zones' : 'default'}
+                    selectedZoneCode={selectedRiderOverlay.zoneCode}
+                    editableZoneCode={riderMapTool === 'area' ? selectedRiderOverlay.zoneCode : null}
+                    onSelectZoneOverlay={(z) => {
+                      if (z.zoneCode === selectedRiderOverlay.zoneCode) return;
+                      setRiderMapTool('area');
+                      setAdminRiderAreaDraft({
+                        riderUid: selectedRider.uid,
+                        areaName: `${z.zoneCode} — ${z.zoneName}`,
+                        areaNameBn: `${z.zoneCode} — ${z.zoneNameBn}`,
+                        lat: Number(z.lat.toFixed(6)),
+                        lng: Number(z.lng.toFixed(6)),
+                        radiusMeters: z.radiusMeters || activeDraft.radiusMeters,
                       });
                     }}
+                    onMoveEditableZone={({ lat, lng }) =>
+                      setAdminRiderAreaDraft({
+                        ...activeDraft,
+                        lat: Number(lat.toFixed(6)),
+                        lng: Number(lng.toFixed(6)),
+                      })
+                    }
+                    interactive
+                    disableInteractiveOriginLine={riderMapTool === 'area'}
+                    hidePositioningControls={riderMapTool === 'area'}
+                    heightClass="h-[280px]"
+                    onSelectLocation={(c) => {
+                      if (riderMapTool === 'area') {
+                        setAdminRiderAreaDraft({
+                          ...activeDraft,
+                          lat: Number(c.lat.toFixed(6)),
+                          lng: Number(c.lng.toFixed(6)),
+                          ...(c.areaName ? { areaName: c.areaName, areaNameBn: c.areaName } : {}),
+                        });
+                      } else {
+                        handleUpdateRider(selectedRider, {
+                          currentLat: c.lat,
+                          currentLng: c.lng,
+                          ...(c.areaName ? { zone: c.areaName } : {}),
+                        });
+                      }
+                    }}
                   />
+
+                  <div
+                    data-testid="admin-rider-area-controls"
+                    className="rounded-xl border border-neutral-200 bg-neutral-50/80 p-3 space-y-2.5 text-xs"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                      <div>
+                        <label className="block font-semibold text-neutral-700 mb-1">
+                          {lang === 'bn'
+                            ? 'জোন সিলেক্ট করুন (সব জোন)'
+                            : 'Select Zone on Map'}
+                        </label>
+                        <select
+                          data-testid="admin-rider-zone-select"
+                          value={matchedAdminPresetZone?.zoneCode || ''}
+                          onChange={(e) => {
+                            const picked = adminZoneOverlays.find(
+                              (z) => z.zoneCode === e.target.value
+                            );
+                            if (picked) {
+                              setRiderMapTool('area');
+                              setAdminRiderAreaDraft({
+                                riderUid: selectedRider.uid,
+                                areaName: `${picked.zoneCode} — ${picked.zoneName}`,
+                                areaNameBn: `${picked.zoneCode} — ${picked.zoneNameBn}`,
+                                lat: Number(picked.lat.toFixed(6)),
+                                lng: Number(picked.lng.toFixed(6)),
+                                radiusMeters: picked.radiusMeters || 2000,
+                              });
+                            }
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold"
+                        >
+                          <option value="">
+                            {lang === 'bn' ? 'কাস্টম / ম্যাপ পিন...' : 'Custom / Map Pin...'}
+                          </option>
+                          {adminZoneOverlays.map((z) => (
+                            <option key={z.zoneCode} value={z.zoneCode}>
+                              {z.zoneCode} — {lang === 'bn' ? z.zoneNameBn : z.zoneName} (৳
+                              {z.deliveryFee})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-neutral-700 mb-1">
+                          {lang === 'bn'
+                            ? `${selectedRider.fullName}-এর জোন / এরিয়া`
+                            : `Zone / Area Name (${selectedRider.fullName})`}
+                        </label>
+                        <input
+                          type="text"
+                          data-testid="admin-rider-area-name-input"
+                          value={activeDraft.areaName}
+                          onChange={(e) =>
+                            setAdminRiderAreaDraft({
+                              ...activeDraft,
+                              areaName: e.target.value,
+                              areaNameBn: e.target.value,
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="font-semibold text-neutral-700">
+                            {lang === 'bn' ? 'কভারেজ রেডিয়াস' : 'Coverage Radius'}
+                          </label>
+                          <span className="font-extrabold text-[#E21B70] tabular-nums">
+                            {(activeDraft.radiusMeters / 1000).toFixed(1)} km
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={500}
+                          max={10000}
+                          step={100}
+                          value={activeDraft.radiusMeters}
+                          onChange={(e) =>
+                            setAdminRiderAreaDraft({
+                              ...activeDraft,
+                              radiusMeters: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#E21B70]"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                      <button
+                        type="button"
+                        data-testid="admin-save-rider-area-btn"
+                        disabled={savingAdminRiderArea}
+                        onClick={async () => {
+                          setSavingAdminRiderArea(true);
+                          await handleUpdateRider(selectedRider, {
+                            zone: activeDraft.areaName.trim() || selectedRider.zone,
+                            assignedArea: {
+                              areaName: activeDraft.areaName.trim() || selectedRider.zone,
+                              areaNameBn:
+                                activeDraft.areaNameBn.trim() ||
+                                activeDraft.areaName.trim() ||
+                                selectedRider.zone,
+                              lat: activeDraft.lat,
+                              lng: activeDraft.lng,
+                              radiusMeters: activeDraft.radiusMeters,
+                            },
+                          });
+                          setSavingAdminRiderArea(false);
+                        }}
+                        className="px-4 py-2 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white font-bold text-xs disabled:opacity-50"
+                      >
+                        {savingAdminRiderArea
+                          ? lang === 'bn'
+                            ? 'সেভ হচ্ছে...'
+                            : 'Saving...'
+                          : lang === 'bn'
+                          ? 'রাইডার জোন সেভ করুন'
+                          : 'Save Rider Zone'}
+                      </button>
+                      <span className="text-[11px] text-neutral-500 max-w-sm">
+                        {lang === 'bn'
+                          ? 'ম্যাপে যেকোনো জোন ব্যাজে ক্লিক করে সিলেক্ট করুন অথবা পিন টেনে এডিট করুন'
+                          : 'Click any zone badge on the map or drag the pink pin to adjust'}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              )}
+                );
+              })()}
 
               <div className="space-y-3">
                 {riders.map((r) => {
@@ -6519,6 +7011,28 @@ export function AdminDashboard({
                           </p>
                         </button>
                         <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid={`admin-edit-rider-zone-${r.id}`}
+                            onClick={() => {
+                              setSelectedRiderId(r.id);
+                              setAdminRiderAreaDraft(null);
+                              setRiderMapTool('area');
+                              document
+                                .getElementById('admin-riders-map-panel')
+                                ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            }}
+                            className={`px-2.5 py-1 rounded font-bold text-[11px] inline-flex items-center gap-1 border ${
+                              isSelected
+                                ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                                : 'bg-white text-[#E21B70] border-[#E21B70]/40 hover:bg-[#FFF0F6]'
+                            }`}
+                          >
+                            <MapPin className="w-3 h-3" />
+                            <span>
+                              {lang === 'bn' ? 'ম্যাপে জোন এডিট' : 'Edit Zone on Map'}
+                            </span>
+                          </button>
                           <select
                             value={r.status}
                             aria-label={`Status for rider ${r.fullName}`}
@@ -7732,6 +8246,7 @@ export function AdminDashboard({
                       perplexity: 'https://api.perplexity.ai',
                       cohere: 'https://api.cohere.com/compatibility/v1',
                       huggingface: 'https://router.huggingface.co/v1',
+                      nvidia: 'https://integrate.api.nvidia.com/v1',
                       custom_openai: aiProviderModal.apiBaseUrl || 'https://api.openai.com/v1',
                     };
                     const defaultModels: Record<string, string> = {
@@ -7748,6 +8263,7 @@ export function AdminDashboard({
                       perplexity: 'sonar',
                       cohere: 'command-a-03-2025',
                       huggingface: 'Qwen/Qwen2.5-72B-Instruct',
+                      nvidia: 'nvidia/nemotron-3.5-lightning-30b-a3b',
                     };
                     setAiProviderModal({
                       ...aiProviderModal,
@@ -7761,6 +8277,7 @@ export function AdminDashboard({
                   <option value="foodora">Foodora Own AI (Built-in)</option>
                   <option value="pollinations">Pollinations Free AI (No Key Needed)</option>
                   <option value="openrouter">OpenRouter (Gemma 4 / Reasoning)</option>
+                  <option value="nvidia">NVIDIA NIM AI (integrate.api.nvidia.com)</option>
                   <option value="gemini">Google Gemini 4 (Server Env)</option>
                   <option value="openai">ChatGPT / OpenAI</option>
                   <option value="groq">Groq Cloud (Llama)</option>
@@ -7782,7 +8299,7 @@ export function AdminDashboard({
                   required
                   value={aiProviderModal.name}
                   onChange={(e) => setAiProviderModal({ ...aiProviderModal, name: e.target.value })}
-                  placeholder="e.g. OpenRouter (Gemma 4)"
+                  placeholder="e.g. NVIDIA NIM AI"
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                 />
               </div>
@@ -7794,10 +8311,37 @@ export function AdminDashboard({
                   onChange={(e) =>
                     setAiProviderModal({ ...aiProviderModal, model: e.target.value })
                   }
-                  placeholder="e.g. google/gemma-4-31b-it:free"
+                  placeholder="e.g. nvidia/nemotron-3.5-lightning-30b-a3b"
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg font-mono-nums"
                 />
               </div>
+
+              {aiProviderModal.providerType === 'nvidia' && (
+                <div className="sm:col-span-2 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-neutral-500 mr-1">
+                    Popular NVIDIA Models:
+                  </span>
+                  {[
+                    'nvidia/nemotron-3.5-lightning-30b-a3b',
+                    'nvidia/nemotron-3.5-bolt-e4b',
+                    'nvidia/nemotron-3-ultra-550b-a55b',
+                    'google/gemma-3-12b-it',
+                  ].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setAiProviderModal({ ...aiProviderModal, model: m })}
+                      className={`px-2 py-1 rounded-lg border text-[11px] font-mono-nums ${
+                        aiProviderModal.model === m
+                          ? 'bg-[#2E3138] text-white border-[#2E3138]'
+                          : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:border-[#E21B70]'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {aiProviderModal.providerType !== 'gemini' && aiProviderModal.providerType !== 'foodora' && (
                 <>
@@ -7812,7 +8356,7 @@ export function AdminDashboard({
                       onChange={(e) =>
                         setAiProviderModal({ ...aiProviderModal, apiBaseUrl: e.target.value })
                       }
-                      placeholder="https://openrouter.ai/api/v1"
+                      placeholder="https://integrate.api.nvidia.com/v1"
                       className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg font-mono-nums"
                     />
                   </div>
@@ -7821,15 +8365,29 @@ export function AdminDashboard({
                       <label className="block font-semibold text-neutral-700 mb-1">
                         API Key (Secret)
                       </label>
-                      <input
-                        type="password"
-                        value={aiProviderModal.apiKey}
-                        onChange={(e) =>
-                          setAiProviderModal({ ...aiProviderModal, apiKey: e.target.value })
-                        }
-                        placeholder="sk-or-v1-... or sk-... (leave •••• unchanged to keep current key)"
-                        className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg font-mono-nums"
-                      />
+                      <div className="relative">
+                        <input
+                          type={showAiApiKey ? 'text' : 'password'}
+                          value={aiProviderModal.apiKey}
+                          onChange={(e) =>
+                            setAiProviderModal({ ...aiProviderModal, apiKey: e.target.value })
+                          }
+                          placeholder="Paste your secret API key (leave •••• unchanged to keep current key)"
+                          className="w-full pr-10 pl-3 py-2 text-sm border border-neutral-200 rounded-lg font-mono-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowAiApiKey((v) => !v)}
+                          aria-label={showAiApiKey ? 'Hide API key' : 'Show API key'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700"
+                        >
+                          {showAiApiKey ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </>
@@ -7859,13 +8417,21 @@ export function AdminDashboard({
               </label>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setAiProviderModal(null)}
                 className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700"
               >
                 Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingAiProvider}
+                onClick={() => saveAiProviderAndMaybeTest(true)}
+                className="px-4 py-2 rounded-xl border border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-xs font-bold disabled:opacity-50"
+              >
+                {savingAiProvider ? 'Saving...' : 'Save & Test Connection'}
               </button>
               <button
                 type="submit"

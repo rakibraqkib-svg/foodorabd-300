@@ -92,6 +92,7 @@ import {
   coerceSafeErrorText,
   filterGeminiCandidateModels,
   generateFoodoraOwnAiReply,
+  getNvidiaCandidateModels,
   haversineDistanceKm,
   isBicycleVehicleType,
   isProtectedSuperAdminEmail,
@@ -115,6 +116,7 @@ import {
   validateRiderJobPayload,
   normalizeVariationsList,
   normalizeAddonsList,
+  sanitizeRiderAssignedAreaInput,
   sanitizeRiderProfileUpdate,
   validateVendorAddRiderPayload,
 } from './src/lib/marketplace-logic.ts';
@@ -4078,33 +4080,38 @@ app.get(
         targetRest = restRows[0];
       }
 
-      const ownedStores = isAdmin
-        ? []
-        : await db
-            .select({ id: restaurants.id })
-            .from(restaurants)
-            .where(eq(restaurants.ownerUid, req.user!.uid));
+      const [ownedStores, riderRows, settingsRow] = await Promise.all([
+        isAdmin
+          ? Promise.resolve([])
+          : db
+              .select({ id: restaurants.id })
+              .from(restaurants)
+              .where(eq(restaurants.ownerUid, req.user!.uid)),
+        db
+          .select({
+            id: riders.id,
+            uid: riders.uid,
+            restaurantId: riders.restaurantId,
+            addedByUid: riders.addedByUid,
+            fullName: riders.fullName,
+            phone: riders.phone,
+            email: riders.email,
+            vehicleType: riders.vehicleType,
+            zone: riders.zone,
+            isAvailable: riders.isAvailable,
+            status: riders.status,
+            currentLat: riders.currentLat,
+            currentLng: riders.currentLng,
+            totalDeliveries: riders.totalDeliveries,
+          })
+          .from(riders)
+          .where(eq(riders.status, 'approved')),
+        getPlatformSettingsRow(),
+      ]);
       const ownedSet = new Set(ownedStores.map((s) => s.id));
-
-      const riderRows = await db
-        .select({
-          id: riders.id,
-          uid: riders.uid,
-          restaurantId: riders.restaurantId,
-          addedByUid: riders.addedByUid,
-          fullName: riders.fullName,
-          phone: riders.phone,
-          email: riders.email,
-          vehicleType: riders.vehicleType,
-          zone: riders.zone,
-          isAvailable: riders.isAvailable,
-          status: riders.status,
-          currentLat: riders.currentLat,
-          currentLng: riders.currentLng,
-          totalDeliveries: riders.totalDeliveries,
-        })
-        .from(riders)
-        .where(eq(riders.status, 'approved'));
+      const financialConfig = mergeDeliveryFinancialConfig(
+        (settingsRow?.deliveryFinancialConfig as Record<string, unknown> | undefined) || null
+      );
 
       const enriched = riderRows
         .map((r) => {
@@ -4113,9 +4120,14 @@ app.get(
               (r.restaurantId && ownedSet.has(r.restaurantId)) ||
               r.addedByUid === req.user!.uid
           );
+          const assignedArea =
+            isOwnRider || isAdmin
+              ? financialConfig.riderAssignedAreas?.[r.uid] || null
+              : null;
           return {
             ...r,
             isOwnRider,
+            assignedArea,
             distanceKm: targetRest
               ? Math.round(
                   haversineDistanceKm(r.currentLat, r.currentLng, targetRest.lat, targetRest.lng) *
@@ -4247,19 +4259,58 @@ app.post(
         })
         .returning();
 
+      const rawAssignedArea = req.body?.assignedArea;
+      let savedAssignedArea: ReturnType<typeof sanitizeRiderAssignedAreaInput> extends infer U
+        ? U extends { valid: true; data: infer D }
+          ? D | null
+          : null
+        : null = null;
+      if (rawAssignedArea && typeof rawAssignedArea === 'object') {
+        const sanitizedArea = sanitizeRiderAssignedAreaInput(riderUid, {
+          areaName: rawAssignedArea.areaName || zone,
+          areaNameBn: rawAssignedArea.areaNameBn || rawAssignedArea.areaName || zone,
+          lat: Number(rawAssignedArea.lat),
+          lng: Number(rawAssignedArea.lng),
+          radiusMeters: Number(rawAssignedArea.radiusMeters ?? 2000),
+          assignedByUid: req.user!.uid,
+          assignedByRole: req.user!.role,
+        });
+        if (sanitizedArea.valid) {
+          savedAssignedArea = sanitizedArea.data;
+          const settingsRow = await getPlatformSettingsRow();
+          if (settingsRow) {
+            const currentMerged = mergeDeliveryFinancialConfig(settingsRow.deliveryFinancialConfig);
+            const nextConfig = mergeDeliveryFinancialConfig({
+              ...currentMerged,
+              riderAssignedAreas: {
+                ...(currentMerged.riderAssignedAreas || {}),
+                [riderUid]: sanitizedArea.data,
+              },
+            });
+            await db
+              .update(platformSettings)
+              .set({
+                deliveryFinancialConfig: nextConfig as unknown as Record<string, unknown>,
+                updatedAt: new Date(),
+              })
+              .where(eq(platformSettings.id, settingsRow.id));
+          }
+        }
+      }
+
       await db.insert(auditLogs).values({
         actorUid: req.user!.uid,
         action: 'vendor_added_rider',
         targetType: 'rider',
         targetId: String(upserted[0].id),
-        details: JSON.stringify({ restaurantId: rest.id, fullName, email, vehicleType }),
+        details: JSON.stringify({ restaurantId: rest.id, fullName, email, vehicleType, assignedArea: savedAssignedArea }),
       });
 
       broadcastNotificationEvent({
         recipientUid: riderUid,
         roleTarget: 'rider',
         title: `Added as Rider · ${rest.name}`,
-        message: `${rest.name} added you as a delivery rider for ${zone}.`,
+        message: `${rest.name} added you as a delivery rider for ${savedAssignedArea?.areaName || zone}.`,
         type: 'system',
       });
 
@@ -4267,6 +4318,7 @@ app.post(
         rider: {
           ...upserted[0],
           isOwnRider: true,
+          assignedArea: savedAssignedArea,
           distanceKm: 0,
         },
       });
@@ -4289,6 +4341,16 @@ app.patch(
       phone: z.string().trim().min(6).max(30).optional(),
       vehicleType: z.string().trim().min(2).max(60).optional(),
       zone: z.string().trim().min(2).max(120).optional(),
+      assignedArea: z
+        .object({
+          areaName: z.string().trim().min(1).max(80).optional(),
+          areaNameBn: z.string().trim().min(1).max(80).optional(),
+          lat: z.number().min(-90).max(90),
+          lng: z.number().min(-180).max(180),
+          radiusMeters: z.number().int().min(300).max(15000).optional(),
+        })
+        .optional(),
+      clearAssignedArea: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ error: 'Invalid rider update payload' });
@@ -4315,6 +4377,52 @@ app.patch(
       }
 
       const d = parsed.data;
+      let savedAssignedArea: ReturnType<typeof sanitizeRiderAssignedAreaInput> extends infer U
+        ? U extends { valid: true; data: infer D }
+          ? D | null
+          : null
+        : null = null;
+      let nextFinancialConfig: ReturnType<typeof mergeDeliveryFinancialConfig> | null = null;
+      let nextZone = d.zone ?? row.zone;
+
+      if (d.assignedArea || d.clearAssignedArea) {
+        const settingsRow = await getPlatformSettingsRow();
+        if (settingsRow) {
+          const currentMerged = mergeDeliveryFinancialConfig(settingsRow.deliveryFinancialConfig);
+          const nextAreas = { ...(currentMerged.riderAssignedAreas || {}) };
+          if (d.clearAssignedArea) {
+            delete nextAreas[row.uid];
+          } else if (d.assignedArea) {
+            const sanitized = sanitizeRiderAssignedAreaInput(row.uid, {
+              areaName: d.assignedArea.areaName || d.zone || row.zone,
+              areaNameBn: d.assignedArea.areaNameBn || d.assignedArea.areaName || d.zone || row.zone,
+              lat: d.assignedArea.lat,
+              lng: d.assignedArea.lng,
+              radiusMeters: d.assignedArea.radiusMeters ?? 2000,
+              assignedByUid: req.user!.uid,
+              assignedByRole: req.user!.role,
+            });
+            if (sanitized.valid === false) {
+              return res.status(400).json({ error: sanitized.reason });
+            }
+            nextAreas[row.uid] = sanitized.data;
+            savedAssignedArea = sanitized.data;
+            nextZone = sanitized.data.areaName;
+          }
+          nextFinancialConfig = mergeDeliveryFinancialConfig({
+            ...currentMerged,
+            riderAssignedAreas: nextAreas,
+          });
+          await db
+            .update(platformSettings)
+            .set({
+              deliveryFinancialConfig: nextFinancialConfig as unknown as Record<string, unknown>,
+              updatedAt: new Date(),
+            })
+            .where(eq(platformSettings.id, settingsRow.id));
+        }
+      }
+
       const updated = await db
         .update(riders)
         .set({
@@ -4322,11 +4430,39 @@ app.patch(
           fullName: d.fullName ?? row.fullName,
           phone: d.phone ?? row.phone,
           vehicleType: d.vehicleType ?? row.vehicleType,
-          zone: d.zone ?? row.zone,
+          zone: nextZone,
         })
         .where(eq(riders.id, riderId))
         .returning();
-      res.json({ rider: { ...updated[0], isOwnRider: true } });
+
+      if (savedAssignedArea) {
+        await db.insert(auditLogs).values({
+          actorUid: req.user!.uid,
+          action: 'vendor_updated_rider_area',
+          targetType: 'rider',
+          targetId: String(riderId),
+          details: JSON.stringify(savedAssignedArea),
+        });
+        broadcastNotificationEvent({
+          recipientUid: row.uid,
+          roleTarget: 'rider',
+          title: `Delivery Area Updated · ${savedAssignedArea.areaName}`,
+          message: `Your delivery map area is now ${savedAssignedArea.areaName} (${(savedAssignedArea.radiusMeters / 1000).toFixed(1)} km).`,
+          type: 'system',
+        });
+      }
+
+      res.json({
+        rider: {
+          ...updated[0],
+          isOwnRider: true,
+          assignedArea:
+            savedAssignedArea ??
+            nextFinancialConfig?.riderAssignedAreas?.[row.uid] ??
+            null,
+        },
+        ...(nextFinancialConfig ? { deliveryFinancialConfig: nextFinancialConfig } : {}),
+      });
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'Failed to update rider' });
     }
@@ -7263,6 +7399,16 @@ app.patch(
       vehicleType: z.string().trim().min(2).max(40).optional(),
       currentLat: z.number().min(-90).max(90).optional(),
       currentLng: z.number().min(-180).max(180).optional(),
+      assignedArea: z
+        .object({
+          areaName: z.string().trim().min(1).max(80).optional(),
+          areaNameBn: z.string().trim().min(1).max(80).optional(),
+          lat: z.number().min(-90).max(90),
+          lng: z.number().min(-180).max(180),
+          radiusMeters: z.number().int().min(300).max(15000).optional(),
+        })
+        .optional(),
+      clearAssignedArea: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -7286,12 +7432,61 @@ app.patch(
           ? false
           : cur.isAvailable;
 
+      let nextZone = parsed.data.zone ? parsed.data.zone : cur.zone;
+      let savedAssignedArea: ReturnType<typeof sanitizeRiderAssignedAreaInput> extends infer U
+        ? U extends { valid: true; data: infer D }
+          ? D | null
+          : null
+        : null = null;
+      let nextFinancialConfig: ReturnType<typeof mergeDeliveryFinancialConfig> | null = null;
+
+      if (parsed.data.assignedArea || parsed.data.clearAssignedArea) {
+        const settingsRow = await getPlatformSettingsRow();
+        if (settingsRow) {
+          const currentMerged = mergeDeliveryFinancialConfig(settingsRow.deliveryFinancialConfig);
+          const nextAreas = { ...(currentMerged.riderAssignedAreas || {}) };
+          if (parsed.data.clearAssignedArea) {
+            delete nextAreas[cur.uid];
+          } else if (parsed.data.assignedArea) {
+            const sanitized = sanitizeRiderAssignedAreaInput(cur.uid, {
+              areaName: parsed.data.assignedArea.areaName || nextZone,
+              areaNameBn:
+                parsed.data.assignedArea.areaNameBn ||
+                parsed.data.assignedArea.areaName ||
+                nextZone,
+              lat: parsed.data.assignedArea.lat,
+              lng: parsed.data.assignedArea.lng,
+              radiusMeters: parsed.data.assignedArea.radiusMeters ?? 2000,
+              assignedByUid: req.user!.uid,
+              assignedByRole: req.user!.role,
+            });
+            if (sanitized.valid === false) {
+              return res.status(400).json({ error: sanitized.reason });
+            }
+            nextAreas[cur.uid] = sanitized.data;
+            savedAssignedArea = sanitized.data;
+            nextZone = sanitized.data.areaName;
+          }
+          nextFinancialConfig = mergeDeliveryFinancialConfig({
+            ...currentMerged,
+            riderAssignedAreas: nextAreas,
+          });
+          await db
+            .update(platformSettings)
+            .set({
+              deliveryFinancialConfig: nextFinancialConfig as unknown as Record<string, unknown>,
+              updatedAt: new Date(),
+            })
+            .where(eq(platformSettings.id, settingsRow.id));
+        }
+      }
+
       const updated = await db
         .update(riders)
         .set({
           status: nextStatus,
           isAvailable: nextIsAvailable,
-          zone: parsed.data.zone ? parsed.data.zone : cur.zone,
+          zone: nextZone,
           vehicleType: parsed.data.vehicleType ? parsed.data.vehicleType : cur.vehicleType,
           currentLat:
             typeof parsed.data.currentLat === 'number'
@@ -7305,6 +7500,16 @@ app.patch(
         })
         .where(eq(riders.id, id))
         .returning();
+
+      if (savedAssignedArea) {
+        broadcastNotificationEvent({
+          recipientUid: updated[0].uid,
+          roleTarget: 'rider',
+          title: `Operating Area Updated · ${savedAssignedArea.areaName}`,
+          message: `Admin assigned your operating map area: ${savedAssignedArea.areaName} (${(savedAssignedArea.radiusMeters / 1000).toFixed(1)} km).`,
+          type: 'system',
+        });
+      }
 
       if (parsed.data.status && parsed.data.status !== cur.status) {
         const statusTitle =
@@ -7338,13 +7543,21 @@ app.patch(
 
       await db.insert(auditLogs).values({
         actorUid: req.user!.uid,
-        action: hasCoords ? 'rider_gps_override' : 'rider_updated',
+        action: savedAssignedArea
+          ? 'rider_assigned_area_updated'
+          : hasCoords
+          ? 'rider_gps_override'
+          : 'rider_updated',
         targetType: 'rider',
         targetId: String(id),
         details: JSON.stringify(parsed.data),
       });
 
-      res.json({ rider: updated[0] });
+      res.json({
+        rider: updated[0],
+        ...(savedAssignedArea ? { assignedArea: savedAssignedArea } : {}),
+        ...(nextFinancialConfig ? { deliveryFinancialConfig: nextFinancialConfig } : {}),
+      });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -7367,6 +7580,7 @@ app.patch(
         zoneMapAreas: body.zoneMapAreas ?? currentMerged.zoneMapAreas,
         restaurantZoneOverrides:
           body.restaurantZoneOverrides ?? currentMerged.restaurantZoneOverrides,
+        riderAssignedAreas: body.riderAssignedAreas ?? currentMerged.riderAssignedAreas,
         distancePricing: { ...currentMerged.distancePricing, ...(body.distancePricing || {}) },
         riderEarningRule: { ...currentMerged.riderEarningRule, ...(body.riderEarningRule || {}) },
         settlementRules: { ...currentMerged.settlementRules, ...(body.settlementRules || {}) },
@@ -8311,6 +8525,8 @@ function getProviderEnvApiKey(providerType: string): string {
       return (process.env.COHERE_API_KEY || '').trim();
     case 'huggingface':
       return (process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN || '').trim();
+    case 'nvidia':
+      return (process.env.NVIDIA_API_KEY || process.env.NGC_API_KEY || '').trim();
     default:
       return '';
   }
@@ -8331,6 +8547,7 @@ function getAiEnvFlags() {
     hasPerplexityKey: Boolean(getProviderEnvApiKey('perplexity')),
     hasCohereKey: Boolean(getProviderEnvApiKey('cohere')),
     hasHuggingFaceKey: Boolean(getProviderEnvApiKey('huggingface')),
+    hasNvidiaKey: Boolean(getProviderEnvApiKey('nvidia')),
   };
 }
 
@@ -8434,6 +8651,7 @@ function resolveDefaultBaseUrlForAiType(providerType: string): string {
   if (providerType === 'perplexity') return 'https://api.perplexity.ai';
   if (providerType === 'cohere') return 'https://api.cohere.com/compatibility/v1';
   if (providerType === 'huggingface') return 'https://router.huggingface.co/v1';
+  if (providerType === 'nvidia') return 'https://integrate.api.nvidia.com/v1';
   return '';
 }
 
@@ -8501,7 +8719,8 @@ async function callExternalAiProvider(options: {
 }): Promise<{ reply: string; reasoningDetails?: unknown; actualModel?: string }> {
   const baseUrl = (options.apiBaseUrl || resolveDefaultBaseUrlForAiType(options.providerType))
     .trim()
-    .replace(/\/+$/, '');
+    .replace(/\/+$/, '')
+    .replace(/\/chat\/completions$/i, '');
   if (!isValidExternalAiBaseUrl(baseUrl)) {
     const err = new Error('Invalid external AI API base URL (HTTPS required).');
     (err as Error & { status?: number }).status = 400;
@@ -8595,6 +8814,83 @@ async function callExternalAiProvider(options: {
     throw lastErr || new Error('OpenRouter API failed.');
   }
 
+  if (options.providerType === 'nvidia') {
+    const candidateModels = getNvidiaCandidateModels(options.model);
+    let lastErr: unknown = null;
+    for (const candidateModel of candidateModels) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 16000);
+      try {
+        const res = await fetch(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${options.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: candidateModel,
+            temperature: 0.4,
+            max_tokens: 700,
+            messages: [
+              { role: 'system', content: options.systemInstruction },
+              ...options.history.slice(-8).map((h) => ({
+                role: h.role === 'model' ? 'assistant' : 'user',
+                content: h.text,
+              })),
+              { role: 'user', content: options.message },
+            ],
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          choices?: Array<{ message?: { content?: unknown } }>;
+          error?: { message?: unknown };
+          detail?: unknown;
+          title?: unknown;
+          message?: unknown;
+        };
+        if (!res.ok) {
+          const rawMsg = coerceSafeErrorText(
+            json?.error?.message ?? json?.error ?? json?.detail ?? json?.message ?? json?.title ?? json,
+            `NVIDIA NIM API failed (${res.status})`
+          );
+          if (res.status === 401 || res.status === 403) {
+            const hint =
+              /invalid jwt|missing dot/i.test(rawMsg)
+                ? 'NVIDIA NIM API key rejected (401). Please generate an "nvapi-..." API key from build.nvidia.com and paste it here.'
+                : rawMsg;
+            const authErr = new Error(hint);
+            (authErr as Error & { status?: number }).status = res.status;
+            throw authErr;
+          }
+          const err = new Error(rawMsg);
+          (err as Error & { status?: number }).status = res.status;
+          // Retry with the next active NVIDIA NIM model on 410 (EOL) or 404 (not found)
+          if (res.status === 410 || res.status === 404) {
+            lastErr = err;
+            continue;
+          }
+          throw err;
+        }
+        const text = extractAiReplyText(json?.choices?.[0]?.message?.content);
+        if (!text) throw new Error('NVIDIA NIM AI returned an empty response.');
+        return { reply: text, actualModel: candidateModel };
+      } catch (err) {
+        lastErr = err;
+        const status = (err as { status?: number })?.status;
+        if (status === 401 || status === 403) {
+          throw err;
+        }
+        if (status !== 410 && status !== 404) {
+          throw err;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw lastErr || new Error('NVIDIA NIM API failed.');
+  }
+
   const controller = new AbortController();
   const timeoutMs = 15000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -8626,7 +8922,7 @@ async function callExternalAiProvider(options: {
         error?: { message?: string };
       };
       if (!res.ok) {
-        const err = new Error(coerceSafeErrorText(json?.error?.message ?? json?.error, `Anthropic API failed (${res.status})`));
+        const err = new Error(coerceSafeErrorText(json?.error?.message ?? json?.error ?? json, `Anthropic API failed (${res.status})`));
         (err as Error & { status?: number }).status = res.status;
         throw err;
       }
@@ -8659,9 +8955,17 @@ async function callExternalAiProvider(options: {
     const json = (await res.json().catch(() => ({}))) as {
       choices?: Array<{ message?: { content?: unknown } }>;
       error?: { message?: unknown };
+      detail?: unknown;
+      title?: unknown;
+      message?: unknown;
     };
     if (!res.ok) {
-      const err = new Error(coerceSafeErrorText(json?.error?.message ?? json?.error, `AI API failed (${res.status})`));
+      const err = new Error(
+        coerceSafeErrorText(
+          json?.error?.message ?? json?.error ?? json?.detail ?? json?.message ?? json?.title ?? json,
+          `AI API failed (${res.status})`
+        )
+      );
       (err as Error & { status?: number }).status = res.status;
       throw err;
     }
@@ -8728,6 +9032,7 @@ app.put(
         'perplexity',
         'cohere',
         'huggingface',
+        'nvidia',
         'custom_openai',
       ]),
       model: z.string().trim().min(2).max(100),

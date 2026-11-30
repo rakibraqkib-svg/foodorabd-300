@@ -30,6 +30,8 @@ import {
   DEFAULT_AI_PROVIDERS,
   DEFAULT_PAYMENT_GATEWAYS,
   mergeDeliveryFinancialConfig,
+  NVIDIA_ACTIVE_DEFAULT_MODEL,
+  NVIDIA_DEPRECATED_EOL_MODELS,
   partitionOwnedVsPartnerRestaurants,
   pickNearestStandbyRider,
   PROTECTED_SUPER_ADMIN_EMAILS,
@@ -394,6 +396,33 @@ export async function ensureDefaultAiProviders() {
           }))
         )
         .onConflictDoNothing();
+      existing = await db
+        .select()
+        .from(aiProviders)
+        .orderBy(asc(aiProviders.sortOrder), asc(aiProviders.id));
+    }
+
+    // Automatically upgrade any pre-seeded retired/410-EOL models or deprecated URLs
+    let didUpgrade = false;
+    for (const row of existing) {
+      if (row.providerType === 'nvidia' && NVIDIA_DEPRECATED_EOL_MODELS.has((row.model || '').trim())) {
+        await db
+          .update(aiProviders)
+          .set({ model: NVIDIA_ACTIVE_DEFAULT_MODEL, updatedAt: new Date() })
+          .where(eq(aiProviders.id, row.id));
+        didUpgrade = true;
+      } else if (
+        row.providerType === 'huggingface' &&
+        (row.apiBaseUrl || '').includes('api-inference.huggingface.co')
+      ) {
+        await db
+          .update(aiProviders)
+          .set({ apiBaseUrl: 'https://router.huggingface.co/v1', updatedAt: new Date() })
+          .where(eq(aiProviders.id, row.id));
+        didUpgrade = true;
+      }
+    }
+    if (didUpgrade) {
       existing = await db
         .select()
         .from(aiProviders)

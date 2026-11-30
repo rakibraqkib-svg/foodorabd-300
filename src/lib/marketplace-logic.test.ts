@@ -90,6 +90,8 @@ import {
   coerceSafeErrorText,
   sanitizeAiChatHistory,
   filterGeminiCandidateModels,
+  getNvidiaCandidateModels,
+  resolveNvidiaActiveModel,
   BANGLADESH_DELIVERY_SERVICES,
   getBangladeshDeliveryServiceMeta,
   selectAutoBangladeshiDeliveryService,
@@ -115,6 +117,8 @@ import {
   resolveRiderAssignedZoneOverlay,
   resolveRestaurantDeliveryZone,
   buildRestaurantZoneMapOverlay,
+  buildRiderAssignedAreaOverlay,
+  sanitizeRiderAssignedAreaInput,
 } from './marketplace-logic';
 import { DEFAULT_STOREFRONT_CONFIG, mergeStorefrontConfig } from './storefront-config';
 import { BANGLADESH_AREAS, BANGLADESH_SEARCH_PLACES, DHAKA_DELIVERY_ZONES } from './i18n';
@@ -1725,6 +1729,43 @@ test('Expanded AI providers include Pollinations keyless AI, OpenRouter retry pa
   });
   assert.equal('provider' in fallbackPayload, false);
   assert.equal('reasoning' in fallbackPayload, false);
+
+  const nvidiaRow = DEFAULT_AI_PROVIDERS.find((p) => p.code === 'nvidia');
+  assert.ok(nvidiaRow);
+  assert.equal(nvidiaRow?.apiBaseUrl, 'https://integrate.api.nvidia.com/v1');
+  assert.equal(nvidiaRow?.model, 'nvidia/nemotron-3.5-lightning-30b-a3b');
+  assert.equal(
+    toPublicAiProviderView({ ...nvidiaRow!, apiKey: '' }, { hasNvidiaKey: true }).isConfigured,
+    true
+  );
+  assert.equal(
+    toPublicAiProviderView({ ...nvidiaRow!, apiKey: '' }, { hasNvidiaKey: false }).isConfigured,
+    false
+  );
+  const nvidiaPreset = AI_PROVIDER_PRESETS.find((p) => p.code === 'nvidia');
+  assert.ok(nvidiaPreset);
+
+  assert.equal(
+    resolveNvidiaActiveModel('meta/llama-3.3-70b-instruct'),
+    'nvidia/nemotron-3.5-lightning-30b-a3b'
+  );
+  assert.equal(resolveNvidiaActiveModel('google/gemma-3-12b-it'), 'google/gemma-3-12b-it');
+  const candidates = getNvidiaCandidateModels('nvidia/llama-3.1-nemotron-70b-instruct');
+  assert.equal(candidates[0], 'nvidia/nemotron-3.5-lightning-30b-a3b');
+  assert.ok(candidates.includes('google/gemma-3-12b-it'));
+
+  assert.equal(
+    coerceSafeErrorText(
+      {
+        type: 'about:blank',
+        title: 'Gone',
+        status: 410,
+        detail: "The model 'meta/llama-3.3-70b-instruct' has reached its end of life.",
+      },
+      'AI API failed (410)'
+    ),
+    "The model 'meta/llama-3.3-70b-instruct' has reached its end of life."
+  );
 });
 
 test('buildMessengerUrl, buildWhatsAppSupportUrl, and StorefrontConfig defaults support Messenger & WhatsApp contact channels', () => {
@@ -2516,8 +2557,57 @@ test('Restaurant owner custom zone overrides, rider assigned zone lookup, and cu
   assert.equal(overlay.radiusMeters, 3000);
 });
 
+test('Per-rider map area assignment isolates each rider operating circle while keeping config intact', () => {
+  const sanitized = sanitizeRiderAssignedAreaInput('rider-uid-1', {
+    areaName: 'Mirpur 10 Special Beat',
+    areaNameBn: 'মিরপুর ১০ স্পেশাল বিট',
+    lat: 23.8071234,
+    lng: 90.3685678,
+    radiusMeters: 3200,
+    assignedByUid: 'owner-uid-1',
+    assignedByRole: 'restaurant_owner',
+  });
+  assert.equal(sanitized.valid, true);
+  if (!sanitized.valid) return;
+  assert.equal(sanitized.data.lat, 23.807123);
+  assert.equal(sanitized.data.radiusMeters, 3200);
 
+  const invalid = sanitizeRiderAssignedAreaInput('', {
+    lat: 999,
+    lng: 90.4,
+  });
+  assert.equal(invalid.valid, false);
 
+  const cfgWithRiderArea = mergeDeliveryFinancialConfig({
+    zoneFees: { 'ZONE 01': 70 },
+    riderAssignedAreas: {
+      'rider-uid-1': sanitized.data,
+    },
+  });
 
+  // Preserve riderAssignedAreas on unrelated merges
+  const preservedCfg = mergeDeliveryFinancialConfig({
+    ...cfgWithRiderArea,
+    distancePricing: { ...cfgWithRiderArea.distancePricing, baseFee: 55 },
+  });
+  assert.equal(preservedCfg.riderAssignedAreas?.['rider-uid-1']?.areaName, 'Mirpur 10 Special Beat');
 
+  // Rider 1 resolves their own explicit assigned map area
+  const r1Overlay = resolveRiderAssignedZoneOverlay('Gulshan', [], preservedCfg, 'rider-uid-1');
+  assert.ok(r1Overlay);
+  assert.equal(r1Overlay.zoneCode, 'RIDER-rider-uid-1');
+  assert.equal(r1Overlay.zoneName, 'Mirpur 10 Special Beat');
+  assert.equal(r1Overlay.radiusMeters, 3200);
 
+  // Rider 2 without custom override falls back to their zone preset
+  const r2Overlay = resolveRiderAssignedZoneOverlay('ZONE 01 — GULSHAN', [], preservedCfg, 'rider-uid-2');
+  assert.ok(r2Overlay);
+  assert.equal(r2Overlay.zoneCode, 'ZONE 01');
+
+  const built = buildRiderAssignedAreaOverlay(
+    { uid: 'rider-uid-1', fullName: 'Karim', zone: 'Mirpur' },
+    preservedCfg
+  );
+  assert.equal(built.lat, 23.807123);
+  assert.equal(built.zoneCode, 'RIDER-rider-uid-1');
+});

@@ -2599,8 +2599,8 @@ function MarketplaceApp() {
                         <MapPin className="w-3.5 h-3.5 text-[#E21B70]" />
                         <span>
                           {lang === 'bn'
-                            ? 'ম্যাপে রাইডার জোন ও রেস্টুরেন্ট'
-                            : 'Nearby Map & Zones'}
+                            ? 'ম্যাপে কাছাকাছি রেস্টুরেন্ট'
+                            : 'Explore Nearby Map'}
                         </span>
                       </button>
                     </div>
@@ -3243,21 +3243,21 @@ function MarketplaceApp() {
                       : 'text-neutral-600 hover:text-[#2E3138]'
                   }`}
                 >
-                  {lang === 'bn' ? 'জোন ও শহর তালিকা' : 'Zones & Cities'}
+                  {lang === 'bn' ? 'এলাকা ও শহর তালিকা' : 'Areas & Cities'}
                 </button>
               </div>
 
               {locationModalTab === 'zones' && (
                 <select
-                  aria-label={lang === 'bn' ? 'জোন ফিল্টার' : 'Filter by delivery zone'}
+                  aria-label={lang === 'bn' ? 'এলাকা ফিল্টার' : 'Filter by area'}
                   value={locationZoneFilter}
                   onChange={(e) => setLocationZoneFilter(e.target.value)}
                   className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-[#2E3138] focus:outline-none focus:border-[#E21B70] max-w-[200px]"
                 >
-                  <option value="all">{lang === 'bn' ? 'সব জোন ও শহর' : 'All Zones & Cities'}</option>
+                  <option value="all">{lang === 'bn' ? 'সব এলাকা ও শহর' : 'All Areas & Cities'}</option>
                   {DHAKA_DELIVERY_ZONES.map((z) => (
                     <option key={z.code} value={z.code}>
-                      {z.code} — {lang === 'bn' ? z.nameBn : z.name}
+                      {lang === 'bn' ? z.nameBn : z.name}
                     </option>
                   ))}
                   <option value="NATIONWIDE">{lang === 'bn' ? 'অন্যান্য জেলা (BD Cities)' : 'Other BD Districts'}</option>
@@ -3313,8 +3313,6 @@ function MarketplaceApp() {
                 }
                 pinType="user"
                 userName={user?.fullName}
-                riderZones={buildDhakaZoneMapOverlays(dhakaZoneCoverage, deliveryFinancialConfig)}
-                showRiderZones
                 interactive
                 enableInteractivePointRoute
                 showTraffic

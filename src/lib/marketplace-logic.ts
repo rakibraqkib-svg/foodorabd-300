@@ -2902,6 +2902,7 @@ export type AiProviderType =
   | 'perplexity'
   | 'cohere'
   | 'huggingface'
+  | 'nvidia'
   | 'custom_openai';
 
 export interface AiProviderRowLike {
@@ -2931,6 +2932,7 @@ export interface AiEnvAvailabilityFlags {
   hasPerplexityKey?: boolean;
   hasCohereKey?: boolean;
   hasHuggingFaceKey?: boolean;
+  hasNvidiaKey?: boolean;
 }
 
 function resolveAiEnvFlags(flagOrBool: boolean | AiEnvAvailabilityFlags): Required<AiEnvAvailabilityFlags> {
@@ -2949,6 +2951,7 @@ function resolveAiEnvFlags(flagOrBool: boolean | AiEnvAvailabilityFlags): Requir
       hasPerplexityKey: false,
       hasCohereKey: false,
       hasHuggingFaceKey: false,
+      hasNvidiaKey: false,
     };
   }
   return {
@@ -2965,6 +2968,7 @@ function resolveAiEnvFlags(flagOrBool: boolean | AiEnvAvailabilityFlags): Requir
     hasPerplexityKey: Boolean(flagOrBool?.hasPerplexityKey),
     hasCohereKey: Boolean(flagOrBool?.hasCohereKey),
     hasHuggingFaceKey: Boolean(flagOrBool?.hasHuggingFaceKey),
+    hasNvidiaKey: Boolean(flagOrBool?.hasNvidiaKey),
   };
 }
 
@@ -3003,6 +3007,8 @@ export function hasEnvKeyForAiProviderType(
       return flags.hasCohereKey;
     case 'huggingface':
       return flags.hasHuggingFaceKey;
+    case 'nvidia':
+      return flags.hasNvidiaKey;
     default:
       return false;
   }
@@ -3178,6 +3184,16 @@ export const DEFAULT_AI_PROVIDERS: Array<{
     isDefault: false,
     sortOrder: 16,
   },
+  {
+    code: 'nvidia',
+    name: 'NVIDIA NIM AI',
+    providerType: 'nvidia',
+    model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    apiBaseUrl: 'https://integrate.api.nvidia.com/v1',
+    isActive: true,
+    isDefault: false,
+    sortOrder: 17,
+  },
 ];
 
 export const AI_PROVIDER_PRESETS: Array<{
@@ -3278,6 +3294,13 @@ export const AI_PROVIDER_PRESETS: Array<{
     model: 'Qwen/Qwen2.5-72B-Instruct',
     apiBaseUrl: 'https://router.huggingface.co/v1',
   },
+  {
+    code: 'nvidia',
+    name: 'NVIDIA NIM AI',
+    providerType: 'nvidia',
+    model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    apiBaseUrl: 'https://integrate.api.nvidia.com/v1',
+  },
 ];
 
 export function normalizeAiProviderCode(input: string): string {
@@ -3355,6 +3378,7 @@ export function toPublicAiProviderView(
     'perplexity',
     'cohere',
     'huggingface',
+    'nvidia',
     'custom_openai',
   ];
   const providerType = (allowedTypes.includes(row.providerType as AiProviderType)
@@ -3523,9 +3547,44 @@ export function coerceSafeErrorText(
       const nested = (obj.error as Record<string, unknown>).message;
       if (typeof nested === 'string' && nested.trim()) return nested.trim();
     }
+    if (typeof obj.detail === 'string' && obj.detail.trim()) return obj.detail.trim();
     if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim();
+    if (typeof obj.title === 'string' && obj.title.trim()) return obj.title.trim();
   }
   return fallback;
+}
+
+export const NVIDIA_ACTIVE_DEFAULT_MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b';
+
+export const NVIDIA_DEPRECATED_EOL_MODELS = new Set<string>([
+  'meta/llama-3.3-70b-instruct',
+  'nvidia/llama-3.1-nemotron-70b-instruct',
+  'meta/llama-3.1-8b-instruct',
+  'meta/llama-3.1-70b-instruct',
+  'meta/llama-3.1-405b-instruct',
+  'qwen/qwen2.5-72b-instruct',
+  'deepseek-ai/deepseek-r1',
+]);
+
+export const NVIDIA_ACTIVE_FALLBACK_MODELS: string[] = [
+  'nvidia/nemotron-3.5-lightning-30b-a3b',
+  'nvidia/nemotron-3.5-bolt-e4b',
+  'google/gemma-3-12b-it',
+  'nvidia/nemotron-3-ultra-550b-a55b',
+  'mistralai/mistral-large-4-1t-a52b',
+];
+
+export function resolveNvidiaActiveModel(preferredModel?: string | null): string {
+  const clean = String(preferredModel || '').trim();
+  if (!clean || NVIDIA_DEPRECATED_EOL_MODELS.has(clean)) {
+    return NVIDIA_ACTIVE_DEFAULT_MODEL;
+  }
+  return clean;
+}
+
+export function getNvidiaCandidateModels(preferredModel?: string | null): string[] {
+  const primary = resolveNvidiaActiveModel(preferredModel);
+  return Array.from(new Set([primary, ...NVIDIA_ACTIVE_FALLBACK_MODELS]));
 }
 
 export function sanitizeAiChatHistory(
@@ -4997,11 +5056,24 @@ export interface RestaurantZoneOverride {
   updatedAt?: string;
 }
 
+export interface RiderAssignedAreaOverride {
+  riderUid: string;
+  areaName: string;
+  areaNameBn: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  assignedByUid?: string;
+  assignedByRole?: string;
+  updatedAt?: string;
+}
+
 export interface DeliveryFinancialConfig {
   paymentModel: 'online_food_cash_delivery';
   zoneFees: Record<string, number>;
   zoneMapAreas?: Record<string, ZoneMapAreaOverride>;
   restaurantZoneOverrides?: Record<string, RestaurantZoneOverride>;
+  riderAssignedAreas?: Record<string, RiderAssignedAreaOverride>;
   distancePricing: {
     enabled: boolean;
     baseDistanceKm: number;
@@ -5028,6 +5100,7 @@ export const DEFAULT_DELIVERY_FINANCIAL_CONFIG: DeliveryFinancialConfig = {
   zoneFees: Object.fromEntries(DHAKA_ZONE_PRESETS.map((z) => [z.code, z.defaultDeliveryFee])),
   zoneMapAreas: {},
   restaurantZoneOverrides: {},
+  riderAssignedAreas: {},
   distancePricing: {
     enabled: true,
     baseDistanceKm: 3,
@@ -5160,6 +5233,43 @@ export function mergeDeliveryFinancialConfig(
     };
   }
 
+  const rawRiderAreas = (input.riderAssignedAreas || {}) as Record<string, unknown>;
+  const mergedRiderAssignedAreas: Record<string, RiderAssignedAreaOverride> = {};
+  for (const [rawRiderUid, rawArea] of Object.entries(rawRiderAreas)) {
+    if (!rawArea || typeof rawArea !== 'object') continue;
+    const ra = rawArea as Partial<RiderAssignedAreaOverride>;
+    const cleanUid = String(ra.riderUid || rawRiderUid).trim().slice(0, 120);
+    if (!cleanUid) continue;
+    const lat = Number(ra.lat);
+    const lng = Number(ra.lng);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      continue;
+    }
+    const radiusMeters = Number(ra.radiusMeters);
+    const cleanAreaName =
+      typeof ra.areaName === 'string' && ra.areaName.trim()
+        ? ra.areaName.trim().slice(0, 80)
+        : 'Assigned Delivery Area';
+    const cleanAreaNameBn =
+      typeof ra.areaNameBn === 'string' && ra.areaNameBn.trim()
+        ? ra.areaNameBn.trim().slice(0, 80)
+        : cleanAreaName;
+    mergedRiderAssignedAreas[cleanUid] = {
+      riderUid: cleanUid,
+      areaName: cleanAreaName,
+      areaNameBn: cleanAreaNameBn,
+      lat: Math.round(lat * 1e6) / 1e6,
+      lng: Math.round(lng * 1e6) / 1e6,
+      radiusMeters:
+        Number.isFinite(radiusMeters) && radiusMeters >= 300 && radiusMeters <= 15000
+          ? Math.round(radiusMeters)
+          : 2000,
+      assignedByUid: typeof ra.assignedByUid === 'string' ? ra.assignedByUid.slice(0, 120) : undefined,
+      assignedByRole: typeof ra.assignedByRole === 'string' ? ra.assignedByRole.slice(0, 40) : undefined,
+      updatedAt: typeof ra.updatedAt === 'string' ? ra.updatedAt : undefined,
+    };
+  }
+
   const dp = (input.distancePricing || {}) as Partial<DeliveryFinancialConfig['distancePricing']>;
   const re = (input.riderEarningRule || {}) as Partial<DeliveryFinancialConfig['riderEarningRule']>;
   const sr = (input.settlementRules || {}) as Partial<DeliveryFinancialConfig['settlementRules']>;
@@ -5177,6 +5287,7 @@ export function mergeDeliveryFinancialConfig(
     zoneFees: mergedZoneFees,
     zoneMapAreas: mergedZoneMapAreas,
     restaurantZoneOverrides: mergedRestaurantZoneOverrides,
+    riderAssignedAreas: mergedRiderAssignedAreas,
     distancePricing: {
       enabled: typeof dp.enabled === 'boolean' ? dp.enabled : DEFAULT_DELIVERY_FINANCIAL_CONFIG.distancePricing.enabled,
       baseDistanceKm:
@@ -5745,15 +5856,146 @@ export function deleteCustomZoneFromFinancialConfig(
   };
 }
 
+export function sanitizeRiderAssignedAreaInput(
+  riderUid: string,
+  input: {
+    areaName?: string | null;
+    areaNameBn?: string | null;
+    lat: number;
+    lng: number;
+    radiusMeters?: number | null;
+    assignedByUid?: string;
+    assignedByRole?: string;
+  }
+): { valid: true; data: RiderAssignedAreaOverride } | { valid: false; reason: string } {
+  const cleanUid = String(riderUid || '').trim();
+  if (!cleanUid) {
+    return { valid: false, reason: 'Rider UID is required' };
+  }
+  const lat = Number(input.lat);
+  const lng = Number(input.lng);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+    return { valid: false, reason: 'Valid map coordinates (lat/lng) are required' };
+  }
+  const rawRadius = Number(input.radiusMeters ?? 2000);
+  const radiusMeters =
+    Number.isFinite(rawRadius) && rawRadius >= 300 && rawRadius <= 15000
+      ? Math.round(rawRadius)
+      : 2000;
+  const cleanName =
+    typeof input.areaName === 'string' && input.areaName.trim()
+      ? input.areaName.trim().slice(0, 80)
+      : `Area (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+  const cleanNameBn =
+    typeof input.areaNameBn === 'string' && input.areaNameBn.trim()
+      ? input.areaNameBn.trim().slice(0, 80)
+      : cleanName;
+
+  return {
+    valid: true,
+    data: {
+      riderUid: cleanUid,
+      areaName: cleanName,
+      areaNameBn: cleanNameBn,
+      lat: Math.round(lat * 1e6) / 1e6,
+      lng: Math.round(lng * 1e6) / 1e6,
+      radiusMeters,
+      assignedByUid: input.assignedByUid,
+      assignedByRole: input.assignedByRole,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+export function buildRiderAssignedAreaOverlay(
+  rider: {
+    id?: number | null;
+    uid: string;
+    fullName?: string;
+    zone?: string | null;
+    currentLat?: number | null;
+    currentLng?: number | null;
+  },
+  financialConfig?: DeliveryFinancialConfig | null,
+  zoneCoverage?: ReadonlyArray<DhakaZoneRiderCoverageItem> | null
+): DhakaZoneMapOverlayItem {
+  const merged = mergeDeliveryFinancialConfig(financialConfig);
+  const override = merged.riderAssignedAreas?.[rider.uid];
+  const overlays = buildDhakaZoneMapOverlays(zoneCoverage, merged, { includeDisabled: true });
+  const matchedZone = matchDhakaDeliveryZone(override?.areaName || rider.zone, merged);
+  const matchedOverlay = matchedZone
+    ? overlays.find((o) => o.zoneCode === matchedZone.code) || null
+    : null;
+
+  const lat =
+    override?.lat ??
+    (typeof rider.currentLat === 'number' && Number.isFinite(rider.currentLat)
+      ? rider.currentLat
+      : matchedOverlay?.lat ?? 23.7949);
+  const lng =
+    override?.lng ??
+    (typeof rider.currentLng === 'number' && Number.isFinite(rider.currentLng)
+      ? rider.currentLng
+      : matchedOverlay?.lng ?? 90.4144);
+  const radiusMeters = override?.radiusMeters ?? matchedOverlay?.radiusMeters ?? 2000;
+  const areaName = override?.areaName || rider.zone || matchedOverlay?.zoneName || 'Assigned Area';
+  const areaNameBn = override?.areaNameBn || matchedOverlay?.zoneNameBn || areaName;
+
+  return {
+    zoneCode: `RIDER-${rider.uid}`,
+    zoneName: areaName,
+    zoneNameBn: areaNameBn,
+    zoneLabel: `${rider.fullName || 'Rider'} — ${areaName}`,
+    lat,
+    lng,
+    radiusMeters,
+    deliveryFee: matchedOverlay?.deliveryFee ?? merged.distancePricing.baseFee ?? 60,
+    approvedCount: matchedOverlay?.approvedCount ?? 1,
+    onlineCount: matchedOverlay?.onlineCount ?? 1,
+    pendingCount: matchedOverlay?.pendingCount ?? 0,
+    hasActiveCoverage: true,
+    isEnabled: true,
+    isCustom: true,
+  };
+}
+
 export function resolveRiderAssignedZoneOverlay(
   riderZone?: string | null,
   zoneCoverage?: ReadonlyArray<DhakaZoneRiderCoverageItem> | null,
-  financialConfig?: DeliveryFinancialConfig | null
+  financialConfig?: DeliveryFinancialConfig | null,
+  riderUid?: string | null
 ): DhakaZoneMapOverlayItem | null {
-  const overlays = buildDhakaZoneMapOverlays(zoneCoverage, financialConfig, {
+  const merged = mergeDeliveryFinancialConfig(financialConfig);
+  const overlays = buildDhakaZoneMapOverlays(zoneCoverage, merged, {
     includeDisabled: true,
   });
-  const matched = matchDhakaDeliveryZone(riderZone, financialConfig);
+
+  // Prioritize explicit per-rider map area assignment saved by Admin or Restaurant Owner
+  if (riderUid && merged.riderAssignedAreas?.[riderUid]) {
+    const ov = merged.riderAssignedAreas[riderUid];
+    const nearestZone = matchDhakaDeliveryZone(ov.areaName || riderZone, merged);
+    const baseOverlay = nearestZone
+      ? overlays.find((o) => o.zoneCode === nearestZone.code) || null
+      : null;
+    return {
+      zoneCode: `RIDER-${riderUid}`,
+      zoneName: ov.areaName,
+      zoneNameBn: ov.areaNameBn || ov.areaName,
+      zoneLabel: `${ov.areaName} (${(ov.radiusMeters / 1000).toFixed(1)} km)`,
+      lat: ov.lat,
+      lng: ov.lng,
+      radiusMeters: ov.radiusMeters,
+      deliveryFee: baseOverlay?.deliveryFee ?? merged.distancePricing.baseFee ?? 60,
+      approvedCount: baseOverlay?.approvedCount ?? 1,
+      onlineCount: baseOverlay?.onlineCount ?? 1,
+      pendingCount: baseOverlay?.pendingCount ?? 0,
+      hasActiveCoverage: true,
+      isEnabled: true,
+      isCustom: true,
+    };
+  }
+
+  const matched = matchDhakaDeliveryZone(riderZone, merged);
   if (matched) {
     return overlays.find((o) => o.zoneCode === matched.code) || null;
   }

@@ -62,6 +62,34 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function formatOverlayZoneShortCode(zoneCode: string, lang: Lang): string {
+  if (zoneCode.startsWith('RIDER-')) {
+    return lang === 'bn' ? 'রাইডার এরিয়া' : 'Rider Area';
+  }
+  if (zoneCode.startsWith('REST-')) {
+    return lang === 'bn' ? 'স্টোর এরিয়া' : 'Store Area';
+  }
+  return zoneCode.replace('ZONE ', 'Z');
+}
+
+function formatEditableZoneDisplay(
+  editableZoneCode: string,
+  riderZones: { zoneCode: string; zoneName: string; zoneNameBn: string }[] | undefined,
+  lang: Lang
+): string {
+  const matched = riderZones?.find((z) => z.zoneCode === editableZoneCode);
+  if (matched) {
+    return lang === 'bn' ? matched.zoneNameBn : matched.zoneName;
+  }
+  if (editableZoneCode.startsWith('RIDER-')) {
+    return lang === 'bn' ? 'রাইডার এরিয়া' : 'Rider Area';
+  }
+  if (editableZoneCode.startsWith('REST-')) {
+    return lang === 'bn' ? 'রেস্টুরেন্ট এরিয়া' : 'Store Area';
+  }
+  return editableZoneCode;
+}
+
 function isGoogleMapsBlockedInSession(): boolean {
   if (typeof window === 'undefined') return false;
   if ((window as unknown as { __foodoraGmpBlocked?: boolean }).__foodoraGmpBlocked) {
@@ -933,15 +961,17 @@ function TrackingBoundsAndRiderVector({
 function MapCenterSync({
   center,
   skipPanRef,
+  disabled = false,
 }: {
   center: { lat: number; lng: number };
   skipPanRef: React.MutableRefObject<{ lat: number; lng: number } | null>;
+  disabled?: boolean;
 }) {
   const map = useMap();
   const prevRef = useRef<{ lat: number; lng: number } | null>(null);
 
   useEffect(() => {
-    if (!map) return;
+    if (!map || disabled) return;
     if (
       skipPanRef.current &&
       Math.abs(skipPanRef.current.lat - center.lat) < 1e-6 &&
@@ -960,7 +990,7 @@ function MapCenterSync({
     }
     prevRef.current = { lat: center.lat, lng: center.lng };
     map.panTo(center);
-  }, [map, center.lat, center.lng, skipPanRef]);
+  }, [map, center.lat, center.lng, skipPanRef, disabled]);
 
   return null;
 }
@@ -973,6 +1003,7 @@ function GoogleRiderZonesOverlay({
   onSelectZoneOverlay,
   onMoveEditableZone,
   fitMode,
+  riderPoint,
 }: {
   riderZones?: RiderZoneMapOverlay[];
   showRiderZones?: boolean;
@@ -981,6 +1012,7 @@ function GoogleRiderZonesOverlay({
   onSelectZoneOverlay?: (zone: RiderZoneMapOverlay) => void;
   onMoveEditableZone?: (payload: { zoneCode: string; lat: number; lng: number }) => void;
   fitMode?: 'default' | 'dhaka_zones' | 'nearby';
+  riderPoint?: { lat: number; lng: number; label: string };
 }) {
   const map = useMap();
   const mapsLib = useMapsLibrary('maps');
@@ -1057,29 +1089,54 @@ function GoogleRiderZonesOverlay({
 
     circlesRef.current = created;
 
-    if (fitMode === 'dhaka_zones' && coreLib) {
-      const zoneCodesKey = riderZones.map((z) => z.zoneCode).join('|');
-      if (fittedRef.current !== zoneCodesKey) {
-        const LatLngBoundsCtor = (
-          coreLib as unknown as {
-            LatLngBounds?: new () => { extend: (pt: { lat: number; lng: number }) => void };
-          }
-        ).LatLngBounds;
-        if (LatLngBoundsCtor) {
-          const bounds = new LatLngBoundsCtor();
-          riderZones.forEach((z) => {
-            const radiusM = Math.max(500, z.radiusMeters || 1800);
-            const dLat = radiusM / 111320;
-            const dLng = dLat / Math.max(0.2, Math.cos((z.lat * Math.PI) / 180));
-            bounds.extend({ lat: z.lat + dLat, lng: z.lng + dLng });
-            bounds.extend({ lat: z.lat - dLat, lng: z.lng - dLng });
-          });
-          (map as unknown as { fitBounds: (b: unknown, padding?: unknown) => void }).fitBounds(
-            bounds,
-            FIT_BOUNDS_PADDING
-          );
-          fittedRef.current = zoneCodesKey;
+    const LatLngBoundsCtor =
+      (
+        coreLib as unknown as {
+          LatLngBounds?: new () => { extend: (pt: { lat: number; lng: number }) => void };
         }
+      )?.LatLngBounds ||
+      (
+        typeof window !== 'undefined'
+          ? (
+              window as unknown as {
+                google?: {
+                  maps?: {
+                    LatLngBounds?: new () => { extend: (pt: { lat: number; lng: number }) => void };
+                  };
+                };
+              }
+            ).google?.maps?.LatLngBounds
+          : undefined
+      );
+
+    if (fitMode === 'dhaka_zones' && LatLngBoundsCtor) {
+      const zoneCodesKey = editableZoneCode
+        ? `${editableZoneCode}|${riderZones.map((z) => `${z.zoneCode}:${z.radiusMeters}`).join('|')}`
+        : `${riderZones.map((z) => `${z.zoneCode}:${z.lat.toFixed(3)},${z.lng.toFixed(3)}:${z.radiusMeters}`).join('|')}|${riderPoint ? `${riderPoint.lat.toFixed(2)},${riderPoint.lng.toFixed(2)}` : ''}`;
+      if (fittedRef.current !== zoneCodesKey) {
+        const bounds = new LatLngBoundsCtor();
+        riderZones.forEach((z) => {
+          const radiusM = Math.max(500, z.radiusMeters || 1800);
+          const dLat = radiusM / 111320;
+          const dLng = dLat / Math.max(0.2, Math.cos((z.lat * Math.PI) / 180));
+          bounds.extend({ lat: z.lat + dLat, lng: z.lng + dLng });
+          bounds.extend({ lat: z.lat - dLat, lng: z.lng - dLng });
+        });
+        if (!editableZoneCode && riderPoint && riderZones.length === 1) {
+          const distDeg = Math.hypot(riderPoint.lat - riderZones[0].lat, riderPoint.lng - riderZones[0].lng);
+          if (distDeg < 0.25) {
+            bounds.extend({ lat: riderPoint.lat, lng: riderPoint.lng });
+          }
+        }
+        const padding =
+          riderZones.length === 1
+            ? { top: 44, right: 32, bottom: 44, left: 32 }
+            : FIT_BOUNDS_PADDING;
+        (map as unknown as { fitBounds: (b: unknown, padding?: unknown) => void }).fitBounds(
+          bounds,
+          padding
+        );
+        fittedRef.current = zoneCodesKey;
       }
     }
 
@@ -1087,7 +1144,7 @@ function GoogleRiderZonesOverlay({
       created.forEach((c) => c.setMap(null));
       circlesRef.current = [];
     };
-  }, [map, mapsLib, coreLib, riderZones, showRiderZones, selectedZoneCode, editableZoneCode, fitMode]);
+  }, [map, mapsLib, coreLib, riderZones, showRiderZones, selectedZoneCode, editableZoneCode, fitMode, riderPoint?.lat, riderPoint?.lng]);
 
   return null;
 }
@@ -1315,7 +1372,11 @@ function GoogleMapInner({
           emitLocation(lat, lng);
         }}
       >
-        <MapCenterSync center={center} skipPanRef={skipPanRef} />
+        <MapCenterSync
+          center={center}
+          skipPanRef={skipPanRef}
+          disabled={fitMode === 'dhaka_zones' && Boolean(showRiderZones && riderZones && riderZones.length > 0)}
+        />
         {isGoogleMapsReady && <TrafficLayerOverlay enabled={trafficLayerOn} />}
         {isGoogleMapsReady && (
           <GoogleRiderZonesOverlay
@@ -1326,6 +1387,7 @@ function GoogleMapInner({
             onSelectZoneOverlay={onSelectZoneOverlay}
             onMoveEditableZone={onMoveEditableZone}
             fitMode={fitMode}
+            riderPoint={riderPoint}
           />
         )}
         {isGoogleMapsReady &&
@@ -1333,11 +1395,13 @@ function GoogleMapInner({
           riderZones?.map((z) => {
             const isEditable = editableZoneCode === z.zoneCode;
             const isSelected = selectedZoneCode === z.zoneCode || isEditable;
+            const zoneBadgeCode = formatOverlayZoneShortCode(z.zoneCode, lang);
+            const zoneTitle = lang === 'bn' ? z.zoneNameBn : z.zoneName;
             return (
               <AdvancedMarker
                 key={`gzone-${z.zoneCode}`}
                 position={{ lat: z.lat, lng: z.lng }}
-                title={`${z.zoneCode} — ${lang === 'bn' ? z.zoneNameBn : z.zoneName}`}
+                title={`${zoneBadgeCode} — ${zoneTitle}`}
                 draggable={Boolean(isEditable)}
                 zIndex={isEditable ? 80 : 15}
                 onClick={() => onSelectZoneOverlay?.(z)}
@@ -1363,7 +1427,7 @@ function GoogleMapInner({
                       : 'bg-amber-600 text-white border-white'
                   }`}
                 >
-                  {z.zoneCode.replace('ZONE ', 'Z')} · {lang === 'bn' ? z.zoneNameBn : z.zoneName}
+                  {zoneBadgeCode} · {zoneTitle}
                   {z.onlineCount > 0 ? ` (${z.onlineCount}🟢)` : ''}
                 </div>
               </AdvancedMarker>
@@ -1534,8 +1598,8 @@ function GoogleMapInner({
           <span className="truncate">
             {editableZoneCode
               ? lang === 'bn'
-                ? `${editableZoneCode} সম্পাদনা: ম্যাপে ক্লিক বা পিন টানুন`
-                : `Editing ${editableZoneCode}: Click map or drag pin to reposition`
+                ? `${formatEditableZoneDisplay(editableZoneCode, riderZones, lang)} সম্পাদনা: ম্যাপে ক্লিক বা পিন টানুন`
+                : `Editing ${formatEditableZoneDisplay(editableZoneCode, riderZones, lang)}: Click map or drag pin to reposition`
               : resolving
               ? lang === 'bn'
                 ? 'ঠিকানা নির্ধারণ হচ্ছে...'
@@ -1630,7 +1694,7 @@ function buildLeafletZoneBadgeHtml(
   selected: boolean,
   editable: boolean
 ): string {
-  const shortCode = zone.zoneCode.replace('ZONE ', 'Z');
+  const shortCode = formatOverlayZoneShortCode(zone.zoneCode, lang);
   const zoneTitle = lang === 'bn' ? zone.zoneNameBn : zone.zoneName;
   const bg = selected || editable ? '#E21B70' : zone.isEnabled === false ? '#6B7280' : zone.hasActiveCoverage ? '#047857' : '#D97706';
   const onlineDot = zone.onlineCount > 0 ? ` · ${zone.onlineCount}🟢` : '';
@@ -2039,7 +2103,7 @@ function FallbackDhakaMap({
           icon: zoneBadgeIcon,
           draggable: Boolean(isEditable),
           zIndexOffset: isEditable ? 450 : isSelected ? 200 : -40,
-          title: `${z.zoneCode} — ${lang === 'bn' ? z.zoneNameBn : z.zoneName}`,
+          title: `${formatOverlayZoneShortCode(z.zoneCode, lang)} — ${lang === 'bn' ? z.zoneNameBn : z.zoneName}`,
         }).addTo(group);
 
         zoneMarker.on('click', (ev) => {
@@ -2149,10 +2213,25 @@ function FallbackDhakaMap({
     });
 
     if (fitMode === 'dhaka_zones' && riderZones && riderZones.length > 0) {
-      const zonesKey = `zones:${riderZones.map((z) => z.zoneCode).join('|')}`;
+      const zonesKey = editableZoneCode
+        ? `zones-edit:${editableZoneCode}:${riderZones.map((z) => z.radiusMeters).join('|')}`
+        : `zones:${riderZones.map((z) => `${z.zoneCode}:${z.lat.toFixed(4)},${z.lng.toFixed(4)}:${z.radiusMeters}`).join('|')}|${riderPoint ? `${riderPoint.lat.toFixed(2)},${riderPoint.lng.toFixed(2)}` : ''}`;
       if (fittedKeyRef.current !== zonesKey) {
-        const zBounds = L.latLngBounds(riderZones.map((z) => [z.lat, z.lng] as [number, number]));
-        map.fitBounds(zBounds, { padding: [36, 36], maxZoom: 13 });
+        const pts: Array<[number, number]> = [];
+        riderZones.forEach((z) => {
+          const radiusM = Math.max(500, z.radiusMeters || 1800);
+          const dLat = radiusM / 111320;
+          const dLng = dLat / Math.max(0.2, Math.cos((z.lat * Math.PI) / 180));
+          pts.push([z.lat + dLat, z.lng + dLng], [z.lat - dLat, z.lng - dLng]);
+        });
+        if (!editableZoneCode && riderPoint && riderZones.length === 1) {
+          const distDeg = Math.hypot(riderPoint.lat - riderZones[0].lat, riderPoint.lng - riderZones[0].lng);
+          if (distDeg < 0.25) {
+            pts.push([riderPoint.lat, riderPoint.lng]);
+          }
+        }
+        const zBounds = L.latLngBounds(pts);
+        map.fitBounds(zBounds, { padding: riderZones.length === 1 ? [28, 28] : [36, 36], maxZoom: 14 });
         fittedKeyRef.current = zonesKey;
       }
     } else if (fitMode === 'nearby') {
@@ -2283,8 +2362,8 @@ function FallbackDhakaMap({
           {editableZoneCode ? (
             <span className="font-semibold text-[#E21B70]">
               {lang === 'bn'
-                ? `${editableZoneCode} সম্পাদনা: ম্যাপে ক্লিক বা পিন টানুন`
-                : `Editing ${editableZoneCode}: Click map or drag pink pin`}
+                ? `${formatEditableZoneDisplay(editableZoneCode, riderZones, lang)} সম্পাদনা: ম্যাপে ক্লিক বা পিন টানুন`
+                : `Editing ${formatEditableZoneDisplay(editableZoneCode, riderZones, lang)}: Click map or drag pink pin`}
             </span>
           ) : resolving ? (
             <span className="font-medium text-[#E21B70]">

@@ -2,18 +2,15 @@ import React, { useMemo, useState } from 'react';
 import {
   Bike,
   Clock,
-  Layers,
   LocateFixed,
   MapPin,
   Navigation,
   ShoppingBag,
-  Sparkles,
   Star,
 } from 'lucide-react';
 import {
   buildDhakaZoneMapOverlays,
   type DeliveryFinancialConfig,
-  type DhakaZoneMapOverlayItem,
   formatBdt,
   formatDurationEstimate,
   rankNearbyRestaurants,
@@ -69,9 +66,7 @@ export function NearbyRestaurantsMapSection({
 }: NearbyRestaurantsMapSectionProps) {
   const [radiusKm, setRadiusKm] = useState<number | null>(5);
   const [onlyOpen, setOnlyOpen] = useState(false);
-  const [showRiderZones, setShowRiderZones] = useState(false);
   const [selectedRestaurantId, setSelectedRestaurantId] = useState<number | null>(null);
-  const [focusedZoneCode, setFocusedZoneCode] = useState<string | null>(null);
 
   const zoneOverlays = useMemo(
     () => buildDhakaZoneMapOverlays(dhakaZoneCoverage, deliveryFinancialConfig),
@@ -109,41 +104,14 @@ export function NearbyRestaurantsMapSection({
         distanceKm: entry.distanceKm,
         isOpen: Boolean(entry.restaurant.isOpen),
         discountPct: entry.restaurant.discountPct,
-        hasActiveRiderZone: entry.hasActiveRiderZone,
       })),
     [visibleItems]
   );
-
-  const activeZone = useMemo(() => {
-    if (focusedZoneCode) {
-      return zoneOverlays.find((z) => z.zoneCode === focusedZoneCode) || ranked.activeUserZone;
-    }
-    return ranked.activeUserZone;
-  }, [focusedZoneCode, zoneOverlays, ranked.activeUserZone]);
 
   const selectedRestaurantEntry = useMemo(() => {
     if (!selectedRestaurantId) return visibleItems[0] || null;
     return visibleItems.find((i) => i.restaurant.id === selectedRestaurantId) || visibleItems[0] || null;
   }, [selectedRestaurantId, visibleItems]);
-
-  const displayedZones = useMemo(() => {
-    const restOverlay = selectedRestaurantEntry?.restaurantZoneOverlay || null;
-    if (showRiderZones) {
-      return restOverlay ? [...zoneOverlays, restOverlay] : zoneOverlays;
-    }
-    return restOverlay ? [restOverlay] : [];
-  }, [showRiderZones, zoneOverlays, selectedRestaurantEntry]);
-
-  const handleSelectZoneOnMap = (zone: DhakaZoneMapOverlayItem | { zoneCode: string; zoneName: string; zoneNameBn: string; lat: number; lng: number }) => {
-    setFocusedZoneCode(zone.zoneCode);
-    onChangeArea({
-      name: zone.zoneName,
-      nameBn: zone.zoneNameBn,
-      lat: zone.lat,
-      lng: zone.lng,
-      displayName: `${zone.zoneName}, Dhaka, Bangladesh`,
-    });
-  };
 
   if (restaurants.length === 0) return null;
 
@@ -153,45 +121,24 @@ export function NearbyRestaurantsMapSection({
       data-testid="nearby-restaurants-map-section"
       className="scroll-mt-28 bg-white rounded-2xl border border-neutral-200 shadow-xs overflow-hidden"
     >
-      {/* Foodpanda-Style Top Header */}
+      {/* Clean Foodpanda-Style Top Header */}
       <div className="px-4 sm:px-6 py-4 border-b border-neutral-100 bg-gradient-to-r from-[#FFF7FA] via-white to-[#FFF7FA] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-[#FFF0F6] text-[#E21B70] text-[11px] font-extrabold uppercase tracking-wide">
               <Navigation className="w-3 h-3" />
-              <span>{lang === 'bn' ? 'লাইভ ম্যাপ ও জোন' : 'Live Map & Rider Zones'}</span>
+              <span>{lang === 'bn' ? 'লাইভ ম্যাপ' : 'Live Map'}</span>
             </span>
-            {activeZone && (
-              <span
-                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold ${
-                  activeZone.hasActiveCoverage
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200'
-                }`}
-              >
-                <Bike className="w-3 h-3" />
-                <span>
-                  {activeZone.zoneCode} · {lang === 'bn' ? activeZone.zoneNameBn : activeZone.zoneName} ·{' '}
-                  {activeZone.onlineCount > 0
-                    ? lang === 'bn'
-                      ? `${activeZone.onlineCount} অনলাইন রাইডার`
-                      : `${activeZone.onlineCount} online riders`
-                    : lang === 'bn'
-                    ? `${activeZone.approvedCount} অনুমোদিত রাইডার`
-                    : `${activeZone.approvedCount} approved riders`}
-                </span>
-              </span>
-            )}
           </div>
           <h2 className="text-lg sm:text-xl font-extrabold text-[#2E3138] tracking-tight">
             {lang === 'bn'
-              ? 'আপনার আশেপাশের রেস্টুরেন্ট ও রাইডার জোন ম্যাপ'
-              : 'Nearby Restaurants & Rider Zone Map'}
+              ? 'আপনার আশেপাশের রেস্টুরেন্ট ম্যাপ'
+              : 'Explore Nearby Restaurants on Map'}
           </h2>
           <p className="text-xs text-neutral-500">
             {lang === 'bn'
-              ? 'ম্যাপে আপনার লোকেশন পিন বা জোন সিলেক্ট করুন — কাছাকাছি রেস্টুরেন্ট দেখে সরাসরি অর্ডার করুন।'
-              : 'Move your pin or tap any Dhaka Rider Zone to explore nearby open restaurants and order in seconds.'}
+              ? 'ম্যাপে আপনার লোকেশন পিন করুন বা GPS চালু করে কাছাকাছি রেস্টুরেন্ট দেখে সরাসরি অর্ডার করুন।'
+              : 'Tap your location on the map or use GPS to see open restaurants around you and order in seconds.'}
           </p>
         </div>
 
@@ -202,7 +149,7 @@ export function NearbyRestaurantsMapSection({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 bg-white hover:border-[#E21B70] text-xs font-bold text-[#2E3138] transition-colors"
           >
             <MapPin className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
-            <span className="max-w-[140px] truncate">
+            <span className="max-w-[160px] truncate">
               {lang === 'bn' ? selectedArea.nameBn : selectedArea.name}
             </span>
           </button>
@@ -211,10 +158,7 @@ export function NearbyRestaurantsMapSection({
             type="button"
             data-testid="nearby-use-gps-btn"
             disabled={locatingGps}
-            onClick={() => {
-              setFocusedZoneCode(null);
-              onUseGps();
-            }}
+            onClick={onUseGps}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold shadow-xs transition-colors disabled:opacity-60"
           >
             <LocateFixed className={`w-3.5 h-3.5 ${locatingGps ? 'animate-spin' : ''}`} />
@@ -228,33 +172,10 @@ export function NearbyRestaurantsMapSection({
                 : 'Near Me (GPS)'}
             </span>
           </button>
-
-          <button
-            type="button"
-            data-testid="toggle-rider-zones-map"
-            aria-pressed={showRiderZones}
-            onClick={() => setShowRiderZones((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
-              showRiderZones
-                ? 'bg-emerald-600 border-emerald-600 text-white'
-                : 'bg-white border-neutral-200 text-neutral-700 hover:border-emerald-500'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {showRiderZones
-                ? lang === 'bn'
-                  ? 'রাইডার জোন: চালু'
-                  : 'Rider Zones: ON'
-                : lang === 'bn'
-                ? 'রাইডার জোন: বন্ধ'
-                : 'Rider Zones: OFF'}
-            </span>
-          </button>
         </div>
       </div>
 
-      {/* Radius Filters & Zone Quick Chips */}
+      {/* Radius Filters & Open Now Toggle */}
       <div className="px-4 sm:px-6 py-2.5 border-b border-neutral-100 bg-neutral-50/70 flex flex-wrap items-center justify-between gap-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           {RADIUS_OPTIONS.map((opt) => {
@@ -288,23 +209,14 @@ export function NearbyRestaurantsMapSection({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-neutral-600">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
-            {lang === 'bn' ? 'সক্রিয় রাইডার জোন' : 'Active Rider Zone'}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
-            {lang === 'bn' ? 'রাইডার অপেক্ষমাণ' : 'Standard Zone'}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#E21B70] inline-block" />
-            {lang === 'bn' ? 'নির্বাচিত জোন / রেস্টুরেন্ট' : 'Selected Zone / Pin'}
-          </span>
-        </div>
+        <p className="text-[11px] font-semibold text-neutral-500">
+          {lang === 'bn'
+            ? 'ম্যাপে রেস্টুরেন্ট পিনে ক্লিক করে মেনু ও ডেলিভারি সময় দেখুন'
+            : 'Tap any restaurant pin to preview delivery time & order'}
+        </p>
       </div>
 
-      {/* Main Map + Scrollable Foodpanda Restaurant Cards */}
+      {/* Main Normal Map + Scrollable Foodpanda Restaurant Cards */}
       <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-7 space-y-3">
           <DhakaMapPicker
@@ -317,18 +229,12 @@ export function NearbyRestaurantsMapSection({
             disableInteractiveOriginLine
             hidePositioningControls
             fitMode="nearby"
-            riderZones={displayedZones}
-            showRiderZones={displayedZones.length > 0}
-            selectedZoneCode={
-              selectedRestaurantEntry?.restaurantZoneOverlay?.zoneCode || activeZone?.zoneCode || null
-            }
-            onSelectZoneOverlay={handleSelectZoneOnMap}
+            showRiderZones={false}
             nearbyRestaurants={mapPins}
             selectedRestaurantId={selectedRestaurantEntry?.restaurant.id ?? null}
             onSelectRestaurantPin={(id) => setSelectedRestaurantId(id)}
             heightClass="h-[340px] sm:h-[420px]"
             onSelectLocation={(coords) => {
-              setFocusedZoneCode(null);
               onChangeArea({
                 name: coords.areaName || `Pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`,
                 nameBn: coords.areaName || `পিন (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`,
@@ -338,31 +244,6 @@ export function NearbyRestaurantsMapSection({
               });
             }}
           />
-
-          {/* Quick Zone Jump Strip */}
-          {showRiderZones && zoneOverlays.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-              {zoneOverlays.map((z) => {
-                const isSel = activeZone?.zoneCode === z.zoneCode;
-                return (
-                  <button
-                    key={z.zoneCode}
-                    type="button"
-                    onClick={() => handleSelectZoneOnMap(z)}
-                    className={`shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
-                      isSel
-                        ? 'bg-[#E21B70] border-[#E21B70] text-white'
-                        : z.hasActiveCoverage
-                        ? 'bg-emerald-50/80 border-emerald-200 text-emerald-800 hover:border-emerald-500'
-                        : 'bg-neutral-50 border-neutral-200 text-neutral-700 hover:border-[#E21B70]'
-                    }`}
-                  >
-                    {z.zoneCode.replace('ZONE ', 'Z')} · {lang === 'bn' ? z.zoneNameBn : z.zoneName} · ৳{z.deliveryFee}
-                  </button>
-                );
-              })}
-            </div>
-          )}
 
           {/* Selected Pin Quick-Order Spotlight Bar */}
           {selectedRestaurantEntry && (
@@ -387,23 +268,6 @@ export function NearbyRestaurantsMapSection({
                     <span className="px-1.5 py-0.5 rounded bg-white border border-neutral-200 text-[10px] font-bold text-[#E21B70] tabular-nums">
                       {selectedRestaurantEntry.distanceKm.toFixed(1)} {lang === 'bn' ? 'কিমি' : 'km'}
                     </span>
-                    {selectedRestaurantEntry.hasCustomRestaurantZone && (
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          selectedRestaurantEntry.isWithinRestaurantZone
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-amber-50 text-amber-800 border border-amber-200'
-                        }`}
-                      >
-                        {selectedRestaurantEntry.isWithinRestaurantZone
-                          ? lang === 'bn'
-                            ? 'রেস্টুরেন্ট জোনের ভেতর'
-                            : 'Within Store Zone'
-                          : lang === 'bn'
-                          ? 'এক্সটেন্ডেড দূরত্ব'
-                          : 'Extended Distance'}
-                      </span>
-                    )}
                   </div>
                   <p className="text-[11px] text-neutral-600 truncate">
                     {selectedRestaurantEntry.restaurant.cuisine} · {selectedRestaurantEntry.restaurant.area} ·{' '}
@@ -527,46 +391,15 @@ export function NearbyRestaurantsMapSection({
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-1">
-                        {entry.hasCustomRestaurantZone ? (
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
-                              entry.isWithinRestaurantZone
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-amber-50 text-amber-800'
-                            }`}
-                          >
-                            <Sparkles className="w-2.5 h-2.5" />
-                            <span>
-                              {entry.isWithinRestaurantZone
-                                ? lang === 'bn'
-                                  ? 'নিজস্ব জোন'
-                                  : 'Store Zone'
-                                : lang === 'bn'
-                                ? 'দূরত্ব চার্জ'
-                                : 'Extended Zone'}
-                            </span>
-                          </span>
-                        ) : entry.zoneCode ? (
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
-                              entry.hasActiveRiderZone
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-amber-50 text-amber-800'
-                            }`}
-                          >
-                            <Sparkles className="w-2.5 h-2.5" />
-                            <span>
-                              {entry.zoneCode}
-                              {entry.zoneOnlineRiders > 0
-                                ? ` · ${entry.zoneOnlineRiders} ${lang === 'bn' ? 'রাইডার' : 'riders'}`
-                                : ''}
-                            </span>
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-neutral-400">
-                            {lang === 'bn' ? 'স্ট্যান্ডার্ড ডেলিভারি' : 'Standard zone'}
-                          </span>
-                        )}
+                        <span className="text-[10px] font-semibold text-neutral-500">
+                          {restaurant.isOpen
+                            ? lang === 'bn'
+                              ? 'অর্ডারের জন্য খোলা'
+                              : 'Open for delivery'
+                            : lang === 'bn'
+                            ? 'এখন বন্ধ'
+                            : 'Currently closed'}
+                        </span>
 
                         <button
                           type="button"
