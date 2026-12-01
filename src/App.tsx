@@ -27,6 +27,7 @@ import {
   Sparkles,
   Star,
   Store,
+  Tag,
   User,
   UserPlus,
   Volume2,
@@ -62,9 +63,11 @@ import {
   canAddToSingleRestaurantCart,
   type CartItemInput,
   type DeliveryFinancialConfig,
+  doesRestaurantHaveActiveOffer,
   filterStorefrontProducts,
   formatBdt,
   formatDurationEstimate,
+  formatMapRestaurantOfferBadge,
   shouldRestoreTrackedOrderShortcut,
 } from './lib/marketplace-logic';
 import { mergeStorefrontConfig } from './lib/storefront-config';
@@ -1208,7 +1211,7 @@ function MarketplaceApp() {
       if (selectedCuisine !== 'All' && !r.cuisine.toLowerCase().includes(selectedCuisine.toLowerCase())) {
         return false;
       }
-      if (onlyDiscount && r.discountPct <= 0) return false;
+      if (onlyDiscount && !doesRestaurantHaveActiveOffer(r, coupons)) return false;
       if (onlyFreeFirst && r.deliveryFee > 50) return false;
       if (priceTierFilter && r.priceTier !== priceTierFilter) return false;
       if (deliveryFleetFilter !== 'all' && r.deliveryMode !== deliveryFleetFilter) return false;
@@ -1237,7 +1240,7 @@ function MarketplaceApp() {
       });
     }
     return sorted;
-  }, [restaurants, selectedCuisine, onlyDiscount, onlyFreeFirst, priceTierFilter, deliveryFleetFilter, searchQuery, sortBy]);
+  }, [restaurants, coupons, selectedCuisine, onlyDiscount, onlyFreeFirst, priceTierFilter, deliveryFleetFilter, searchQuery, sortBy]);
 
   const filteredProducts = useMemo(() => {
     return filterStorefrontProducts(storefrontProducts, {
@@ -2662,66 +2665,110 @@ function MarketplaceApp() {
               )}
 
               {/* Daily Deals — Vibrant Split Promo Cards */}
-              {sc.showDailyDeals && coupons.length > 0 && (
-                <section className="space-y-3.5">
-                  <h2 className="text-xl font-extrabold text-[#2E3138] tracking-tight">
-                    {lang === 'bn' ? sc.dailyDealsTitleBn : sc.dailyDealsTitleEn}
-                  </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    {coupons.slice(0, 3).map((c, idx) => {
-                      const dealThumbs = [
-                        '/src/assets/images/food_kacchi_biriyani_1794831373742.jpg',
-                        '/src/assets/images/food_tandoori_kabab_1794831377175.jpg',
-                        '/src/assets/images/food_gourmet_burger_1794831375029.jpg',
-                      ];
-                      return (
-                        <div
-                          key={c.id}
-                          style={{
-                            background: `linear-gradient(135deg, ${sc.accentColor}, #1E1B24 140%)`,
-                          }}
-                          className="rounded-2xl text-white p-4 flex items-center justify-between gap-3 shadow-[0_6px_18px_rgba(226,27,112,0.2)] hover:shadow-[0_10px_24px_rgba(226,27,112,0.3)] transition-shadow"
-                        >
-                          <div className="min-w-0 flex-1 space-y-2">
-                            <p className="font-extrabold text-base leading-snug line-clamp-2">
-                              {localizeCouponTitle(c.code, c.title, lang)}
-                            </p>
-                            <p className="text-[11px] text-white/85 tabular-nums">
-                              {t(lang, 'minOrderLabel')} {formatBdt(c.minOrder, lang)}
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(c.code);
-                                setCopiedCode(c.code);
-                                showToast(
-                                  lang === 'bn' ? `কুপন ${c.code} কপি হয়েছে` : `Coupon ${c.code} copied`
-                                );
-                              }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-[#E21B70] hover:bg-[#FFF0F6] text-[11px] font-extrabold font-mono-nums transition-colors"
-                            >
-                              <span>{c.code}</span>
-                              <span>·</span>
-                              <span>
-                                {copiedCode === c.code
-                                  ? lang === 'bn'
-                                    ? 'কপি হয়েছে'
-                                    : 'Copied'
-                                  : lang === 'bn'
-                                  ? 'কপি'
-                                  : 'Copy'}
-                              </span>
-                            </button>
+              {sc.showDailyDeals && coupons.filter((c) => c.isActive).length > 0 && (
+                <section className="space-y-3.5" data-testid="storefront-daily-deals">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-xl font-extrabold text-[#2E3138] tracking-tight">
+                      {lang === 'bn' ? sc.dailyDealsTitleBn : sc.dailyDealsTitleEn}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setOnlyDiscount((v) => !v)}
+                      className={`px-3 py-1 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                        onlyDiscount
+                          ? 'bg-[#E21B70] border-[#E21B70] text-white'
+                          : 'bg-white border-neutral-200 text-[#E21B70] hover:border-[#E21B70]'
+                      }`}
+                    >
+                      <Tag className="w-3.5 h-3.5" />
+                      <span>
+                        {onlyDiscount
+                          ? lang === 'bn'
+                            ? 'সব রেস্টুরেন্ট দেখুন'
+                            : 'Show All Stores'
+                          : lang === 'bn'
+                          ? 'শুধু অফার রেস্টুরেন্ট ফিল্টার'
+                          : 'Filter Offer Stores'}
+                      </span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {coupons
+                      .filter((c) => c.isActive)
+                      .slice(0, 6)
+                      .map((c, idx) => {
+                        const dealThumbs = [
+                          '/src/assets/images/food_kacchi_biriyani_1794831373742.jpg',
+                          '/src/assets/images/food_tandoori_kabab_1794831377175.jpg',
+                          '/src/assets/images/food_gourmet_burger_1794831375029.jpg',
+                        ];
+                        const scopedRest = c.restaurantId
+                          ? restaurants.find((r) => r.id === c.restaurantId)
+                          : null;
+                        return (
+                          <div
+                            key={c.id}
+                            style={{
+                              background: `linear-gradient(135deg, ${sc.accentColor}, #1E1B24 140%)`,
+                            }}
+                            className="rounded-2xl text-white p-4 flex items-center justify-between gap-3 shadow-[0_6px_18px_rgba(226,27,112,0.2)] hover:shadow-[0_10px_24px_rgba(226,27,112,0.3)] transition-shadow"
+                          >
+                            <div className="min-w-0 flex-1 space-y-2">
+                              {scopedRest && (
+                                <span className="inline-block px-2 py-0.5 rounded bg-white/15 text-[10px] font-bold text-amber-200 truncate max-w-full">
+                                  🏪 {lang === 'bn' ? scopedRest.nameBn : scopedRest.name}
+                                </span>
+                              )}
+                              <p className="font-extrabold text-base leading-snug line-clamp-2">
+                                {localizeCouponTitle(c.code, c.title, lang)}
+                              </p>
+                              <p className="text-[11px] text-white/85 tabular-nums">
+                                {t(lang, 'minOrderLabel')} {formatBdt(c.minOrder, lang)}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(c.code);
+                                    setCopiedCode(c.code);
+                                    showToast(
+                                      lang === 'bn' ? `কুপন ${c.code} কপি হয়েছে` : `Coupon ${c.code} copied`
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-[#E21B70] hover:bg-[#FFF0F6] text-[11px] font-extrabold font-mono-nums transition-colors"
+                                >
+                                  <span>{c.code}</span>
+                                  <span>·</span>
+                                  <span>
+                                    {copiedCode === c.code
+                                      ? lang === 'bn'
+                                        ? 'কপি হয়েছে'
+                                        : 'Copied'
+                                      : lang === 'bn'
+                                      ? 'কপি'
+                                      : 'Copy'}
+                                  </span>
+                                </button>
+                                {scopedRest && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openRestaurant(scopedRest.slug)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold transition-colors"
+                                  >
+                                    {lang === 'bn' ? 'স্টোর →' : 'Store →'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <img
+                              src={scopedRest?.coverUrl || dealThumbs[idx % dealThumbs.length]}
+                              alt={c.code}
+                              referrerPolicy="no-referrer"
+                              className="w-20 h-20 rounded-full object-cover border-2 border-white/30 shadow-md shrink-0 bg-white/10"
+                            />
                           </div>
-                          <img
-                            src={dealThumbs[idx % dealThumbs.length]}
-                            alt={c.code}
-                            referrerPolicy="no-referrer"
-                            className="w-20 h-20 rounded-full object-cover border-2 border-white/30 shadow-md shrink-0 bg-white/10"
-                          />
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
                   </div>
                 </section>
               )}
@@ -2731,6 +2778,11 @@ function MarketplaceApp() {
                 lang={lang}
                 mapsApiKey={mapsApiKey}
                 restaurants={restaurants}
+                coupons={coupons}
+                onCopyCoupon={(code) => {
+                  setCopiedCode(code);
+                  showToast(lang === 'bn' ? `কুপন ${code} কপি হয়েছে` : `Coupon ${code} copied`);
+                }}
                 selectedArea={selectedArea}
                 onChangeArea={setSelectedArea}
                 onUseGps={handleUseCurrentGps}
@@ -2793,6 +2845,12 @@ function MarketplaceApp() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
                     {filteredRestaurants.map((rest) => {
                       const isFav = favoriteIds.includes(rest.id);
+                      const offerMeta = formatMapRestaurantOfferBadge({
+                        restaurantId: rest.id,
+                        discountPct: rest.discountPct,
+                        coupons,
+                        lang,
+                      });
                       return (
                         <article
                           key={rest.id}
@@ -2814,6 +2872,10 @@ function MarketplaceApp() {
                             ) : rest.discountPct > 0 ? (
                               <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-[#E21B70] text-white text-[11px] font-bold shadow-xs">
                                 {rest.discountPct}{t(lang, 'discountOff')}
+                              </span>
+                            ) : offerMeta.hasOffer && offerMeta.badgeShortText ? (
+                              <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-amber-400 text-[#1F2937] text-[11px] font-extrabold shadow-xs">
+                                🏷️ {offerMeta.badgeShortText}
                               </span>
                             ) : rest.isSponsored ? (
                               <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/65 text-white text-[10px] font-semibold">
@@ -2865,21 +2927,29 @@ function MarketplaceApp() {
                               {formatDurationEstimate(rest.deliveryTimeMin, lang)} · {rest.priceTier} · {rest.cuisine} · {rest.area}
                             </p>
 
-                            <p className="text-xs font-semibold text-[#E21B70] inline-flex items-center gap-1.5 tabular-nums">
-                              <Bike className="w-3.5 h-3.5 shrink-0" />
-                              <span>
-                                {fulfillmentTab === 'pickup'
-                                  ? lang === 'bn'
-                                    ? 'পিকআপ ফ্রি'
-                                    : 'Free Pickup'
-                                  : rest.deliveryFee <= 35
-                                  ? t(lang, 'firstOrderFree')
-                                  : formatBdt(rest.deliveryFee, lang)}
-                              </span>
-                              <span className="text-neutral-400 font-normal">
-                                · {rest.deliveryMode === 'third_party' ? 'Pathao' : 'Foodora Rider'}
-                              </span>
-                            </p>
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <p className="text-xs font-semibold text-[#E21B70] inline-flex items-center gap-1.5 tabular-nums">
+                                <Bike className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {fulfillmentTab === 'pickup'
+                                    ? lang === 'bn'
+                                      ? 'পিকআপ ফ্রি'
+                                      : 'Free Pickup'
+                                    : rest.deliveryFee <= 35
+                                    ? t(lang, 'firstOrderFree')
+                                    : formatBdt(rest.deliveryFee, lang)}
+                                </span>
+                                <span className="text-neutral-400 font-normal">
+                                  · {rest.deliveryMode === 'third_party' ? 'Pathao' : 'Foodora Rider'}
+                                </span>
+                              </p>
+                              {offerMeta.topCoupon && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-extrabold font-mono-nums">
+                                  <Tag className="w-2.5 h-2.5 text-[#E21B70]" />
+                                  {offerMeta.topCoupon.code}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </article>
                       );

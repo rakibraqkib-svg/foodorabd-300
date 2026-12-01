@@ -177,6 +177,8 @@ export interface NearbyRestaurantMapPin {
   distanceKm?: number;
   isOpen: boolean;
   discountPct?: number;
+  offerBadge?: string | null;
+  couponCode?: string | null;
   hasActiveRiderZone?: boolean;
 }
 
@@ -1436,30 +1438,44 @@ function GoogleMapInner({
         {isGoogleMapsReady &&
           nearbyRestaurants?.map((rest) => {
             const isSel = selectedRestaurantId === rest.id;
+            const offerLabel =
+              rest.offerBadge ||
+              (rest.discountPct && rest.discountPct > 0
+                ? lang === 'bn'
+                  ? `${rest.discountPct}% ছাড়`
+                  : `${rest.discountPct}% OFF`
+                : '');
             return (
               <AdvancedMarker
                 key={`grest-${rest.id}`}
                 position={{ lat: rest.lat, lng: rest.lng }}
-                title={`${rest.name} (${rest.area})`}
-                zIndex={isSel ? 90 : 50}
+                title={`${rest.name} (${rest.area})${offerLabel ? ` · ${offerLabel}` : ''}`}
+                zIndex={isSel ? 95 : offerLabel ? 65 : 50}
                 onClick={() => onSelectRestaurantPin?.(rest.id)}
               >
-                <div
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-lg border-2 cursor-pointer transition-transform ${
-                    isSel
-                      ? 'bg-[#E21B70] text-white border-white scale-110'
-                      : rest.isOpen
-                      ? 'bg-white text-[#2E3138] border-[#E21B70]'
-                      : 'bg-neutral-200 text-neutral-600 border-white'
-                  }`}
-                >
-                  <span>🍽️</span>
-                  <span className="max-w-[110px] truncate">
-                    {lang === 'bn' && rest.nameBn ? rest.nameBn : rest.name}
-                  </span>
-                  <span className={isSel ? 'text-white/90' : 'text-amber-600'}>
-                    ★{rest.rating.toFixed(1)}
-                  </span>
+                <div className="flex flex-col items-center cursor-pointer">
+                  {offerLabel && (
+                    <span className="px-2 py-0.5 -mb-1.5 z-10 rounded-full bg-amber-400 text-[#1F2937] border border-white text-[9px] font-extrabold shadow-sm whitespace-nowrap">
+                      🏷️ {offerLabel}
+                    </span>
+                  )}
+                  <div
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-lg border-2 transition-transform ${
+                      isSel
+                        ? 'bg-[#E21B70] text-white border-white scale-110'
+                        : rest.isOpen
+                        ? 'bg-white text-[#2E3138] border-[#E21B70]'
+                        : 'bg-neutral-200 text-neutral-600 border-white'
+                    }`}
+                  >
+                    <span>🍽️</span>
+                    <span className="max-w-[110px] truncate">
+                      {lang === 'bn' && rest.nameBn ? rest.nameBn : rest.name}
+                    </span>
+                    <span className={isSel ? 'text-white/90' : 'text-amber-600'}>
+                      ★{rest.rating.toFixed(1)}
+                    </span>
+                  </div>
                 </div>
               </AdvancedMarker>
             );
@@ -1716,8 +1732,19 @@ function buildLeafletRestaurantPinHtml(
   const color = selected ? '#FFFFFF' : rest.isOpen ? '#2E3138' : '#6B7280';
   const border = selected ? '#FFFFFF' : rest.isOpen ? '#E21B70' : '#9CA3AF';
   const starColor = selected ? '#FDE68A' : '#D97706';
+  const offerLabel =
+    rest.offerBadge ||
+    (rest.discountPct && rest.discountPct > 0
+      ? lang === 'bn'
+        ? `${rest.discountPct}% ছাড়`
+        : `${rest.discountPct}% OFF`
+      : '');
+  const offerHtml = offerLabel
+    ? `<span style="padding:1px 7px;margin-bottom:-4px;z-index:2;border-radius:9999px;background:#FBBF24;color:#111827;border:1.5px solid #FFFFFF;font-size:9px;font-weight:900;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.22);">🏷️ ${escapeHtml(offerLabel)}</span>`
+    : '';
   return `
     <div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
+      ${offerHtml}
       <div style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:9999px;background:${bg};color:${color};border:2px solid ${border};font-size:11px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.25);">
         <span>🍽️</span>
         <span style="max-width:115px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(name)}</span>
@@ -2126,6 +2153,9 @@ function FallbackDhakaMap({
     if (nearbyRestaurants && nearbyRestaurants.length > 0) {
       nearbyRestaurants.forEach((rest) => {
         const isSel = selectedRestaurantId === rest.id;
+        const offerLabel =
+          rest.offerBadge ||
+          (rest.discountPct && rest.discountPct > 0 ? `${rest.discountPct}% OFF` : '');
         const restIcon = L.divIcon({
           className: 'foodora-osm-restaurant-pin !bg-transparent !border-0',
           html: buildLeafletRestaurantPinHtml(rest, lang, isSel),
@@ -2134,8 +2164,8 @@ function FallbackDhakaMap({
         });
         const rm = L.marker([rest.lat, rest.lng], {
           icon: restIcon,
-          zIndexOffset: isSel ? 600 : 300,
-          title: `${rest.name} (${rest.area})`,
+          zIndexOffset: isSel ? 600 : offerLabel ? 420 : 300,
+          title: `${rest.name} (${rest.area})${offerLabel ? ` · ${offerLabel}` : ''}`,
         }).addTo(group);
         rm.on('click', (ev) => {
           L.DomEvent.stopPropagation(ev);

@@ -16,9 +16,11 @@ import {
   commissionLedger,
   coupons,
   customerAddresses,
+  favorites,
   foodItems,
   localCredentials,
   notifications,
+  orderEmailLogs,
   orders,
   orderStatusHistory,
   partnerApiKeys,
@@ -120,6 +122,11 @@ import {
   sanitizeRiderAssignedAreaInput,
   sanitizeRiderProfileUpdate,
   validateVendorAddRiderPayload,
+  canActorDeleteUserAccount,
+  sanitizeCouponPatch,
+  recalculateAdminOrderTotals,
+  buildUpdatedRestaurantRatingSummary,
+  canActorManageRestaurantOffer,
 } from './src/lib/marketplace-logic.ts';
 import { mergeStorefrontConfig } from './src/lib/storefront-config.ts';
 import { getDeliveryProvider } from './src/services/delivery.ts';
@@ -4197,6 +4204,7 @@ app.patch(
       openingHours: z.string().optional(),
       deliveryFee: z.number().int().min(0).max(500).optional(),
       minOrder: z.number().int().min(0).max(5000).optional(),
+      discountPct: z.number().int().min(0).max(90).optional(),
       deliveryMode: z.enum(['platform', 'restaurant', 'third_party']).optional(),
       logoUrl: z.string().optional(),
       coverUrl: z.string().optional(),
@@ -4216,8 +4224,12 @@ app.patch(
         .where(eq(restaurants.id, parsed.data.restaurantId))
         .limit(1);
       if (rows.length === 0) return res.status(404).json({ error: 'Restaurant not found' });
-      const isAdmin = req.user!.role === 'super_admin' || req.user!.role === 'admin';
-      if (!isAdmin && rows[0].ownerUid !== req.user!.uid) {
+      const canManage = canActorManageRestaurantOffer({
+        actorUid: req.user!.uid,
+        actorRole: req.user!.role,
+        restaurantOwnerUid: rows[0].ownerUid,
+      });
+      if (!canManage) {
         return res.status(403).json({ error: 'Forbidden' });
       }
 
@@ -4228,6 +4240,7 @@ app.patch(
           openingHours: parsed.data.openingHours ?? rows[0].openingHours,
           deliveryFee: parsed.data.deliveryFee ?? rows[0].deliveryFee,
           minOrder: parsed.data.minOrder ?? rows[0].minOrder,
+          discountPct: parsed.data.discountPct ?? rows[0].discountPct,
           deliveryMode: parsed.data.deliveryMode ?? rows[0].deliveryMode,
           area: parsed.data.area !== undefined ? parsed.data.area.trim() : rows[0].area,
           address: parsed.data.address !== undefined ? parsed.data.address.trim() : rows[0].address,
@@ -4247,9 +4260,294 @@ app.patch(
         })
         .where(eq(restaurants.id, rows[0].id))
         .returning();
+
+      if (parsed.data.discountPct !== undefined && parsed.data.discountPct !== rows[0].discountPct) {
+        await db.insert(auditLogs).values({
+          actorUid: req.user!.uid,
+          action: 'vendor_offer_discount_updated',
+          targetType: 'restaurant',
+          targetId: String(rows[0].id),
+          details: JSON.stringify({
+            fromDiscountPct: rows[0].discountPct,
+            toDiscountPct: parsed.data.discountPct,
+          }),
+        });
+      }
+
       res.json({ restaurant: updated[0] });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.get(
+  '/api/vendor/coupons',
+  requireAuth,
+  requireRole(['restaurant_owner', 'admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    try {
+      const requestedRestId = req.query.restaurantId ? Number(req.query.restaurantId) : null;
+      const isAdmin = req.user!.role === 'super_admin' || req.user!.role === 'admin';
+      let targetRestIds: number[] = [];
+
+      if (requestedRestId && Number.isInteger(requestedRestId) && requestedRestId > 0) {
+        const restRows = await db
+          .select({ id: restaurants.id, ownerUid: restaurants.ownerUid })
+          .from(restaurants)
+          .where(eq(restaurants.id, requestedRestId))
+          .limit(1);
+        if (restRows.length === 0) return res.status(404).json({ error: 'Restaurant not found' });
+        if (
+          !canActorManageRestaurantOffer({
+            actorUid: req.user!.uid,
+            actorRole: req.user!.role,
+            restaurantOwnerUid: restRows[0].ownerUid,
+          })
+        ) {
+          return res.status(403).json({ error: 'Forbidden' });
+        }
+        targetRestIds = [restRows[0].id];
+      } else {
+        const ownedRows = isAdmin
+          ? await db.select({ id: restaurants.id }).from(restaurants)
+          : await db
+              .select({ id: restaurants.id })
+              .from(restaurants)
+              .where(eq(restaurants.ownerUid, req.user!.uid));
+        targetRestIds = ownedRows.map((r) => r.id);
+      }
+
+      if (targetRestIds.length === 0) {
+        return res.json({ coupons: [] });
+      }
+      const rows = await db
+        .select()
+        .from(coupons)
+        .where(inArray(coupons.restaurantId, targetRestIds))
+        .orderBy(desc(coupons.createdAt));
+      res.json({ coupons: rows });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to load offers' });
+    }
+  }
+);
+
+app.post(
+  '/api/vendor/coupons',
+  requireAuth,
+  requireRole(['restaurant_owner', 'admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const restaurantId = Number(req.body?.restaurantId);
+    if (!Number.isInteger(restaurantId) || restaurantId <= 0) {
+      return res.status(400).json({ error: 'Valid restaurantId is required for store offer.' });
+    }
+    const sanitized = sanitizeCouponPatch({ ...(req.body || {}), restaurantId });
+    if (!sanitized.valid || !sanitized.data.code || !sanitized.data.title || !sanitized.data.type) {
+      return res.status(400).json({
+        error: !sanitized.valid
+          ? sanitized.reason
+          : 'Offer code, title, and discount type are required.',
+      });
+    }
+
+    try {
+      const restRows = await db
+        .select({ id: restaurants.id, ownerUid: restaurants.ownerUid, name: restaurants.name })
+        .from(restaurants)
+        .where(eq(restaurants.id, restaurantId))
+        .limit(1);
+      if (restRows.length === 0) return res.status(404).json({ error: 'Restaurant not found' });
+      if (
+        !canActorManageRestaurantOffer({
+          actorUid: req.user!.uid,
+          actorRole: req.user!.role,
+          restaurantOwnerUid: restRows[0].ownerUid,
+        })
+      ) {
+        return res.status(403).json({ error: 'Forbidden: you do not own this restaurant.' });
+      }
+
+      const duplicate = await db
+        .select({ id: coupons.id })
+        .from(coupons)
+        .where(eq(coupons.code, sanitized.data.code))
+        .limit(1);
+      if (duplicate.length > 0) {
+        return res.status(409).json({
+          error: `Offer code "${sanitized.data.code}" already exists. Choose a unique code.`,
+        });
+      }
+
+      const inserted = await db
+        .insert(coupons)
+        .values({
+          code: sanitized.data.code,
+          title: sanitized.data.title,
+          type: sanitized.data.type,
+          value: sanitized.data.value ?? 0,
+          minOrder: sanitized.data.minOrder ?? 0,
+          maxDiscount: sanitized.data.maxDiscount ?? 300,
+          usageLimit: sanitized.data.usageLimit ?? 500,
+          restaurantId: restRows[0].id,
+          isActive: sanitized.data.isActive ?? true,
+        })
+        .returning();
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'vendor_coupon_created',
+        targetType: 'coupon',
+        targetId: String(inserted[0].id),
+        details: JSON.stringify({ code: inserted[0].code, restaurantId: restRows[0].id }),
+      });
+
+      res.status(201).json({ coupon: inserted[0] });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to create store offer' });
+    }
+  }
+);
+
+app.patch(
+  '/api/vendor/coupons/:id',
+  requireAuth,
+  requireRole(['restaurant_owner', 'admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid offer ID' });
+    }
+    const sanitized = sanitizeCouponPatch(req.body || {});
+    if (!sanitized.valid) {
+      return res.status(400).json({ error: sanitized.reason });
+    }
+
+    try {
+      const existingRows = await db.select().from(coupons).where(eq(coupons.id, id)).limit(1);
+      if (existingRows.length === 0) return res.status(404).json({ error: 'Offer not found' });
+      const cur = existingRows[0];
+
+      const isAdmin = req.user!.role === 'super_admin' || req.user!.role === 'admin';
+      if (!cur.restaurantId) {
+        if (!isAdmin) {
+          return res.status(403).json({
+            error: 'Platform-wide offers can only be modified by Admin.',
+          });
+        }
+      } else {
+        const restRows = await db
+          .select({ id: restaurants.id, ownerUid: restaurants.ownerUid })
+          .from(restaurants)
+          .where(eq(restaurants.id, cur.restaurantId))
+          .limit(1);
+        if (
+          restRows.length === 0 ||
+          !canActorManageRestaurantOffer({
+            actorUid: req.user!.uid,
+            actorRole: req.user!.role,
+            restaurantOwnerUid: restRows[0].ownerUid,
+          })
+        ) {
+          return res.status(403).json({ error: 'Forbidden' });
+        }
+      }
+
+      if (sanitized.data.code && sanitized.data.code !== cur.code) {
+        const dup = await db
+          .select({ id: coupons.id })
+          .from(coupons)
+          .where(and(eq(coupons.code, sanitized.data.code), ne(coupons.id, id)))
+          .limit(1);
+        if (dup.length > 0) {
+          return res.status(409).json({
+            error: `Offer code "${sanitized.data.code}" is already in use.`,
+          });
+        }
+      }
+
+      const updated = await db
+        .update(coupons)
+        .set({
+          code: sanitized.data.code ?? cur.code,
+          title: sanitized.data.title ?? cur.title,
+          type: sanitized.data.type ?? cur.type,
+          value: sanitized.data.value ?? cur.value,
+          minOrder: sanitized.data.minOrder ?? cur.minOrder,
+          maxDiscount: sanitized.data.maxDiscount ?? cur.maxDiscount,
+          usageLimit: sanitized.data.usageLimit ?? cur.usageLimit,
+          restaurantId: cur.restaurantId,
+          isActive: sanitized.data.isActive ?? cur.isActive,
+        })
+        .where(eq(coupons.id, id))
+        .returning();
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'vendor_coupon_updated',
+        targetType: 'coupon',
+        targetId: String(id),
+        details: JSON.stringify(sanitized.data),
+      });
+
+      res.json({ coupon: updated[0] });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to update store offer' });
+    }
+  }
+);
+
+app.delete(
+  '/api/vendor/coupons/:id',
+  requireAuth,
+  requireRole(['restaurant_owner', 'admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid offer ID' });
+    }
+
+    try {
+      const existingRows = await db.select().from(coupons).where(eq(coupons.id, id)).limit(1);
+      if (existingRows.length === 0) return res.status(404).json({ error: 'Offer not found' });
+      const cur = existingRows[0];
+
+      const isAdmin = req.user!.role === 'super_admin' || req.user!.role === 'admin';
+      if (!cur.restaurantId) {
+        if (!isAdmin) {
+          return res.status(403).json({
+            error: 'Platform-wide offers can only be deleted by Admin.',
+          });
+        }
+      } else {
+        const restRows = await db
+          .select({ id: restaurants.id, ownerUid: restaurants.ownerUid })
+          .from(restaurants)
+          .where(eq(restaurants.id, cur.restaurantId))
+          .limit(1);
+        if (
+          restRows.length === 0 ||
+          !canActorManageRestaurantOffer({
+            actorUid: req.user!.uid,
+            actorRole: req.user!.role,
+            restaurantOwnerUid: restRows[0].ownerUid,
+          })
+        ) {
+          return res.status(403).json({ error: 'Forbidden' });
+        }
+      }
+
+      await db.delete(coupons).where(eq(coupons.id, id));
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'vendor_coupon_deleted',
+        targetType: 'coupon',
+        targetId: String(id),
+        details: JSON.stringify({ code: cur.code, restaurantId: cur.restaurantId }),
+      });
+      res.json({ deleted: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to delete store offer' });
     }
   }
 );
@@ -6984,17 +7282,22 @@ app.patch(
       cuisine: z.string().min(2).optional(),
       area: z.string().min(2).optional(),
       address: z.string().min(3).optional(),
+      phone: z.string().min(4).max(40).optional(),
+      email: z.string().email().optional(),
       lat: z.number().min(-90).max(90).optional(),
       lng: z.number().min(-180).max(180).optional(),
       description: z.string().optional(),
       logoUrl: z.string().optional(),
       coverUrl: z.string().optional(),
+      deliveryTimeMin: z.number().int().min(5).max(180).optional(),
       deliveryFee: z.number().int().min(0).max(500).optional(),
       minOrder: z.number().int().min(0).max(10000).optional(),
+      priceTier: z.string().min(1).max(10).optional(),
       discountPct: z.number().int().min(0).max(90).optional(),
       openingHours: z.string().optional(),
       deliveryMode: z.enum(['platform', 'restaurant', 'third_party']).optional(),
       isOpen: z.boolean().optional(),
+      isNew: z.boolean().optional(),
       status: z.enum(['pending', 'approved', 'rejected', 'suspended']).optional(),
       commissionRate: z.string().optional(),
       commissionType: z.enum(['percentage', 'fixed']).optional(),
@@ -7018,17 +7321,22 @@ app.patch(
           cuisine: parsed.data.cuisine ?? current.cuisine,
           area: parsed.data.area ?? current.area,
           address: parsed.data.address ?? current.address,
+          phone: parsed.data.phone ?? current.phone,
+          email: parsed.data.email ?? current.email,
           lat: parsed.data.lat ?? current.lat,
           lng: parsed.data.lng ?? current.lng,
           description: parsed.data.description ?? current.description,
           logoUrl: parsed.data.logoUrl !== undefined ? parsed.data.logoUrl.trim() : current.logoUrl,
           coverUrl: parsed.data.coverUrl || current.coverUrl,
+          deliveryTimeMin: parsed.data.deliveryTimeMin ?? current.deliveryTimeMin,
           deliveryFee: parsed.data.deliveryFee ?? current.deliveryFee,
           minOrder: parsed.data.minOrder ?? current.minOrder,
+          priceTier: parsed.data.priceTier ?? current.priceTier,
           discountPct: parsed.data.discountPct ?? current.discountPct,
           openingHours: parsed.data.openingHours ?? current.openingHours,
           deliveryMode: parsed.data.deliveryMode ?? current.deliveryMode,
           isOpen: parsed.data.isOpen ?? current.isOpen,
+          isNew: parsed.data.isNew ?? current.isNew,
           status: parsed.data.status ?? current.status,
           commissionRate: parsed.data.commissionRate ?? current.commissionRate,
           commissionType: parsed.data.commissionType ?? current.commissionType,
@@ -7049,6 +7357,61 @@ app.patch(
       });
 
       res.json({ restaurant: updated[0] });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.delete(
+  '/api/admin/restaurants/:id',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid restaurant ID' });
+
+    try {
+      const existing = await db.select().from(restaurants).where(eq(restaurants.id, id)).limit(1);
+      if (existing.length === 0) return res.status(404).json({ error: 'Restaurant not found' });
+      const target = existing[0];
+
+      await db.transaction(async (tx) => {
+        const restOrders = await tx
+          .select({ id: orders.id })
+          .from(orders)
+          .where(eq(orders.restaurantId, id));
+        const orderIds = restOrders.map((o) => o.id);
+        if (orderIds.length > 0) {
+          await tx.delete(riderWalletLedger).where(inArray(riderWalletLedger.orderId, orderIds));
+          await tx.delete(paymentTransactions).where(inArray(paymentTransactions.orderId, orderIds));
+          await tx.delete(orderStatusHistory).where(inArray(orderStatusHistory.orderId, orderIds));
+          await tx.delete(orderEmailLogs).where(inArray(orderEmailLogs.orderId, orderIds));
+        }
+        await tx.delete(commissionLedger).where(eq(commissionLedger.restaurantId, id));
+        await tx.delete(restaurantPayouts).where(eq(restaurantPayouts.restaurantId, id));
+        await tx.delete(reviews).where(eq(reviews.restaurantId, id));
+        await tx.delete(favorites).where(eq(favorites.restaurantId, id));
+        if (orderIds.length > 0) {
+          await tx.delete(orders).where(eq(orders.restaurantId, id));
+        }
+        await tx.delete(foodItems).where(eq(foodItems.restaurantId, id));
+        await tx.delete(partnerApiKeys).where(eq(partnerApiKeys.restaurantId, id));
+        await tx.delete(riderJobApplications).where(eq(riderJobApplications.restaurantId, id));
+        await tx.delete(riderJobs).where(eq(riderJobs.restaurantId, id));
+        await tx.delete(vendorAdminMessages).where(eq(vendorAdminMessages.restaurantId, id));
+        await tx.delete(restaurants).where(eq(restaurants.id, id));
+      });
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'restaurant_deleted',
+        targetType: 'restaurant',
+        targetId: String(id),
+        details: JSON.stringify({ name: target.name, area: target.area }),
+      });
+
+      res.json({ deleted: true, id });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -7639,6 +8002,178 @@ app.patch(
 );
 
 app.patch(
+  '/api/admin/orders/:id',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId)) return res.status(400).json({ error: 'Invalid order ID' });
+
+    const schema = z.object({
+      customerName: z.string().trim().min(2).max(120).optional(),
+      customerPhone: z.string().trim().min(4).max(40).optional(),
+      customerEmail: z.string().trim().max(120).optional(),
+      deliveryAddress: z.string().trim().min(3).max(300).optional(),
+      deliveryArea: z.string().trim().min(2).max(120).optional(),
+      deliveryInstructions: z.string().max(300).optional(),
+      estimatedMinutes: z.number().int().min(5).max(240).optional(),
+      deliveryFee: z.number().int().min(0).max(2000).optional(),
+      serviceFee: z.number().int().min(0).max(1000).optional(),
+      discountAmount: z.number().int().min(0).max(50000).optional(),
+      taxAmount: z.number().int().min(0).max(10000).optional(),
+      paymentMethod: z.string().trim().min(2).max(40).optional(),
+      paymentStatus: z.enum(['pending', 'paid', 'failed', 'refunded']).optional(),
+      paymentSplitMode: z
+        .enum(['online_food_cash_delivery', 'full_online', 'legacy_cod'])
+        .optional(),
+      cashCollectionStatus: z.enum(['pending', 'collected', 'reversed']).optional(),
+      note: z.string().max(240).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid admin order edit payload' });
+    }
+
+    try {
+      const existingRows = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (existingRows.length === 0) return res.status(404).json({ error: 'Order not found' });
+      const cur = existingRows[0];
+
+      const settingsRow = await getPlatformSettingsRow();
+      const financialConfig = mergeDeliveryFinancialConfig(settingsRow?.deliveryFinancialConfig);
+      const recalculated = recalculateAdminOrderTotals(
+        {
+          subtotal: cur.subtotal,
+          discountAmount: cur.discountAmount,
+          deliveryFee: cur.deliveryFee,
+          serviceFee: cur.serviceFee,
+          taxAmount: cur.taxAmount,
+          commissionRate: cur.commissionRate,
+          paymentMethod: cur.paymentMethod,
+          paymentStatus: cur.paymentStatus,
+          paymentSplitMode: cur.paymentSplitMode,
+          cashCollectionStatus: cur.cashCollectionStatus,
+          riderEarningRule: financialConfig.riderEarningRule,
+        },
+        parsed.data
+      );
+
+      const updated = await db
+        .update(orders)
+        .set({
+          customerName: parsed.data.customerName ?? cur.customerName,
+          customerPhone: parsed.data.customerPhone ?? cur.customerPhone,
+          customerEmail:
+            parsed.data.customerEmail !== undefined
+              ? parsed.data.customerEmail.trim()
+              : cur.customerEmail,
+          deliveryAddress: parsed.data.deliveryAddress ?? cur.deliveryAddress,
+          deliveryArea: parsed.data.deliveryArea ?? cur.deliveryArea,
+          deliveryInstructions:
+            parsed.data.deliveryInstructions !== undefined
+              ? parsed.data.deliveryInstructions
+              : cur.deliveryInstructions,
+          estimatedMinutes: parsed.data.estimatedMinutes ?? cur.estimatedMinutes,
+          discountAmount: recalculated.discountAmount,
+          deliveryFee: recalculated.deliveryFee,
+          serviceFee: recalculated.serviceFee,
+          taxAmount: recalculated.taxAmount,
+          totalAmount: recalculated.totalAmount,
+          platformCommission: recalculated.platformCommission,
+          restaurantEarnings: recalculated.restaurantEarnings,
+          paymentMethod: recalculated.paymentMethod,
+          paymentStatus: recalculated.paymentStatus,
+          paymentSplitMode: recalculated.paymentSplitMode,
+          onlineFoodPaidAmount: recalculated.onlineFoodPaidAmount,
+          cashDueToRider: recalculated.cashDueToRider,
+          riderEarningAmount: recalculated.riderEarningAmount,
+          foodoraDeliveryCommission: recalculated.foodoraDeliveryCommission,
+          cashCollectionStatus: recalculated.cashCollectionStatus,
+          cashCollectedAmount: recalculated.cashCollectedAmount,
+          cashCollectedAt:
+            recalculated.cashCollectionStatus === 'collected' && !cur.cashCollectedAt
+              ? new Date()
+              : cur.cashCollectedAt,
+          updatedAt: new Date(),
+        })
+        .where(eq(orders.id, orderId))
+        .returning();
+
+      await db.insert(orderStatusHistory).values({
+        orderId,
+        status: updated[0].status,
+        note: parsed.data.note?.trim() || 'Order details updated by Super Admin',
+        actorUid: req.user!.uid,
+      });
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'order_edited',
+        targetType: 'order',
+        targetId: String(orderId),
+        details: JSON.stringify(parsed.data),
+      });
+
+      broadcastOrderEvent('order:updated', {
+        orderId: updated[0].id,
+        orderNumber: updated[0].orderNumber,
+        restaurantId: updated[0].restaurantId,
+        restaurantName: updated[0].restaurantName,
+        customerUid: updated[0].customerUid,
+        riderUid: updated[0].riderUid,
+        riderName: updated[0].riderName,
+        status: updated[0].status,
+        deliveryMode: updated[0].deliveryMode,
+        deliveryArea: updated[0].deliveryArea,
+        totalAmount: updated[0].totalAmount,
+      });
+
+      res.json({ order: updated[0] });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.delete(
+  '/api/admin/orders/:id',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId)) return res.status(400).json({ error: 'Invalid order ID' });
+
+    try {
+      const existing = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (existing.length === 0) return res.status(404).json({ error: 'Order not found' });
+      const cur = existing[0];
+
+      await db.transaction(async (tx) => {
+        await tx.delete(riderWalletLedger).where(eq(riderWalletLedger.orderId, orderId));
+        await tx.delete(paymentTransactions).where(eq(paymentTransactions.orderId, orderId));
+        await tx.delete(commissionLedger).where(eq(commissionLedger.orderId, orderId));
+        await tx.delete(reviews).where(eq(reviews.orderId, orderId));
+        await tx.delete(orderStatusHistory).where(eq(orderStatusHistory.orderId, orderId));
+        await tx.delete(orderEmailLogs).where(eq(orderEmailLogs.orderId, orderId));
+        await tx.delete(orders).where(eq(orders.id, orderId));
+      });
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'order_deleted',
+        targetType: 'order',
+        targetId: String(orderId),
+        details: JSON.stringify({ orderNumber: cur.orderNumber, totalAmount: cur.totalAmount }),
+      });
+
+      res.json({ deleted: true, id: orderId });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.patch(
   '/api/admin/payouts/:id',
   requireAuth,
   requireRole(['admin', 'super_admin']),
@@ -7679,28 +8214,26 @@ app.post(
   requireAuth,
   requireRole(['admin', 'super_admin']),
   async (req: AuthRequest, res) => {
-    const schema = z.object({
-      code: z.string().min(3).max(24),
-      title: z.string().min(3),
-      type: z.enum(['percentage', 'fixed', 'free_delivery']),
-      value: z.number().int().min(0),
-      minOrder: z.number().int().min(0).default(0),
-      maxDiscount: z.number().int().min(0).default(300),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Invalid coupon data' });
+    const sanitized = sanitizeCouponPatch(req.body || {});
+    if (!sanitized.valid || !sanitized.data.code || !sanitized.data.title || !sanitized.data.type) {
+      return res.status(400).json({
+        error: !sanitized.valid ? sanitized.reason : 'Code, title, and discount type are required.',
+      });
+    }
 
     try {
       const inserted = await db
         .insert(coupons)
         .values({
-          code: parsed.data.code.trim().toUpperCase(),
-          title: parsed.data.title,
-          type: parsed.data.type,
-          value: parsed.data.value,
-          minOrder: parsed.data.minOrder,
-          maxDiscount: parsed.data.maxDiscount,
-          isActive: true,
+          code: sanitized.data.code,
+          title: sanitized.data.title,
+          type: sanitized.data.type,
+          value: sanitized.data.value ?? 0,
+          minOrder: sanitized.data.minOrder ?? 0,
+          maxDiscount: sanitized.data.maxDiscount ?? 300,
+          usageLimit: sanitized.data.usageLimit ?? 1000,
+          restaurantId: sanitized.data.restaurantId ?? null,
+          isActive: sanitized.data.isActive ?? true,
         })
         .returning();
 
@@ -7727,16 +8260,41 @@ app.patch(
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid coupon ID' });
 
+    const sanitized = sanitizeCouponPatch(req.body || {});
+    if (!sanitized.valid) {
+      return res.status(400).json({ error: sanitized.reason });
+    }
+
     try {
       const rows = await db.select().from(coupons).where(eq(coupons.id, id)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: 'Coupon not found' });
+      const cur = rows[0];
+
       const updated = await db
         .update(coupons)
         .set({
-          isActive: typeof req.body.isActive === 'boolean' ? req.body.isActive : rows[0].isActive,
+          code: sanitized.data.code ?? cur.code,
+          title: sanitized.data.title ?? cur.title,
+          type: sanitized.data.type ?? cur.type,
+          value: sanitized.data.value ?? cur.value,
+          minOrder: sanitized.data.minOrder ?? cur.minOrder,
+          maxDiscount: sanitized.data.maxDiscount ?? cur.maxDiscount,
+          usageLimit: sanitized.data.usageLimit ?? cur.usageLimit,
+          restaurantId:
+            sanitized.data.restaurantId !== undefined ? sanitized.data.restaurantId : cur.restaurantId,
+          isActive: sanitized.data.isActive ?? cur.isActive,
         })
         .where(eq(coupons.id, id))
         .returning();
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'coupon_updated',
+        targetType: 'coupon',
+        targetId: String(id),
+        details: JSON.stringify(sanitized.data),
+      });
+
       res.json({ coupon: updated[0] });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -7754,6 +8312,13 @@ app.delete(
 
     try {
       await db.delete(coupons).where(eq(coupons.id, id));
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'coupon_deleted',
+        targetType: 'coupon',
+        targetId: String(id),
+        details: JSON.stringify({ id }),
+      });
       res.json({ deleted: true });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -7822,6 +8387,81 @@ app.patch(
   }
 );
 
+app.post(
+  '/api/admin/users',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const schema = z.object({
+      email: z.string().trim().email(),
+      fullName: z.string().trim().min(2).max(120),
+      phone: z.string().trim().max(40).optional(),
+      role: z.enum(['customer', 'restaurant_owner', 'rider', 'admin', 'super_admin']).default('customer'),
+      status: z.enum(['active', 'suspended']).default('active'),
+      password: z.string().min(6).max(100).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Valid email and full name are required.' });
+    }
+
+    const emailLower = parsed.data.email.toLowerCase();
+    if (
+      (parsed.data.role === 'admin' || parsed.data.role === 'super_admin') &&
+      req.user!.role !== 'super_admin'
+    ) {
+      return res.status(403).json({
+        error: 'Only Super Admin can create Admin or Super Admin accounts.',
+      });
+    }
+
+    try {
+      const existing = await db.select().from(users).where(eq(users.email, emailLower)).limit(1);
+      if (existing.length > 0) {
+        return res.status(409).json({ error: 'A user with this email already exists.' });
+      }
+      const uid = `usr-${crypto.randomUUID().slice(0, 12)}`;
+      const inserted = await db
+        .insert(users)
+        .values({
+          uid,
+          email: emailLower,
+          fullName: parsed.data.fullName,
+          phone: parsed.data.phone || '',
+          role: parsed.data.role,
+          status: parsed.data.status,
+        })
+        .returning();
+
+      if (parsed.data.password) {
+        await db
+          .insert(localCredentials)
+          .values({
+            email: emailLower,
+            uid,
+            passwordHash: hashPasswordScrypt(parsed.data.password),
+          })
+          .onConflictDoUpdate({
+            target: localCredentials.email,
+            set: { uid, passwordHash: hashPasswordScrypt(parsed.data.password) },
+          });
+      }
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'user_created',
+        targetType: 'user',
+        targetId: String(inserted[0].id),
+        details: JSON.stringify({ email: emailLower, role: parsed.data.role }),
+      });
+
+      res.status(201).json({ user: inserted[0] });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
 app.patch(
   '/api/admin/users/:id',
   requireAuth,
@@ -7857,21 +8497,161 @@ app.patch(
         return res.status(403).json({ error: decision.reason || 'Forbidden: Role change not permitted.' });
       }
 
+      const nextFullName =
+        typeof req.body.fullName === 'string' && req.body.fullName.trim().length >= 2
+          ? req.body.fullName.trim().slice(0, 120)
+          : target.fullName;
+      const nextPhone =
+        typeof req.body.phone === 'string' ? req.body.phone.trim().slice(0, 40) : target.phone;
+      const nextEmail =
+        typeof req.body.email === 'string' &&
+        req.body.email.includes('@') &&
+        !isProtectedSuperAdminEmail(target.email)
+          ? req.body.email.trim().toLowerCase()
+          : target.email;
+
       const updated = await db
         .update(users)
-        .set({ status: nextStatus, role: nextRole, updatedAt: new Date() })
+        .set({
+          fullName: nextFullName,
+          phone: nextPhone,
+          email: nextEmail,
+          status: nextStatus,
+          role: nextRole,
+          updatedAt: new Date(),
+        })
         .where(eq(users.id, id))
         .returning();
+
+      if (typeof req.body.newPassword === 'string' && req.body.newPassword.trim().length >= 6) {
+        await db
+          .insert(localCredentials)
+          .values({
+            email: updated[0].email.toLowerCase(),
+            uid: updated[0].uid,
+            passwordHash: hashPasswordScrypt(req.body.newPassword.trim()),
+          })
+          .onConflictDoUpdate({
+            target: localCredentials.email,
+            set: { uid: updated[0].uid, passwordHash: hashPasswordScrypt(req.body.newPassword.trim()) },
+          });
+      }
 
       await db.insert(auditLogs).values({
         actorUid: req.user!.uid,
         action: 'user_updated',
         targetType: 'user',
         targetId: String(id),
-        details: JSON.stringify({ role: nextRole, status: nextStatus }),
+        details: JSON.stringify({ role: nextRole, status: nextStatus, fullName: nextFullName }),
       });
 
       res.json({ user: updated[0] });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.delete(
+  '/api/admin/users/:id',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid user ID' });
+
+    try {
+      const existing = await db.select().from(users).where(eq(users.id, id)).limit(1);
+      if (existing.length === 0) return res.status(404).json({ error: 'User not found' });
+      const target = existing[0];
+
+      const decision = canActorDeleteUserAccount({
+        actorUid: req.user!.uid,
+        actorRole: req.user!.role,
+        targetUid: target.uid,
+        targetEmail: target.email,
+        targetRole: target.role,
+      });
+      if (!decision.allowed) {
+        return res.status(403).json({ error: decision.reason || 'Forbidden' });
+      }
+
+      await db.transaction(async (tx) => {
+        await tx.delete(localCredentials).where(eq(localCredentials.uid, target.uid));
+        await tx.delete(customerAddresses).where(eq(customerAddresses.userUid, target.uid));
+        await tx.delete(favorites).where(eq(favorites.customerUid, target.uid));
+        await tx.delete(notifications).where(eq(notifications.recipientUid, target.uid));
+        await tx.delete(users).where(eq(users.id, id));
+      });
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'user_deleted',
+        targetType: 'user',
+        targetId: String(id),
+        details: JSON.stringify({ email: target.email, role: target.role }),
+      });
+
+      res.json({ deleted: true, id });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.post(
+  '/api/admin/riders',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const schema = z.object({
+      fullName: z.string().trim().min(2).max(120),
+      phone: z.string().trim().min(6).max(40),
+      email: z.string().trim().email(),
+      vehicleType: z.string().trim().min(2).max(40).default('Motorbike'),
+      zone: z.string().trim().min(2).max(120).default('Gulshan / Banani'),
+      nidNumber: z.string().trim().max(60).optional(),
+      restaurantId: z.number().int().positive().nullable().optional(),
+      status: z.enum(['pending', 'approved', 'suspended']).default('approved'),
+      isAvailable: z.boolean().default(true),
+      currentLat: z.number().min(-90).max(90).optional(),
+      currentLng: z.number().min(-180).max(180).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Valid rider name, phone, and email are required.' });
+    }
+
+    try {
+      const uid = `rider-${crypto.randomUUID().slice(0, 10)}`;
+      const inserted = await db
+        .insert(riders)
+        .values({
+          uid,
+          restaurantId: parsed.data.restaurantId ?? null,
+          addedByUid: req.user!.uid,
+          fullName: parsed.data.fullName,
+          phone: parsed.data.phone,
+          email: parsed.data.email.toLowerCase(),
+          vehicleType: parsed.data.vehicleType,
+          nidNumber: parsed.data.nidNumber || '',
+          zone: parsed.data.zone,
+          status: parsed.data.status,
+          isAvailable: parsed.data.status === 'approved' ? parsed.data.isAvailable : false,
+          currentLat: parsed.data.currentLat ?? 23.7949,
+          currentLng: parsed.data.currentLng ?? 90.4144,
+        })
+        .returning();
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'rider_created',
+        targetType: 'rider',
+        targetId: String(inserted[0].id),
+        details: JSON.stringify({ fullName: inserted[0].fullName, zone: inserted[0].zone }),
+      });
+
+      res.status(201).json({ rider: inserted[0] });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -7887,6 +8667,11 @@ app.patch(
     if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid rider ID' });
 
     const schema = z.object({
+      fullName: z.string().trim().min(2).max(120).optional(),
+      phone: z.string().trim().min(4).max(40).optional(),
+      email: z.string().trim().email().optional(),
+      nidNumber: z.string().trim().max(60).optional(),
+      restaurantId: z.number().int().positive().nullable().optional(),
       status: z.enum(['pending', 'approved', 'suspended']).optional(),
       isAvailable: z.boolean().optional(),
       zone: z.string().trim().min(2).max(120).optional(),
@@ -7978,6 +8763,12 @@ app.patch(
       const updated = await db
         .update(riders)
         .set({
+          fullName: parsed.data.fullName ?? cur.fullName,
+          phone: parsed.data.phone ?? cur.phone,
+          email: parsed.data.email ? parsed.data.email.toLowerCase() : cur.email,
+          nidNumber: parsed.data.nidNumber !== undefined ? parsed.data.nidNumber : cur.nidNumber,
+          restaurantId:
+            parsed.data.restaurantId !== undefined ? parsed.data.restaurantId : cur.restaurantId,
           status: nextStatus,
           isAvailable: nextIsAvailable,
           zone: nextZone,
@@ -8052,6 +8843,151 @@ app.patch(
         ...(savedAssignedArea ? { assignedArea: savedAssignedArea } : {}),
         ...(nextFinancialConfig ? { deliveryFinancialConfig: nextFinancialConfig } : {}),
       });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.delete(
+  '/api/admin/riders/:id',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid rider ID' });
+
+    try {
+      const existing = await db.select().from(riders).where(eq(riders.id, id)).limit(1);
+      if (existing.length === 0) return res.status(404).json({ error: 'Rider not found' });
+      const target = existing[0];
+
+      await db.transaction(async (tx) => {
+        const settingsRow = await getPlatformSettingsRow();
+        if (settingsRow) {
+          const merged = mergeDeliveryFinancialConfig(settingsRow.deliveryFinancialConfig);
+          if (merged.riderAssignedAreas && merged.riderAssignedAreas[target.uid]) {
+            const nextAreas = { ...merged.riderAssignedAreas };
+            delete nextAreas[target.uid];
+            const nextConfig = mergeDeliveryFinancialConfig({ ...merged, riderAssignedAreas: nextAreas });
+            await tx
+              .update(platformSettings)
+              .set({
+                deliveryFinancialConfig: nextConfig as unknown as Record<string, unknown>,
+                updatedAt: new Date(),
+              })
+              .where(eq(platformSettings.id, settingsRow.id));
+          }
+        }
+        await tx.delete(riders).where(eq(riders.id, id));
+      });
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'rider_deleted',
+        targetType: 'rider',
+        targetId: String(id),
+        details: JSON.stringify({ fullName: target.fullName, uid: target.uid }),
+      });
+
+      res.json({ deleted: true, id });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.patch(
+  '/api/admin/reviews/:id',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid review ID' });
+
+    const schema = z.object({
+      rating: z.number().int().min(1).max(5).optional(),
+      foodRating: z.number().int().min(1).max(5).optional(),
+      comment: z.string().max(600).optional(),
+      customerName: z.string().trim().min(1).max(120).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid review update payload' });
+
+    try {
+      const rows = await db.select().from(reviews).where(eq(reviews.id, id)).limit(1);
+      if (rows.length === 0) return res.status(404).json({ error: 'Review not found' });
+      const cur = rows[0];
+
+      const updated = await db
+        .update(reviews)
+        .set({
+          rating: parsed.data.rating ?? cur.rating,
+          foodRating: parsed.data.foodRating ?? cur.foodRating,
+          comment: parsed.data.comment ?? cur.comment,
+          customerName: parsed.data.customerName ?? cur.customerName,
+        })
+        .where(eq(reviews.id, id))
+        .returning();
+
+      const allRestReviews = await db
+        .select({ rating: reviews.rating })
+        .from(reviews)
+        .where(eq(reviews.restaurantId, cur.restaurantId));
+      const summary = buildUpdatedRestaurantRatingSummary(allRestReviews);
+      await db
+        .update(restaurants)
+        .set({ rating: summary.rating, reviewCount: summary.reviewCount, updatedAt: new Date() })
+        .where(eq(restaurants.id, cur.restaurantId));
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'review_updated',
+        targetType: 'review',
+        targetId: String(id),
+        details: JSON.stringify(parsed.data),
+      });
+
+      res.json({ review: updated[0], restaurantRating: summary });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.delete(
+  '/api/admin/reviews/:id',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid review ID' });
+
+    try {
+      const rows = await db.select().from(reviews).where(eq(reviews.id, id)).limit(1);
+      if (rows.length === 0) return res.status(404).json({ error: 'Review not found' });
+      const cur = rows[0];
+
+      await db.delete(reviews).where(eq(reviews.id, id));
+      const remaining = await db
+        .select({ rating: reviews.rating })
+        .from(reviews)
+        .where(eq(reviews.restaurantId, cur.restaurantId));
+      const summary = buildUpdatedRestaurantRatingSummary(remaining);
+      await db
+        .update(restaurants)
+        .set({ rating: summary.rating, reviewCount: summary.reviewCount, updatedAt: new Date() })
+        .where(eq(restaurants.id, cur.restaurantId));
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'review_deleted',
+        targetType: 'review',
+        targetId: String(id),
+        details: JSON.stringify({ restaurantId: cur.restaurantId, customerName: cur.customerName }),
+      });
+
+      res.json({ deleted: true, id, restaurantRating: summary });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

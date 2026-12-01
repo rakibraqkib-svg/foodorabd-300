@@ -33,6 +33,7 @@ import {
   Settings,
   Shield,
   Sliders,
+  Star,
   Store,
   Tag,
   Trash2,
@@ -60,6 +61,7 @@ import {
   buildDhakaZoneMapOverlays,
   buildRiderAssignedAreaOverlay,
   calculateSplitOrderFinancials,
+  canActorDeleteUserAccount,
   canActorModifyUserAccount,
   CUISINE_PRESET_OPTIONS,
   DEFAULT_DELIVERY_FINANCIAL_CONFIG,
@@ -99,6 +101,7 @@ import type {
   PayoutRecord,
   PlatformSettings,
   Restaurant,
+  ReviewItem,
   RiderRecord,
   RiderWalletLedgerEntry,
   StorefrontConfig,
@@ -110,6 +113,7 @@ interface AdminUserRow {
   uid: string;
   email: string;
   fullName: string;
+  phone?: string;
   role: string;
   status: string;
 }
@@ -138,6 +142,8 @@ interface ProductFormState {
   isAvailable: boolean;
   isVisibleOnStorefront: boolean;
   isPopular: boolean;
+  variations: Array<{ name: string; priceDelta: string }>;
+  addons: Array<{ name: string; price: string }>;
 }
 
 interface RestaurantFormState {
@@ -147,20 +153,99 @@ interface RestaurantFormState {
   cuisine: string;
   area: string;
   address: string;
+  phone: string;
+  email: string;
   lat: number;
   lng: number;
   description: string;
   logoUrl: string;
   coverUrl: string;
+  deliveryTimeMin: string;
   deliveryFee: string;
   minOrder: string;
+  priceTier: string;
   discountPct: string;
   openingHours: string;
   deliveryMode: 'platform' | 'restaurant' | 'third_party';
+  commissionType: 'percentage' | 'fixed';
   commissionRate: string;
+  fixedCommission: string;
   subscriptionPlan: 'free' | 'basic' | 'premium' | 'enterprise';
+  status: 'pending' | 'approved' | 'rejected' | 'suspended';
   isOpen: boolean;
   isSponsored: boolean;
+  isNew: boolean;
+}
+
+interface OrderEditFormState {
+  id: number;
+  orderNumber: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  deliveryAddress: string;
+  deliveryArea: string;
+  deliveryInstructions: string;
+  estimatedMinutes: string;
+  deliveryFee: string;
+  serviceFee: string;
+  discountAmount: string;
+  paymentMethod: string;
+  paymentStatus: 'pending' | 'paid' | 'failed' | 'refunded';
+  paymentSplitMode: 'online_food_cash_delivery' | 'full_online' | 'legacy_cod';
+  cashCollectionStatus: 'pending' | 'collected' | 'reversed';
+  note: string;
+}
+
+interface CouponFormState {
+  id: number;
+  code: string;
+  title: string;
+  type: 'percentage' | 'fixed' | 'free_delivery';
+  value: string;
+  minOrder: string;
+  maxDiscount: string;
+  usageLimit: string;
+  restaurantId: string;
+  isActive: boolean;
+}
+
+interface UserFormState {
+  id?: number;
+  uid?: string;
+  email: string;
+  fullName: string;
+  phone: string;
+  role: string;
+  status: 'active' | 'suspended';
+  password: string;
+}
+
+interface RiderFormState {
+  id?: number;
+  fullName: string;
+  phone: string;
+  email: string;
+  vehicleType: string;
+  zone: string;
+  nidNumber: string;
+  restaurantId: string;
+  status: 'pending' | 'approved' | 'suspended';
+  isAvailable: boolean;
+}
+
+interface ReviewFormState {
+  id: number;
+  customerName: string;
+  rating: string;
+  foodRating: string;
+  comment: string;
+}
+
+interface DeleteConfirmState {
+  kind: 'restaurant' | 'order' | 'user' | 'rider' | 'review' | 'coupon' | 'product';
+  id: number;
+  label: string;
 }
 
 interface GatewayFormState {
@@ -246,6 +331,7 @@ export function AdminDashboard({
   const [payouts, setPayouts] = useState<PayoutRecord[]>([]);
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [riders, setRiders] = useState<RiderRecord[]>([]);
+  const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [dhakaZoneCoverage, setDhakaZoneCoverage] = useState<DhakaZoneCoverageItem[]>([]);
   const [deliveryFinancialConfig, setDeliveryFinancialConfig] =
     useState<DeliveryFinancialConfig>(DEFAULT_DELIVERY_FINANCIAL_CONFIG);
@@ -391,12 +477,31 @@ export function AdminDashboard({
   const [savingRestaurant, setSavingRestaurant] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
-  // New coupon form
+  // New coupon form & edit modal
   const [code, setCode] = useState('');
   const [title, setTitle] = useState('');
   const [couponType, setCouponType] = useState<'percentage' | 'fixed' | 'free_delivery'>('fixed');
   const [value, setValue] = useState('100');
   const [minOrder, setMinOrder] = useState('350');
+  const [couponMaxDiscount, setCouponMaxDiscount] = useState('300');
+  const [couponUsageLimit, setCouponUsageLimit] = useState('1000');
+  const [couponRestId, setCouponRestId] = useState('');
+  const [couponModal, setCouponModal] = useState<CouponFormState | null>(null);
+  const [savingCoupon, setSavingCoupon] = useState(false);
+
+  // Full Admin Control Modals (Orders, Users, Riders, Reviews, Safe Delete)
+  const [orderEditModal, setOrderEditModal] = useState<OrderEditFormState | null>(null);
+  const [savingOrderEdit, setSavingOrderEdit] = useState(false);
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<string>('all');
+  const [userModal, setUserModal] = useState<UserFormState | null>(null);
+  const [savingUser, setSavingUser] = useState(false);
+  const [riderModal, setRiderModal] = useState<RiderFormState | null>(null);
+  const [savingRider, setSavingRider] = useState(false);
+  const [reviewModal, setReviewModal] = useState<ReviewFormState | null>(null);
+  const [savingReview, setSavingReview] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState | null>(null);
+  const [deletingEntity, setDeletingEntity] = useState(false);
 
   // Admin Live Rider Fleet Control state
   const [selectedRiderId, setSelectedRiderId] = useState<number | null>(null);
@@ -590,6 +695,7 @@ export function AdminDashboard({
         payouts: PayoutRecord[];
         coupons: Coupon[];
         riders: RiderRecord[];
+        reviews?: ReviewItem[];
         dhakaZoneCoverage?: DhakaZoneCoverageItem[];
         deliveryFinancialConfig?: DeliveryFinancialConfig | null;
         paymentTransactions?: PaymentTransactionRecord[];
@@ -631,6 +737,7 @@ export function AdminDashboard({
       setPayouts(res.payouts);
       setCoupons(res.coupons);
       setRiders(res.riders);
+      setReviews(res.reviews || []);
       setDhakaZoneCoverage(res.dhakaZoneCoverage || []);
       setPaymentTransactions(res.paymentTransactions || []);
       setRiderWalletLedger(res.riderWalletLedger || []);
@@ -1220,6 +1327,8 @@ export function AdminDashboard({
       isAvailable: true,
       isVisibleOnStorefront: true,
       isPopular: true,
+      variations: [{ name: 'Regular', priceDelta: '0' }],
+      addons: [],
     });
   };
 
@@ -1614,6 +1723,16 @@ export function AdminDashboard({
       isAvailable: item.isAvailable,
       isVisibleOnStorefront: item.isVisibleOnStorefront !== false,
       isPopular: item.isPopular,
+      variations:
+        Array.isArray(item.variationsJson) && item.variationsJson.length > 0
+          ? item.variationsJson.map((v) => ({
+              name: v.name,
+              priceDelta: String(v.priceDelta ?? 0),
+            }))
+          : [{ name: 'Regular', priceDelta: '0' }],
+      addons: Array.isArray(item.addonsJson)
+        ? item.addonsJson.map((a) => ({ name: a.name, price: String(a.price ?? 0) }))
+        : [],
     });
   };
 
@@ -1622,6 +1741,18 @@ export function AdminDashboard({
     if (!productModal) return;
     setSavingProduct(true);
     try {
+      const cleanVariations = productModal.variations
+        .map((v) => ({
+          name: v.name.trim(),
+          priceDelta: Math.round(Number(v.priceDelta) || 0),
+        }))
+        .filter((v) => v.name.length > 0);
+      const cleanAddons = productModal.addons
+        .map((a) => ({
+          name: a.name.trim(),
+          price: Math.max(0, Math.round(Number(a.price) || 0)),
+        }))
+        .filter((a) => a.name.length > 0);
       const payload = {
         restaurantId: Number(productModal.restaurantId),
         category: productModal.category.trim(),
@@ -1635,6 +1766,9 @@ export function AdminDashboard({
         isAvailable: productModal.isAvailable,
         isVisibleOnStorefront: productModal.isVisibleOnStorefront,
         isPopular: productModal.isPopular,
+        variationsJson:
+          cleanVariations.length > 0 ? cleanVariations : [{ name: 'Regular', priceDelta: 0 }],
+        addonsJson: cleanAddons,
       };
 
       if (productModal.id) {
@@ -1697,20 +1831,28 @@ export function AdminDashboard({
       cuisine: 'Bangladeshi',
       area: BANGLADESH_AREAS[0].name,
       address: '',
+      phone: '+8801710000000',
+      email: 'partner@foodora.bd',
       lat: BANGLADESH_AREAS[0].lat,
       lng: BANGLADESH_AREAS[0].lng,
       description: '',
       logoUrl: '',
       coverUrl: '',
+      deliveryTimeMin: '25',
       deliveryFee: '49',
       minOrder: '150',
+      priceTier: '৳৳',
       discountPct: '15',
       openingHours: '10:00 AM - 11:30 PM',
       deliveryMode: 'platform',
+      commissionType: 'percentage',
       commissionRate: '15.00',
+      fixedCommission: '0',
       subscriptionPlan: 'basic',
+      status: 'approved',
       isOpen: true,
       isSponsored: false,
+      isNew: true,
     });
   };
 
@@ -1723,20 +1865,28 @@ export function AdminDashboard({
       cuisine: r.cuisine,
       area: r.area,
       address: r.address,
+      phone: r.phone || '+8801710000000',
+      email: r.email || 'partner@foodora.bd',
       lat: Number(r.lat) || BANGLADESH_AREAS[0].lat,
       lng: Number(r.lng) || BANGLADESH_AREAS[0].lng,
       description: r.description,
       logoUrl: r.logoUrl || '',
       coverUrl: r.coverUrl,
+      deliveryTimeMin: String(r.deliveryTimeMin || 25),
       deliveryFee: String(r.deliveryFee),
       minOrder: String(r.minOrder),
+      priceTier: r.priceTier || '৳৳',
       discountPct: String(r.discountPct),
       openingHours: r.openingHours,
       deliveryMode: r.deliveryMode,
+      commissionType: r.commissionType || 'percentage',
       commissionRate: r.commissionRate,
+      fixedCommission: String(r.fixedCommission || 0),
       subscriptionPlan: r.subscriptionPlan,
+      status: r.status,
       isOpen: r.isOpen,
       isSponsored: r.isSponsored,
+      isNew: r.isNew,
     });
   };
 
@@ -1752,20 +1902,28 @@ export function AdminDashboard({
         cuisine: restaurantModal.cuisine.trim(),
         area: restaurantModal.area.trim(),
         address: restaurantModal.address.trim(),
+        phone: restaurantModal.phone.trim() || '+8801710000000',
+        email: restaurantModal.email.trim() || 'partner@foodora.bd',
         lat: restaurantModal.lat,
         lng: restaurantModal.lng,
         description: restaurantModal.description.trim(),
         logoUrl: restaurantModal.logoUrl.trim(),
         coverUrl: restaurantModal.coverUrl.trim(),
+        deliveryTimeMin: Math.max(5, Math.round(Number(restaurantModal.deliveryTimeMin) || 25)),
         deliveryFee: Number(restaurantModal.deliveryFee) || 0,
         minOrder: Number(restaurantModal.minOrder) || 0,
+        priceTier: restaurantModal.priceTier.trim() || '৳৳',
         discountPct: Number(restaurantModal.discountPct) || 0,
         openingHours: restaurantModal.openingHours.trim(),
         deliveryMode: restaurantModal.deliveryMode,
+        commissionType: restaurantModal.commissionType,
         commissionRate: restaurantModal.commissionRate.trim(),
+        fixedCommission: Math.max(0, Math.round(Number(restaurantModal.fixedCommission) || 0)),
         subscriptionPlan: restaurantModal.subscriptionPlan,
+        status: restaurantModal.status,
         isOpen: restaurantModal.isOpen,
         isSponsored: restaurantModal.isSponsored,
+        isNew: restaurantModal.isNew,
       };
       if (restaurantModal.id) {
         await apiFetch(`/api/admin/restaurants/${restaurantModal.id}`, {
@@ -1798,6 +1956,7 @@ export function AdminDashboard({
       subscriptionPlan: 'free' | 'basic' | 'premium' | 'enterprise';
       isSponsored: boolean;
       isOpen: boolean;
+      discountPct: number;
     }>
   ) => {
     await apiFetch(`/api/admin/restaurants/${id}`, {
@@ -1820,6 +1979,76 @@ export function AdminDashboard({
     emitLocalRealtimeSignal('order:updated', { orderId, status: patch.status });
     setFeedback(`Order #${orderId} updated.`);
     await loadAdmin(true);
+  };
+
+  const openEditOrderModal = (o: OrderRecord) => {
+    setErrorMsg(null);
+    setOrderEditModal({
+      id: o.id,
+      orderNumber: o.orderNumber,
+      customerName: o.customerName,
+      customerPhone: o.customerPhone,
+      customerEmail: o.customerEmail || '',
+      deliveryAddress: o.deliveryAddress,
+      deliveryArea: o.deliveryArea,
+      deliveryInstructions: o.deliveryInstructions || '',
+      estimatedMinutes: String(o.estimatedMinutes || 25),
+      deliveryFee: String(o.deliveryFee ?? 0),
+      serviceFee: String(o.serviceFee ?? 0),
+      discountAmount: String(o.discountAmount ?? 0),
+      paymentMethod: o.paymentMethod,
+      paymentStatus: o.paymentStatus,
+      paymentSplitMode:
+        o.paymentSplitMode === 'full_online' || o.paymentSplitMode === 'legacy_cod'
+          ? o.paymentSplitMode
+          : 'online_food_cash_delivery',
+      cashCollectionStatus:
+        o.cashCollectionStatus === 'collected' || o.cashCollectionStatus === 'reversed'
+          ? o.cashCollectionStatus
+          : 'pending',
+      note: '',
+    });
+  };
+
+  const handleSaveOrderEditModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orderEditModal) return;
+    setSavingOrderEdit(true);
+    setErrorMsg(null);
+    try {
+      await apiFetch(`/api/admin/orders/${orderEditModal.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          customerName: orderEditModal.customerName.trim(),
+          customerPhone: orderEditModal.customerPhone.trim(),
+          customerEmail: orderEditModal.customerEmail.trim(),
+          deliveryAddress: orderEditModal.deliveryAddress.trim(),
+          deliveryArea: orderEditModal.deliveryArea.trim(),
+          deliveryInstructions: orderEditModal.deliveryInstructions.trim(),
+          estimatedMinutes: Math.max(5, Math.round(Number(orderEditModal.estimatedMinutes) || 25)),
+          deliveryFee: Math.max(0, Math.round(Number(orderEditModal.deliveryFee) || 0)),
+          serviceFee: Math.max(0, Math.round(Number(orderEditModal.serviceFee) || 0)),
+          discountAmount: Math.max(0, Math.round(Number(orderEditModal.discountAmount) || 0)),
+          paymentMethod: orderEditModal.paymentMethod,
+          paymentStatus: orderEditModal.paymentStatus,
+          paymentSplitMode: orderEditModal.paymentSplitMode,
+          cashCollectionStatus: orderEditModal.cashCollectionStatus,
+          note: orderEditModal.note.trim() || undefined,
+        }),
+      });
+      emitLocalRealtimeSignal('order:updated', { orderId: orderEditModal.id });
+      setFeedback(
+        lang === 'bn'
+          ? `অর্ডার ${orderEditModal.orderNumber} সফলভাবে আপডেট হয়েছে।`
+          : `Order ${orderEditModal.orderNumber} details updated.`
+      );
+      setOrderEditModal(null);
+      await loadAdmin(true);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to update order');
+    } finally {
+      setSavingOrderEdit(false);
+    }
   };
 
   const handleRefundOrder = async (orderId: number) => {
@@ -1847,21 +2076,79 @@ export function AdminDashboard({
   const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!code.trim() || !title.trim()) return;
-    await apiFetch('/api/admin/coupons', {
-      method: 'POST',
-      body: JSON.stringify({
-        code: code.trim().toUpperCase(),
-        title: title.trim(),
-        type: couponType,
-        value: Number(value) || 0,
-        minOrder: Number(minOrder) || 0,
-        maxDiscount: 300,
-      }),
+    setErrorMsg(null);
+    try {
+      await apiFetch('/api/admin/coupons', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: code.trim().toUpperCase(),
+          title: title.trim(),
+          type: couponType,
+          value: Number(value) || 0,
+          minOrder: Number(minOrder) || 0,
+          maxDiscount: Number(couponMaxDiscount) || 300,
+          usageLimit: Math.max(1, Number(couponUsageLimit) || 1000),
+          restaurantId: couponRestId ? Number(couponRestId) : null,
+        }),
+      });
+      setCode('');
+      setTitle('');
+      setCouponRestId('');
+      setFeedback(lang === 'bn' ? 'নতুন কুপন প্রকাশিত হয়েছে।' : 'Promo coupon published.');
+      await loadAdmin();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to create coupon');
+    }
+  };
+
+  const openEditCouponModal = (c: Coupon) => {
+    setErrorMsg(null);
+    setCouponModal({
+      id: c.id,
+      code: c.code,
+      title: c.title,
+      type: c.type,
+      value: String(c.value ?? 0),
+      minOrder: String(c.minOrder ?? 0),
+      maxDiscount: String(c.maxDiscount ?? 300),
+      usageLimit: String(c.usageLimit ?? 1000),
+      restaurantId: c.restaurantId ? String(c.restaurantId) : '',
+      isActive: c.isActive,
     });
-    setCode('');
-    setTitle('');
-    setFeedback(lang === 'bn' ? 'নতুন কুপন প্রকাশিত হয়েছে।' : 'Promo coupon published.');
-    await loadAdmin();
+  };
+
+  const handleSaveCouponModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!couponModal) return;
+    setSavingCoupon(true);
+    setErrorMsg(null);
+    try {
+      await apiFetch(`/api/admin/coupons/${couponModal.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          code: couponModal.code.trim().toUpperCase(),
+          title: couponModal.title.trim(),
+          type: couponModal.type,
+          value: Math.max(0, Number(couponModal.value) || 0),
+          minOrder: Math.max(0, Number(couponModal.minOrder) || 0),
+          maxDiscount: Math.max(0, Number(couponModal.maxDiscount) || 0),
+          usageLimit: Math.max(1, Number(couponModal.usageLimit) || 1000),
+          restaurantId: couponModal.restaurantId ? Number(couponModal.restaurantId) : null,
+          isActive: couponModal.isActive,
+        }),
+      });
+      setFeedback(
+        lang === 'bn'
+          ? `কুপন "${couponModal.code.toUpperCase()}" আপডেট হয়েছে।`
+          : `Updated coupon "${couponModal.code.toUpperCase()}".`
+      );
+      setCouponModal(null);
+      await loadAdmin();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save coupon');
+    } finally {
+      setSavingCoupon(false);
+    }
   };
 
   const handleToggleCoupon = async (c: Coupon) => {
@@ -1906,6 +2193,219 @@ export function AdminDashboard({
       await loadAdmin();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to update user');
+    }
+  };
+
+  const openCreateUserModal = () => {
+    setErrorMsg(null);
+    setUserModal({
+      email: '',
+      fullName: '',
+      phone: '',
+      role: 'customer',
+      status: 'active',
+      password: '',
+    });
+  };
+
+  const openEditUserModal = (u: AdminUserRow) => {
+    setErrorMsg(null);
+    setUserModal({
+      id: u.id,
+      uid: u.uid,
+      email: u.email,
+      fullName: u.fullName,
+      phone: u.phone || '',
+      role: u.role,
+      status: u.status === 'suspended' ? 'suspended' : 'active',
+      password: '',
+    });
+  };
+
+  const handleSaveUserModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userModal) return;
+    setSavingUser(true);
+    setErrorMsg(null);
+    try {
+      if (userModal.id) {
+        await apiFetch(`/api/admin/users/${userModal.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            fullName: userModal.fullName.trim(),
+            phone: userModal.phone.trim(),
+            email: userModal.email.trim().toLowerCase(),
+            role: userModal.role,
+            status: userModal.status,
+            ...(userModal.password.trim().length >= 6
+              ? { newPassword: userModal.password.trim() }
+              : {}),
+          }),
+        });
+        setFeedback(`Updated user ${userModal.email}.`);
+      } else {
+        await apiFetch('/api/admin/users', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: userModal.email.trim().toLowerCase(),
+            fullName: userModal.fullName.trim(),
+            phone: userModal.phone.trim(),
+            role: userModal.role,
+            status: userModal.status,
+            ...(userModal.password.trim().length >= 6
+              ? { password: userModal.password.trim() }
+              : {}),
+          }),
+        });
+        setFeedback(`Created user ${userModal.email}.`);
+      }
+      setUserModal(null);
+      await loadAdmin();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save user');
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const openCreateRiderModal = () => {
+    setErrorMsg(null);
+    setRiderModal({
+      fullName: '',
+      phone: '',
+      email: '',
+      vehicleType: 'Motorbike',
+      zone: DHAKA_ZONE_PRESETS[0]?.label || 'Gulshan / Banani',
+      nidNumber: '',
+      restaurantId: '',
+      status: 'approved',
+      isAvailable: true,
+    });
+  };
+
+  const openEditRiderModal = (r: RiderRecord) => {
+    setErrorMsg(null);
+    setRiderModal({
+      id: r.id,
+      fullName: r.fullName,
+      phone: r.phone,
+      email: r.email,
+      vehicleType: r.vehicleType,
+      zone: r.zone,
+      nidNumber: r.nidNumber || '',
+      restaurantId: r.restaurantId ? String(r.restaurantId) : '',
+      status:
+        r.status === 'pending' || r.status === 'suspended' ? r.status : 'approved',
+      isAvailable: r.isAvailable,
+    });
+  };
+
+  const handleSaveRiderModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!riderModal) return;
+    setSavingRider(true);
+    setErrorMsg(null);
+    try {
+      const payload = {
+        fullName: riderModal.fullName.trim(),
+        phone: riderModal.phone.trim(),
+        email: riderModal.email.trim().toLowerCase(),
+        vehicleType: riderModal.vehicleType.trim() || 'Motorbike',
+        zone: riderModal.zone.trim() || 'Gulshan / Banani',
+        nidNumber: riderModal.nidNumber.trim(),
+        restaurantId: riderModal.restaurantId ? Number(riderModal.restaurantId) : null,
+        status: riderModal.status,
+        isAvailable: riderModal.isAvailable,
+      };
+      if (riderModal.id) {
+        await apiFetch(`/api/admin/riders/${riderModal.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        setFeedback(`Updated rider ${payload.fullName}.`);
+      } else {
+        await apiFetch('/api/admin/riders', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setFeedback(`Added rider ${payload.fullName}.`);
+      }
+      setRiderModal(null);
+      await loadAdmin();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save rider');
+    } finally {
+      setSavingRider(false);
+    }
+  };
+
+  const openEditReviewModal = (rev: ReviewItem) => {
+    setErrorMsg(null);
+    setReviewModal({
+      id: rev.id,
+      customerName: rev.customerName,
+      rating: String(rev.rating),
+      foodRating: String(rev.foodRating),
+      comment: rev.comment || '',
+    });
+  };
+
+  const handleSaveReviewModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewModal) return;
+    setSavingReview(true);
+    setErrorMsg(null);
+    try {
+      await apiFetch(`/api/admin/reviews/${reviewModal.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          customerName: reviewModal.customerName.trim(),
+          rating: Math.max(1, Math.min(5, Math.round(Number(reviewModal.rating) || 5))),
+          foodRating: Math.max(1, Math.min(5, Math.round(Number(reviewModal.foodRating) || 5))),
+          comment: reviewModal.comment.trim(),
+        }),
+      });
+      setFeedback(lang === 'bn' ? 'রিভিউ আপডেট ও রেটিং রিক্যালকুলেট হয়েছে।' : 'Review updated and restaurant rating recalculated.');
+      setReviewModal(null);
+      await loadAdmin();
+      await onRestaurantsMutated();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to update review');
+    } finally {
+      setSavingReview(false);
+    }
+  };
+
+  const executeConfirmDelete = async () => {
+    if (!deleteConfirm) return;
+    setDeletingEntity(true);
+    setErrorMsg(null);
+    try {
+      if (deleteConfirm.kind === 'restaurant') {
+        await apiFetch(`/api/admin/restaurants/${deleteConfirm.id}`, { method: 'DELETE' });
+        await onRestaurantsMutated();
+      } else if (deleteConfirm.kind === 'order') {
+        await apiFetch(`/api/admin/orders/${deleteConfirm.id}`, { method: 'DELETE' });
+      } else if (deleteConfirm.kind === 'user') {
+        await apiFetch(`/api/admin/users/${deleteConfirm.id}`, { method: 'DELETE' });
+      } else if (deleteConfirm.kind === 'rider') {
+        await apiFetch(`/api/admin/riders/${deleteConfirm.id}`, { method: 'DELETE' });
+      } else if (deleteConfirm.kind === 'review') {
+        await apiFetch(`/api/admin/reviews/${deleteConfirm.id}`, { method: 'DELETE' });
+        await onRestaurantsMutated();
+      } else if (deleteConfirm.kind === 'coupon') {
+        await apiFetch(`/api/admin/coupons/${deleteConfirm.id}`, { method: 'DELETE' });
+      } else if (deleteConfirm.kind === 'product') {
+        await apiFetch(`/api/admin/products/${deleteConfirm.id}`, { method: 'DELETE' });
+        await onRestaurantsMutated();
+      }
+      setFeedback(`Deleted ${deleteConfirm.kind}: ${deleteConfirm.label}.`);
+      setDeleteConfirm(null);
+      await loadAdmin();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Delete failed');
+    } finally {
+      setDeletingEntity(false);
     }
   };
 
@@ -2234,7 +2734,7 @@ export function AdminDashboard({
             icon: MessageSquare,
           },
           { id: 'finance' as const, labelBn: 'কমিশন ও পেআউট', labelEn: 'Ledger & Pricing', icon: Wallet },
-          { id: 'coupons' as const, labelBn: 'কুপন ম্যানেজমেন্ট', labelEn: 'Coupons', icon: Tag },
+          { id: 'coupons' as const, labelBn: 'অফার ও কুপন', labelEn: 'Offers & Coupons', icon: Tag },
           {
             id: 'users' as const,
             labelBn: `ইউজার ও রাইডার (${riders.filter((r) => r.status === 'pending').length} অপেক্ষমাণ)`,
@@ -4173,6 +4673,22 @@ export function AdminDashboard({
                       className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
                     />
                   </div>
+                  <div>
+                    <label className="block font-semibold text-neutral-700 mb-1">Hero Trust Badge (EN)</label>
+                    <input
+                      value={storefrontForm.heroTrustEn}
+                      onChange={(e) => setStorefrontForm({ ...storefrontForm, heroTrustEn: e.target.value })}
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-neutral-700 mb-1">Hero Trust Badge (বাংলা)</label>
+                    <input
+                      value={storefrontForm.heroTrustBn}
+                      onChange={(e) => setStorefrontForm({ ...storefrontForm, heroTrustBn: e.target.value })}
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
+                    />
+                  </div>
                   <div className="sm:col-span-2">
                     <label className="block font-semibold text-neutral-700 mb-1">Hero Banner Image</label>
                     <div className="flex flex-wrap items-center gap-2">
@@ -4251,6 +4767,16 @@ export function AdminDashboard({
                     />
                   </div>
                   <div>
+                    <label className="block font-semibold text-neutral-700 mb-1">Sidebar Promo Text (বাংলা)</label>
+                    <input
+                      value={storefrontForm.promoDescBn}
+                      onChange={(e) =>
+                        setStorefrontForm({ ...storefrontForm, promoDescBn: e.target.value })
+                      }
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
+                    />
+                  </div>
+                  <div>
                     <label className="block font-semibold text-neutral-700 mb-1">Restaurants Heading (EN)</label>
                     <input
                       value={storefrontForm.restaurantsHeadingEn}
@@ -4261,11 +4787,31 @@ export function AdminDashboard({
                     />
                   </div>
                   <div>
+                    <label className="block font-semibold text-neutral-700 mb-1">Restaurants Heading (বাংলা)</label>
+                    <input
+                      value={storefrontForm.restaurantsHeadingBn}
+                      onChange={(e) =>
+                        setStorefrontForm({ ...storefrontForm, restaurantsHeadingBn: e.target.value })
+                      }
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
+                    />
+                  </div>
+                  <div>
                     <label className="block font-semibold text-neutral-700 mb-1">Daily Deals Heading (EN)</label>
                     <input
                       value={storefrontForm.dailyDealsTitleEn}
                       onChange={(e) =>
                         setStorefrontForm({ ...storefrontForm, dailyDealsTitleEn: e.target.value })
+                      }
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-neutral-700 mb-1">Daily Deals Heading (বাংলা)</label>
+                    <input
+                      value={storefrontForm.dailyDealsTitleBn}
+                      onChange={(e) =>
+                        setStorefrontForm({ ...storefrontForm, dailyDealsTitleBn: e.target.value })
                       }
                       className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
                     />
@@ -4286,6 +4832,26 @@ export function AdminDashboard({
                       value={storefrontForm.footerZonesLine2}
                       onChange={(e) =>
                         setStorefrontForm({ ...storefrontForm, footerZonesLine2: e.target.value })
+                      }
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-neutral-700 mb-1">Footer Description (EN)</label>
+                    <input
+                      value={storefrontForm.footerDescEn}
+                      onChange={(e) =>
+                        setStorefrontForm({ ...storefrontForm, footerDescEn: e.target.value })
+                      }
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-neutral-700 mb-1">Footer Description (বাংলা)</label>
+                    <input
+                      value={storefrontForm.footerDescBn}
+                      onChange={(e) =>
+                        setStorefrontForm({ ...storefrontForm, footerDescBn: e.target.value })
                       }
                       className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
                     />
@@ -4923,6 +5489,11 @@ export function AdminDashboard({
                         >
                           {rest.status}
                         </span>
+                        {rest.discountPct > 0 && (
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-400 text-[#1F2937]">
+                            🏷️ {rest.discountPct}% OFF
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-neutral-500">
                         {rest.area} · {rest.cuisine} · Fee ৳{rest.deliveryFee} · Min ৳{rest.minOrder} · Mode:{' '}
@@ -4951,6 +5522,28 @@ export function AdminDashboard({
                       <Pencil className="w-3 h-3" />
                       <span>Edit</span>
                     </button>
+
+                  <label className="inline-flex items-center gap-1 text-neutral-700 font-semibold">
+                    <span>Offer %</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={90}
+                      key={`offer-${rest.id}-${rest.discountPct}`}
+                      defaultValue={rest.discountPct}
+                      aria-label={`Offer % for ${rest.name}`}
+                      onBlur={(e) => {
+                        const nextPct = Math.max(
+                          0,
+                          Math.min(90, Math.round(Number(e.target.value) || 0))
+                        );
+                        if (nextPct !== rest.discountPct) {
+                          handleUpdateRestaurant(rest.id, { discountPct: nextPct });
+                        }
+                      }}
+                      className="w-14 px-2 py-1 border border-amber-300 bg-amber-50/70 rounded text-center tabular-nums font-bold text-[#2E3138]"
+                    />
+                  </label>
 
                   <label className="inline-flex items-center gap-1 text-neutral-600">
                     <span>Comm %</span>
@@ -4994,6 +5587,18 @@ export function AdminDashboard({
                     {rest.isSponsored ? 'Sponsored' : 'Sponsor'}
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateRestaurant(rest.id, { isOpen: !rest.isOpen })}
+                    className={`px-2.5 py-1 rounded border font-semibold ${
+                      rest.isOpen
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border-neutral-200 bg-neutral-100 text-neutral-600'
+                    }`}
+                  >
+                    {rest.isOpen ? 'Open' : 'Closed'}
+                  </button>
+
                   {rest.status !== 'approved' ? (
                     <button
                       type="button"
@@ -5011,10 +5616,96 @@ export function AdminDashboard({
                       {lang === 'bn' ? 'স্থগিত করুন' : 'Suspend'}
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteConfirm({ kind: 'restaurant', id: rest.id, label: rest.name })
+                    }
+                    aria-label={`Delete restaurant ${rest.name}`}
+                    className="p-1.5 rounded-lg border border-red-200 text-red-500 hover:text-red-700 hover:bg-red-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
               );
             })}
+          </div>
+
+          {/* Customer Reviews Moderation & Control */}
+          <div className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-sm text-[#2E3138] flex items-center gap-2">
+                  <Star className="w-4 h-4 text-[#E21B70]" />
+                  <span>
+                    {lang === 'bn'
+                      ? `কাস্টমার রিভিউ ও রেটিং কন্ট্রোল (${reviews.length})`
+                      : `Customer Reviews & Rating Moderation (${reviews.length})`}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  {lang === 'bn'
+                    ? 'রিভিউ এডিট বা ডিলিট করলে সংশ্লিষ্ট রেস্টুরেন্টের গড় রেটিং স্বয়ংক্রিয়ভাবে আপডেট হবে।'
+                    : 'Edit or delete customer reviews; parent restaurant rating & review counts recalculate automatically.'}
+                </p>
+              </div>
+            </div>
+            {reviews.length === 0 ? (
+              <p className="text-xs text-neutral-500">
+                {lang === 'bn' ? 'এখনো কোনো রিভিউ পাওয়া যায়নি।' : 'No customer reviews submitted yet.'}
+              </p>
+            ) : (
+              <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                {reviews.map((rev) => (
+                  <div
+                    key={rev.id}
+                    className="rounded-xl border border-neutral-200 p-3 flex flex-wrap items-start justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-[#2E3138]">{rev.customerName}</span>
+                        <span className="px-2 py-0.5 rounded bg-[#FFF0F6] text-[#E21B70] font-bold">
+                          ★ {rev.rating}/5 (Food {rev.foodRating}/5)
+                        </span>
+                        <span className="text-neutral-500">
+                          {restaurantNameMap.get(rev.restaurantId) || `Restaurant #${rev.restaurantId}`}
+                        </span>
+                      </div>
+                      <p className="text-neutral-700 leading-relaxed">
+                        {rev.comment || (lang === 'bn' ? 'কোনো মন্তব্য নেই' : 'No written comment')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditReviewModal(rev)}
+                        aria-label={`Edit review by ${rev.customerName}`}
+                        className="px-2.5 py-1 rounded-lg border border-neutral-200 hover:border-[#E21B70] font-semibold inline-flex items-center gap-1"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteConfirm({
+                            kind: 'review',
+                            id: rev.id,
+                            label: `${rev.customerName} (${rev.rating}★)`,
+                          })
+                        }
+                        aria-label={`Delete review by ${rev.customerName}`}
+                        className="p-1.5 rounded-lg border border-red-200 text-red-500 hover:text-red-700 hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       ) : tab === 'orders' ? (
@@ -5173,16 +5864,37 @@ export function AdminDashboard({
                             ? 'বার-এ পিন করুন'
                             : 'Pin to Storefront'}
                         </button>
-                        {onTrackOrder && (
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => onTrackOrder(o.id)}
-                            className="px-2.5 py-1 rounded-lg bg-[#2E3138] hover:bg-black text-white font-semibold inline-flex items-center gap-1"
+                            onClick={() => openEditOrderModal(o)}
+                            aria-label={`Edit order ${o.orderNumber}`}
+                            className="px-2.5 py-1 rounded-lg border border-neutral-200 bg-white hover:border-[#E21B70] text-[#2E3138] font-semibold inline-flex items-center gap-1"
                           >
-                            <LocateFixed className="w-3 h-3" />
-                            <span>{lang === 'bn' ? 'লাইভ ট্র্যাক' : 'Track Live'}</span>
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
                           </button>
-                        )}
+                          {onTrackOrder && (
+                            <button
+                              type="button"
+                              onClick={() => onTrackOrder(o.id)}
+                              className="px-2.5 py-1 rounded-lg bg-[#2E3138] hover:bg-black text-white font-semibold inline-flex items-center gap-1"
+                            >
+                              <LocateFixed className="w-3 h-3" />
+                              <span>{lang === 'bn' ? 'লাইভ ট্র্যাক' : 'Track Live'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteConfirm({ kind: 'order', id: o.id, label: o.orderNumber })
+                            }
+                            aria-label={`Delete order ${o.orderNumber}`}
+                            className="p-1.5 rounded-lg border border-red-200 text-red-500 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -5294,6 +6006,15 @@ export function AdminDashboard({
                     </td>
                     <td className="py-2.5 text-right font-semibold">{formatBdt(o.totalAmount, lang)}</td>
                     <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => openEditOrderModal(o)}
+                        aria-label={`Edit order ${o.orderNumber}`}
+                        className="px-2 py-1 rounded border border-neutral-200 text-[#2E3138] font-semibold hover:border-[#E21B70] inline-flex items-center gap-1"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
                       {onTrackOrder && (
                         <button
                           type="button"
@@ -5312,6 +6033,16 @@ export function AdminDashboard({
                           {lang === 'bn' ? 'রিফান্ড ও রিভার্স' : 'Cancel & Refund'}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteConfirm({ kind: 'order', id: o.id, label: o.orderNumber })
+                        }
+                        aria-label={`Delete order ${o.orderNumber}`}
+                        className="p-1.5 rounded border border-red-200 text-red-500 hover:bg-red-50 hover:text-red-700 align-middle"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -5924,7 +6655,7 @@ export function AdminDashboard({
             className="lg:col-span-5 bg-white rounded-2xl border border-neutral-200 p-5 space-y-3 h-fit"
           >
             <h2 className="font-bold text-sm text-[#2E3138]">
-              {lang === 'bn' ? 'নতুন প্রোমো কুপন তৈরি করুন' : 'Create Marketplace Coupon'}
+              {lang === 'bn' ? 'নতুন অফার ও প্রোমো কুপন তৈরি করুন' : 'Create Offer / Promo Coupon'}
             </h2>
             <div className="grid grid-cols-2 gap-3">
               <input
@@ -5961,23 +6692,52 @@ export function AdminDashboard({
               />
               <input
                 type="number"
-                placeholder="Min Order"
+                placeholder="Min Order (৳)"
                 value={minOrder}
                 onChange={(e) => setMinOrder(e.target.value)}
                 className="px-3 py-2 text-sm border border-neutral-200 rounded-lg"
               />
+              <input
+                type="number"
+                placeholder="Max Discount (৳)"
+                value={couponMaxDiscount}
+                onChange={(e) => setCouponMaxDiscount(e.target.value)}
+                className="px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+              />
+              <input
+                type="number"
+                placeholder="Usage Limit"
+                value={couponUsageLimit}
+                onChange={(e) => setCouponUsageLimit(e.target.value)}
+                className="px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+              />
             </div>
+            <select
+              value={couponRestId}
+              onChange={(e) => setCouponRestId(e.target.value)}
+              aria-label="Coupon restaurant scope"
+              className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+            >
+              <option value="">All Restaurants (Platform-wide)</option>
+              {restaurants.map((r) => (
+                <option key={r.id} value={String(r.id)}>
+                  Only: {r.name}
+                </option>
+              ))}
+            </select>
             <button
               type="submit"
               className="w-full py-2.5 rounded-xl bg-[#E21B70] text-white text-xs font-semibold"
             >
-              {lang === 'bn' ? 'কুপন প্রকাশ করুন' : 'Publish Coupon'}
+              {lang === 'bn' ? 'অফার / কুপন প্রকাশ করুন' : 'Publish Offer / Coupon'}
             </button>
           </form>
 
           <div className="lg:col-span-7 bg-white rounded-2xl border border-neutral-200 p-5 space-y-2.5">
             <h3 className="font-bold text-sm text-[#2E3138]">
-              Marketplace Coupons ({coupons.length})
+              {lang === 'bn'
+                ? `সকল অফার ও কুপন (${coupons.length})`
+                : `Marketplace & Restaurant Offers (${coupons.length})`}
             </h3>
             {coupons.map((c) => (
               <div
@@ -5987,10 +6747,23 @@ export function AdminDashboard({
                 <div>
                   <span className="font-mono-nums font-bold text-[#E21B70]">{c.code}</span> — {c.title}
                   <p className="text-[11px] text-neutral-400 tabular-nums">
-                    Type: {c.type} · Value: {c.value} · Min ৳{c.minOrder}
+                    Type: {c.type} · Value: {c.value} · Min ৳{c.minOrder} · Max ৳{c.maxDiscount ?? 300}
+                    {typeof c.usedCount === 'number' ? ` · Used ${c.usedCount}/${c.usageLimit ?? 1000}` : ''}
+                    {c.restaurantId
+                      ? ` · ${restaurantNameMap.get(c.restaurantId) || `Rest #${c.restaurantId}`}`
+                      : ''}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEditCouponModal(c)}
+                    aria-label={`Edit coupon ${c.code}`}
+                    className="px-2.5 py-1 rounded-lg border border-neutral-200 hover:border-[#E21B70] font-semibold inline-flex items-center gap-1"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>Edit</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleToggleCoupon(c)}
@@ -6004,7 +6777,7 @@ export function AdminDashboard({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDeleteCoupon(c.id)}
+                    onClick={() => setDeleteConfirm({ kind: 'coupon', id: c.id, label: c.code })}
                     aria-label={`Delete coupon ${c.code}`}
                     className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50"
                   >
@@ -6495,13 +7268,62 @@ export function AdminDashboard({
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-3">
-              <h2 className="font-bold text-sm text-[#2E3138]">Platform Users & Roles ({users.length})</h2>
-              {users.map((u) => {
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-bold text-sm text-[#2E3138]">Platform Users & Roles ({users.length})</h2>
+                <button
+                  type="button"
+                  onClick={openCreateUserModal}
+                  className="px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'নতুন ইউজার' : 'Add User'}</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <input
+                  type="text"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder={lang === 'bn' ? 'নাম বা ইমেইল খুঁজুন...' : 'Search name or email...'}
+                  className="px-2.5 py-1.5 border border-neutral-200 rounded-lg"
+                />
+                <select
+                  value={userRoleFilter}
+                  onChange={(e) => setUserRoleFilter(e.target.value)}
+                  aria-label="Filter users by role"
+                  className="px-2.5 py-1.5 border border-neutral-200 rounded-lg bg-white font-semibold"
+                >
+                  <option value="all">All Roles</option>
+                  <option value="customer">customer</option>
+                  <option value="restaurant_owner">restaurant_owner</option>
+                  <option value="rider">rider</option>
+                  <option value="admin">admin</option>
+                  <option value="super_admin">super_admin</option>
+                </select>
+              </div>
+              {users
+                .filter((u) => {
+                  const roleOk = userRoleFilter === 'all' || u.role === userRoleFilter;
+                  const q = userSearch.trim().toLowerCase();
+                  const qOk =
+                    !q ||
+                    u.fullName.toLowerCase().includes(q) ||
+                    u.email.toLowerCase().includes(q);
+                  return roleOk && qOk;
+                })
+                .map((u) => {
                 const isPrimaryOwner = isProtectedSuperAdminEmail(u.email);
                 const canManagePrivileged = currentUser.role === 'super_admin';
                 const rowLocked =
                   isPrimaryOwner ||
                   (!canManagePrivileged && (u.role === 'super_admin' || u.role === 'admin'));
+                const deleteCheck = canActorDeleteUserAccount({
+                  actorUid: currentUser.uid,
+                  actorRole: currentUser.role,
+                  targetUid: u.uid,
+                  targetEmail: u.email,
+                  targetRole: u.role,
+                });
                 return (
                   <div
                     key={u.id}
@@ -6516,9 +7338,12 @@ export function AdminDashboard({
                           </span>
                         )}
                       </div>
-                      <p className="text-neutral-500">{u.email}</p>
+                      <p className="text-neutral-500">
+                        {u.email}
+                        {u.phone ? ` · ${u.phone}` : ''}
+                      </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <select
                         value={u.role}
                         disabled={rowLocked}
@@ -6537,6 +7362,16 @@ export function AdminDashboard({
                       </select>
                       <button
                         type="button"
+                        disabled={rowLocked}
+                        onClick={() => openEditUserModal(u)}
+                        aria-label={`Edit user ${u.email}`}
+                        className="px-2 py-1 rounded border border-neutral-200 hover:border-[#E21B70] font-semibold inline-flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
                         disabled={isPrimaryOwner || currentUser.uid === u.uid || rowLocked}
                         onClick={() =>
                           handleUpdateUser(u, { status: u.status === 'suspended' ? 'active' : 'suspended' })
@@ -6549,6 +7384,18 @@ export function AdminDashboard({
                       >
                         {u.status === 'suspended' ? 'Activate' : 'Suspend'}
                       </button>
+                      {deleteCheck.allowed && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteConfirm({ kind: 'user', id: u.id, label: u.email })
+                          }
+                          aria-label={`Delete user ${u.email}`}
+                          className="p-1.5 rounded border border-red-200 text-red-500 hover:bg-red-50 hover:text-red-700"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -6572,14 +7419,24 @@ export function AdminDashboard({
                       : 'Select any rider below or tap a pin, then click anywhere on the Bangladesh map to update their live GPS location.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => loadAdmin()}
-                  className="px-3 py-1.5 rounded-lg border border-neutral-200 hover:border-[#E21B70] text-xs font-semibold text-neutral-700 inline-flex items-center gap-1.5"
-                >
-                  <RefreshCw className="w-3.5 h-3.5 text-[#E21B70]" />
-                  <span>{lang === 'bn' ? 'রিফ্রেশ GPS' : 'Refresh Live GPS'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={openCreateRiderModal}
+                    className="px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'নতুন রাইডার' : 'Add Rider'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => loadAdmin()}
+                    className="px-3 py-1.5 rounded-lg border border-neutral-200 hover:border-[#E21B70] text-xs font-semibold text-neutral-700 inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-[#E21B70]" />
+                    <span>{lang === 'bn' ? 'রিফ্রেশ GPS' : 'Refresh Live GPS'}</span>
+                  </button>
+                </div>
               </div>
 
               {riders.length > 0 && selectedRider && (() => {
@@ -7045,6 +7902,15 @@ export function AdminDashboard({
                           </select>
                           <button
                             type="button"
+                            onClick={() => openEditRiderModal(r)}
+                            aria-label={`Edit rider ${r.fullName}`}
+                            className="px-2 py-1 rounded border border-neutral-200 hover:border-[#E21B70] font-semibold inline-flex items-center gap-1"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleUpdateRider(r, { isAvailable: !r.isAvailable })}
                             className={`px-2.5 py-1 rounded font-semibold ${
                               r.isAvailable
@@ -7053,6 +7919,16 @@ export function AdminDashboard({
                             }`}
                           >
                             {r.isAvailable ? 'Online' : 'Offline'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteConfirm({ kind: 'rider', id: r.id, label: r.fullName })
+                            }
+                            aria-label={`Delete rider ${r.fullName}`}
+                            className="p-1.5 rounded border border-red-200 text-red-500 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="w-3 h-3" />
                           </button>
                         </div>
                       </div>
@@ -7555,6 +8431,130 @@ export function AdminDashboard({
               />
             </div>
 
+            {/* Product Size / Portion Variations Editor */}
+            <div className="rounded-xl border border-neutral-200 p-3 space-y-2 text-xs bg-neutral-50/70">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[#2E3138]">Portion / Size Variations</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setProductModal({
+                      ...productModal,
+                      variations: [...productModal.variations, { name: '', priceDelta: '0' }],
+                    })
+                  }
+                  className="px-2 py-1 rounded border border-neutral-300 bg-white hover:border-[#E21B70] font-semibold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add Size</span>
+                </button>
+              </div>
+              {productModal.variations.map((v, idx) => (
+                <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                  <input
+                    placeholder="Size (e.g. Half / Full / 12 inch)"
+                    value={v.name}
+                    onChange={(e) => {
+                      const next = [...productModal.variations];
+                      next[idx] = { ...next[idx], name: e.target.value };
+                      setProductModal({ ...productModal, variations: next });
+                    }}
+                    className="col-span-7 px-2.5 py-1.5 border border-neutral-200 rounded-lg bg-white"
+                  />
+                  <input
+                    type="number"
+                    placeholder="+৳ Delta"
+                    value={v.priceDelta}
+                    onChange={(e) => {
+                      const next = [...productModal.variations];
+                      next[idx] = { ...next[idx], priceDelta: e.target.value };
+                      setProductModal({ ...productModal, variations: next });
+                    }}
+                    className="col-span-3 px-2.5 py-1.5 border border-neutral-200 rounded-lg bg-white tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setProductModal({
+                        ...productModal,
+                        variations:
+                          productModal.variations.length > 1
+                            ? productModal.variations.filter((_, i) => i !== idx)
+                            : [{ name: 'Regular', priceDelta: '0' }],
+                      })
+                    }
+                    aria-label={`Remove variation ${idx + 1}`}
+                    className="col-span-2 p-1.5 rounded-lg border border-neutral-200 text-neutral-500 hover:text-red-600 flex justify-center"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Product Optional Add-ons Editor */}
+            <div className="rounded-xl border border-neutral-200 p-3 space-y-2 text-xs bg-neutral-50/70">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[#2E3138]">Optional Add-ons (Extras)</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setProductModal({
+                      ...productModal,
+                      addons: [...productModal.addons, { name: '', price: '0' }],
+                    })
+                  }
+                  className="px-2 py-1 rounded border border-neutral-300 bg-white hover:border-[#E21B70] font-semibold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add Add-on</span>
+                </button>
+              </div>
+              {productModal.addons.length === 0 ? (
+                <p className="text-[11px] text-neutral-500">No optional add-ons configured.</p>
+              ) : (
+                productModal.addons.map((a, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      placeholder="Add-on name (e.g. Extra Egg / Cheese)"
+                      value={a.name}
+                      onChange={(e) => {
+                        const next = [...productModal.addons];
+                        next[idx] = { ...next[idx], name: e.target.value };
+                        setProductModal({ ...productModal, addons: next });
+                      }}
+                      className="col-span-7 px-2.5 py-1.5 border border-neutral-200 rounded-lg bg-white"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="৳ Price"
+                      value={a.price}
+                      onChange={(e) => {
+                        const next = [...productModal.addons];
+                        next[idx] = { ...next[idx], price: e.target.value };
+                        setProductModal({ ...productModal, addons: next });
+                      }}
+                      className="col-span-3 px-2.5 py-1.5 border border-neutral-200 rounded-lg bg-white tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProductModal({
+                          ...productModal,
+                          addons: productModal.addons.filter((_, i) => i !== idx),
+                        })
+                      }
+                      aria-label={`Remove add-on ${idx + 1}`}
+                      className="col-span-2 p-1.5 rounded-lg border border-neutral-200 text-neutral-500 hover:text-red-600 flex justify-center"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
             <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-neutral-700">
               <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#E21B70]">
                 <input
@@ -7823,6 +8823,184 @@ export function AdminDashboard({
                   }
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                 />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Contact Phone</label>
+                <input
+                  value={restaurantModal.phone}
+                  onChange={(e) =>
+                    setRestaurantModal({ ...restaurantModal, phone: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Contact Email</label>
+                <input
+                  type="email"
+                  value={restaurantModal.email}
+                  onChange={(e) =>
+                    setRestaurantModal({ ...restaurantModal, email: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Delivery Time (min)</label>
+                <input
+                  type="number"
+                  min="5"
+                  value={restaurantModal.deliveryTimeMin}
+                  onChange={(e) =>
+                    setRestaurantModal({ ...restaurantModal, deliveryTimeMin: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Price Tier</label>
+                <input
+                  value={restaurantModal.priceTier}
+                  onChange={(e) =>
+                    setRestaurantModal({ ...restaurantModal, priceTier: e.target.value })
+                  }
+                  placeholder="৳৳"
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Delivery Mode</label>
+                <select
+                  value={restaurantModal.deliveryMode}
+                  onChange={(e) =>
+                    setRestaurantModal({
+                      ...restaurantModal,
+                      deliveryMode: e.target.value as RestaurantFormState['deliveryMode'],
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="platform">Foodora Platform Fleet</option>
+                  <option value="restaurant">Own Restaurant Rider</option>
+                  <option value="third_party">3rd Party Courier</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Store Status</label>
+                <select
+                  value={restaurantModal.status}
+                  onChange={(e) =>
+                    setRestaurantModal({
+                      ...restaurantModal,
+                      status: e.target.value as RestaurantFormState['status'],
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="approved">approved</option>
+                  <option value="pending">pending</option>
+                  <option value="suspended">suspended</option>
+                  <option value="rejected">rejected</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Commission Type</label>
+                <select
+                  value={restaurantModal.commissionType}
+                  onChange={(e) =>
+                    setRestaurantModal({
+                      ...restaurantModal,
+                      commissionType: e.target.value as 'percentage' | 'fixed',
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="percentage">Percentage (%)</option>
+                  <option value="fixed">Fixed Per Order (৳)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Commission Rate (%)</label>
+                <input
+                  value={restaurantModal.commissionRate}
+                  onChange={(e) =>
+                    setRestaurantModal({ ...restaurantModal, commissionRate: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Fixed Commission (৳)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={restaurantModal.fixedCommission}
+                  onChange={(e) =>
+                    setRestaurantModal({ ...restaurantModal, fixedCommission: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Subscription Plan</label>
+                <select
+                  value={restaurantModal.subscriptionPlan}
+                  onChange={(e) =>
+                    setRestaurantModal({
+                      ...restaurantModal,
+                      subscriptionPlan: e.target.value as RestaurantFormState['subscriptionPlan'],
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="free">Free</option>
+                  <option value="basic">Basic</option>
+                  <option value="premium">Premium</option>
+                  <option value="enterprise">Enterprise</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-neutral-700 mb-1">Store Description</label>
+                <textarea
+                  rows={2}
+                  value={restaurantModal.description}
+                  onChange={(e) =>
+                    setRestaurantModal({ ...restaurantModal, description: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div className="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1 font-semibold text-neutral-700">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={restaurantModal.isOpen}
+                    onChange={(e) =>
+                      setRestaurantModal({ ...restaurantModal, isOpen: e.target.checked })
+                    }
+                  />
+                  <span>Store Open</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={restaurantModal.isSponsored}
+                    onChange={(e) =>
+                      setRestaurantModal({ ...restaurantModal, isSponsored: e.target.checked })
+                    }
+                  />
+                  <span>Sponsored Highlight</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={restaurantModal.isNew}
+                    onChange={(e) =>
+                      setRestaurantModal({ ...restaurantModal, isNew: e.target.checked })
+                    }
+                  />
+                  <span>New Badge</span>
+                </label>
               </div>
             </div>
 
@@ -8442,6 +9620,769 @@ export function AdminDashboard({
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Edit Order Details & Split Financial Modal */}
+      {orderEditModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveOrderEditModal}
+            className="bg-white rounded-2xl border border-neutral-200 max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-[#2E3138]">
+                {lang === 'bn'
+                  ? `অর্ডার এডিট করুন — ${orderEditModal.orderNumber}`
+                  : `Edit Order — ${orderEditModal.orderNumber}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setOrderEditModal(null)}
+                aria-label="Close order edit modal"
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Customer Name</label>
+                <input
+                  required
+                  value={orderEditModal.customerName}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, customerName: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Customer Phone</label>
+                <input
+                  required
+                  value={orderEditModal.customerPhone}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, customerPhone: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Customer Email</label>
+                <input
+                  type="email"
+                  value={orderEditModal.customerEmail}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, customerEmail: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Delivery Area</label>
+                <input
+                  required
+                  value={orderEditModal.deliveryArea}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, deliveryArea: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-neutral-700 mb-1">Delivery Address</label>
+                <input
+                  required
+                  value={orderEditModal.deliveryAddress}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, deliveryAddress: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">ETA (Minutes)</label>
+                <input
+                  type="number"
+                  min="5"
+                  value={orderEditModal.estimatedMinutes}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, estimatedMinutes: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Delivery Fee (৳)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={orderEditModal.deliveryFee}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, deliveryFee: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Service Fee (৳)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={orderEditModal.serviceFee}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, serviceFee: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Discount Amount (৳)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={orderEditModal.discountAmount}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, discountAmount: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Payment Method</label>
+                <select
+                  value={orderEditModal.paymentMethod}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, paymentMethod: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="bkash">bKash</option>
+                  <option value="nagad">Nagad</option>
+                  <option value="card">Card / SSL</option>
+                  <option value="cod">Cash on Delivery</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Payment Status</label>
+                <select
+                  value={orderEditModal.paymentStatus}
+                  onChange={(e) =>
+                    setOrderEditModal({
+                      ...orderEditModal,
+                      paymentStatus: e.target.value as OrderEditFormState['paymentStatus'],
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="pending">pending</option>
+                  <option value="paid">paid</option>
+                  <option value="failed">failed</option>
+                  <option value="refunded">refunded</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Payment Split Mode</label>
+                <select
+                  value={orderEditModal.paymentSplitMode}
+                  onChange={(e) =>
+                    setOrderEditModal({
+                      ...orderEditModal,
+                      paymentSplitMode: e.target.value as OrderEditFormState['paymentSplitMode'],
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="online_food_cash_delivery">Online Food + Cash Delivery</option>
+                  <option value="full_online">Full Online Paid</option>
+                  <option value="legacy_cod">Cash on Delivery</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Cash Collection</label>
+                <select
+                  value={orderEditModal.cashCollectionStatus}
+                  onChange={(e) =>
+                    setOrderEditModal({
+                      ...orderEditModal,
+                      cashCollectionStatus: e.target.value as OrderEditFormState['cashCollectionStatus'],
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="pending">pending</option>
+                  <option value="collected">collected</option>
+                  <option value="reversed">reversed</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-neutral-700 mb-1">Delivery Instructions</label>
+                <input
+                  value={orderEditModal.deliveryInstructions}
+                  onChange={(e) =>
+                    setOrderEditModal({ ...orderEditModal, deliveryInstructions: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-neutral-700 mb-1">Admin Audit Note</label>
+                <input
+                  value={orderEditModal.note}
+                  onChange={(e) => setOrderEditModal({ ...orderEditModal, note: e.target.value })}
+                  placeholder="Optional reason for editing this order"
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setOrderEditModal(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingOrderEdit}
+                className="px-5 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {savingOrderEdit ? 'Saving...' : 'Save Order Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Coupon Modal */}
+      {couponModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveCouponModal}
+            className="bg-white rounded-2xl border border-neutral-200 max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-[#2E3138]">
+                {lang === 'bn' ? 'কুপন এডিট করুন' : `Edit Coupon — ${couponModal.code}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCouponModal(null)}
+                aria-label="Close coupon modal"
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Code</label>
+                <input
+                  required
+                  value={couponModal.code}
+                  onChange={(e) =>
+                    setCouponModal({ ...couponModal, code: e.target.value.toUpperCase() })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg uppercase font-mono-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Type</label>
+                <select
+                  value={couponModal.type}
+                  onChange={(e) =>
+                    setCouponModal({
+                      ...couponModal,
+                      type: e.target.value as CouponFormState['type'],
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="fixed">Fixed BDT Off</option>
+                  <option value="percentage">Percentage Off</option>
+                  <option value="free_delivery">Free Delivery</option>
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="block font-semibold text-neutral-700 mb-1">Title</label>
+                <input
+                  required
+                  value={couponModal.title}
+                  onChange={(e) => setCouponModal({ ...couponModal, title: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Value</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={couponModal.value}
+                  onChange={(e) => setCouponModal({ ...couponModal, value: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Min Order (৳)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={couponModal.minOrder}
+                  onChange={(e) => setCouponModal({ ...couponModal, minOrder: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Max Discount (৳)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={couponModal.maxDiscount}
+                  onChange={(e) => setCouponModal({ ...couponModal, maxDiscount: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Usage Limit</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={couponModal.usageLimit}
+                  onChange={(e) => setCouponModal({ ...couponModal, usageLimit: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block font-semibold text-neutral-700 mb-1">Restaurant Scope</label>
+                <select
+                  value={couponModal.restaurantId}
+                  onChange={(e) => setCouponModal({ ...couponModal, restaurantId: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="">All Restaurants (Platform-wide)</option>
+                  {restaurants.map((r) => (
+                    <option key={r.id} value={String(r.id)}>
+                      Only: {r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3138] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={couponModal.isActive}
+                onChange={(e) => setCouponModal({ ...couponModal, isActive: e.target.checked })}
+              />
+              <span>Coupon Active</span>
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCouponModal(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingCoupon}
+                className="px-5 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {savingCoupon ? 'Saving...' : 'Save Coupon'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Create / Edit Platform User Modal */}
+      {userModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveUserModal}
+            className="bg-white rounded-2xl border border-neutral-200 max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-[#2E3138]">
+                {userModal.id ? `Edit User — ${userModal.email}` : 'Add Platform User'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setUserModal(null)}
+                aria-label="Close user modal"
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Full Name</label>
+                <input
+                  required
+                  value={userModal.fullName}
+                  onChange={(e) => setUserModal({ ...userModal, fullName: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Email</label>
+                <input
+                  required
+                  type="email"
+                  disabled={Boolean(userModal.id && isProtectedSuperAdminEmail(userModal.email))}
+                  value={userModal.email}
+                  onChange={(e) => setUserModal({ ...userModal, email: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg disabled:bg-neutral-100"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Phone</label>
+                <input
+                  value={userModal.phone}
+                  onChange={(e) => setUserModal({ ...userModal, phone: e.target.value })}
+                  placeholder="+8801..."
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-neutral-700 mb-1">Role</label>
+                  <select
+                    disabled={Boolean(userModal.id && isProtectedSuperAdminEmail(userModal.email))}
+                    value={userModal.role}
+                    onChange={(e) => setUserModal({ ...userModal, role: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white disabled:bg-neutral-100"
+                  >
+                    <option value="customer">customer</option>
+                    <option value="restaurant_owner">restaurant_owner</option>
+                    <option value="rider">rider</option>
+                    {currentUser.role === 'super_admin' && <option value="admin">admin</option>}
+                    {currentUser.role === 'super_admin' && (
+                      <option value="super_admin">super_admin</option>
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-neutral-700 mb-1">Status</label>
+                  <select
+                    disabled={Boolean(
+                      userModal.id &&
+                        (isProtectedSuperAdminEmail(userModal.email) ||
+                          userModal.uid === currentUser.uid)
+                    )}
+                    value={userModal.status}
+                    onChange={(e) =>
+                      setUserModal({
+                        ...userModal,
+                        status: e.target.value as 'active' | 'suspended',
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white disabled:bg-neutral-100"
+                  >
+                    <option value="active">active</option>
+                    <option value="suspended">suspended</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  {userModal.id ? 'Reset Password (optional, min 6 chars)' : 'Initial Password (optional)'}
+                </label>
+                <input
+                  type="password"
+                  value={userModal.password}
+                  onChange={(e) => setUserModal({ ...userModal, password: e.target.value })}
+                  placeholder={userModal.id ? 'Leave blank to keep unchanged' : 'Min 6 characters'}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setUserModal(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingUser}
+                className="px-5 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {savingUser ? 'Saving...' : userModal.id ? 'Save User' : 'Create User'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Create / Edit Rider Modal */}
+      {riderModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveRiderModal}
+            className="bg-white rounded-2xl border border-neutral-200 max-w-md w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-[#2E3138]">
+                {riderModal.id ? `Edit Rider — ${riderModal.fullName}` : 'Add Delivery Rider'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRiderModal(null)}
+                aria-label="Close rider modal"
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-neutral-700 mb-1">Full Name</label>
+                <input
+                  required
+                  value={riderModal.fullName}
+                  onChange={(e) => setRiderModal({ ...riderModal, fullName: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Phone</label>
+                <input
+                  required
+                  value={riderModal.phone}
+                  onChange={(e) => setRiderModal({ ...riderModal, phone: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Email</label>
+                <input
+                  required
+                  type="email"
+                  value={riderModal.email}
+                  onChange={(e) => setRiderModal({ ...riderModal, email: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Vehicle Type</label>
+                <input
+                  value={riderModal.vehicleType}
+                  onChange={(e) => setRiderModal({ ...riderModal, vehicleType: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Zone / Area</label>
+                <input
+                  required
+                  value={riderModal.zone}
+                  onChange={(e) => setRiderModal({ ...riderModal, zone: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">NID Number</label>
+                <input
+                  value={riderModal.nidNumber}
+                  onChange={(e) => setRiderModal({ ...riderModal, nidNumber: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Status</label>
+                <select
+                  value={riderModal.status}
+                  onChange={(e) =>
+                    setRiderModal({
+                      ...riderModal,
+                      status: e.target.value as RiderFormState['status'],
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="approved">approved</option>
+                  <option value="pending">pending</option>
+                  <option value="suspended">suspended</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  Assigned Restaurant (Optional)
+                </label>
+                <select
+                  value={riderModal.restaurantId}
+                  onChange={(e) => setRiderModal({ ...riderModal, restaurantId: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="">Platform Fleet (All Restaurants)</option>
+                  {restaurants.map((r) => (
+                    <option key={r.id} value={String(r.id)}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3138] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={riderModal.isAvailable}
+                onChange={(e) => setRiderModal({ ...riderModal, isAvailable: e.target.checked })}
+              />
+              <span>Online & Available for Dispatch</span>
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRiderModal(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingRider}
+                className="px-5 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {savingRider ? 'Saving...' : riderModal.id ? 'Save Rider' : 'Create Rider'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Review Modal */}
+      {reviewModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveReviewModal}
+            className="bg-white rounded-2xl border border-neutral-200 max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-[#2E3138]">
+                {lang === 'bn' ? 'কাস্টমার রিভিউ এডিট করুন' : 'Edit Customer Review'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReviewModal(null)}
+                aria-label="Close review modal"
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Customer Name</label>
+                <input
+                  required
+                  value={reviewModal.customerName}
+                  onChange={(e) =>
+                    setReviewModal({ ...reviewModal, customerName: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-neutral-700 mb-1">Overall Rating (1–5)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="5"
+                    required
+                    value={reviewModal.rating}
+                    onChange={(e) => setReviewModal({ ...reviewModal, rating: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-neutral-700 mb-1">Food Rating (1–5)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="5"
+                    required
+                    value={reviewModal.foodRating}
+                    onChange={(e) => setReviewModal({ ...reviewModal, foodRating: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Comment</label>
+                <textarea
+                  rows={3}
+                  value={reviewModal.comment}
+                  onChange={(e) => setReviewModal({ ...reviewModal, comment: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setReviewModal(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingReview}
+                className="px-5 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {savingReview ? 'Saving...' : 'Save Review'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Safe Confirmation Delete Dialog */}
+      {deleteConfirm && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-confirm-title"
+            className="bg-white rounded-2xl border border-neutral-200 max-w-sm w-full p-6 space-y-4 shadow-xl"
+          >
+            <div className="space-y-1.5">
+              <h3 id="delete-confirm-title" className="font-bold text-base text-[#2E3138]">
+                {lang === 'bn' ? 'স্থায়ীভাবে মুছে ফেলতে চান?' : `Delete ${deleteConfirm.kind}?`}
+              </h3>
+              <p className="text-xs text-neutral-600 leading-relaxed">
+                {deleteConfirm.kind === 'restaurant'
+                  ? `Are you sure you want to delete "${deleteConfirm.label}"? All of its menu items, orders, reviews, and payout records will also be permanently deleted.`
+                  : `Are you sure you want to permanently delete "${deleteConfirm.label}"? This action cannot be undone.`}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingEntity}
+                onClick={() => setDeleteConfirm(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingEntity}
+                onClick={executeConfirmDelete}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {deletingEntity ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

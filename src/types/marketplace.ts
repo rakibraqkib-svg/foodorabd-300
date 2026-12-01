@@ -87,7 +87,9 @@ export interface StorefrontProduct extends FoodItem {
 
 export interface ReviewItem {
   id: number;
+  orderId?: number | null;
   restaurantId: number;
+  customerUid?: string;
   customerName: string;
   rating: number;
   foodRating: number;
@@ -104,6 +106,8 @@ export interface Coupon {
   minOrder: number;
   maxDiscount: number;
   restaurantId: number | null;
+  usageLimit?: number;
+  usedCount?: number;
   isActive: boolean;
 }
 

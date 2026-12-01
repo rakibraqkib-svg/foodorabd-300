@@ -120,6 +120,14 @@ import {
   buildRiderAssignedAreaOverlay,
   sanitizeRiderAssignedAreaInput,
   evaluateDeliveryOnlineConversion,
+  canActorDeleteUserAccount,
+  sanitizeCouponPatch,
+  recalculateAdminOrderTotals,
+  buildUpdatedRestaurantRatingSummary,
+  formatMapRestaurantOfferBadge,
+  doesRestaurantHaveActiveOffer,
+  filterRankedRestaurantsByOffer,
+  canActorManageRestaurantOffer,
 } from './marketplace-logic';
 import { DEFAULT_STOREFRONT_CONFIG, mergeStorefrontConfig } from './storefront-config';
 import { BANGLADESH_AREAS, BANGLADESH_SEARCH_PLACES, DHAKA_DELIVERY_ZONES } from './i18n';
@@ -2754,3 +2762,218 @@ test('evaluateDeliveryOnlineConversion handles pending Online+Cash, paid Online+
   );
 });
 
+test('canActorDeleteUserAccount enforces strict primary super admin, self, and role-level deletion rules', () => {
+  assert.equal(
+    canActorDeleteUserAccount({
+      actorUid: 'u-admin',
+      actorRole: 'super_admin',
+      targetUid: 'u-owner',
+      targetEmail: 'rakibraqkib@gmail.com',
+      targetRole: 'super_admin',
+    }).allowed,
+    false
+  );
+  assert.equal(
+    canActorDeleteUserAccount({
+      actorUid: 'u-admin',
+      actorRole: 'super_admin',
+      targetUid: 'u-admin',
+      targetEmail: 'other@example.com',
+      targetRole: 'super_admin',
+    }).allowed,
+    false
+  );
+  assert.equal(
+    canActorDeleteUserAccount({
+      actorUid: 'u-admin',
+      actorRole: 'admin',
+      targetUid: 'u-other-admin',
+      targetEmail: 'admin2@example.com',
+      targetRole: 'admin',
+    }).allowed,
+    false
+  );
+  assert.equal(
+    canActorDeleteUserAccount({
+      actorUid: 'u-admin',
+      actorRole: 'super_admin',
+      targetUid: 'u-cust',
+      targetEmail: 'cust@example.com',
+      targetRole: 'customer',
+    }).allowed,
+    true
+  );
+});
+
+test('sanitizeCouponPatch normalizes codes, validates bounds, and supports optional restaurant scope', () => {
+  const ok = sanitizeCouponPatch({
+    code: ' eid_200 ',
+    title: 'Eid Special Offer',
+    type: 'percentage',
+    value: 25,
+    minOrder: 300,
+    maxDiscount: 150,
+    usageLimit: 500,
+    restaurantId: 12,
+    isActive: true,
+  });
+  assert.equal(ok.valid, true);
+  if (!ok.valid) return;
+  assert.equal(ok.data.code, 'EID_200');
+  assert.equal(ok.data.value, 25);
+  assert.equal(ok.data.restaurantId, 12);
+
+  const badPct = sanitizeCouponPatch({ type: 'percentage', value: 120 });
+  assert.equal(badPct.valid, false);
+});
+
+test('recalculateAdminOrderTotals recomputes split payment totals, commission, and cash due when admin edits fees', () => {
+  const updated = recalculateAdminOrderTotals(
+    {
+      subtotal: 500,
+      discountAmount: 50,
+      deliveryFee: 60,
+      serviceFee: 10,
+      taxAmount: 0,
+      commissionRate: '15.00',
+      paymentMethod: 'bkash',
+      paymentStatus: 'paid',
+      paymentSplitMode: 'online_food_cash_delivery',
+      cashCollectionStatus: 'pending',
+    },
+    {
+      deliveryFee: 80,
+      discountAmount: 0,
+    }
+  );
+  assert.equal(updated.totalAmount, 590);
+  assert.equal(updated.onlineFoodPaidAmount, 510);
+  assert.equal(updated.cashDueToRider, 80);
+  assert.equal(updated.platformCommission, 75);
+  assert.equal(updated.restaurantEarnings, 425);
+});
+
+test('buildUpdatedRestaurantRatingSummary recalculates rating accurately after review edit or removal', () => {
+  assert.deepEqual(buildUpdatedRestaurantRatingSummary([]), { rating: '4.7', reviewCount: 0 });
+  assert.deepEqual(
+    buildUpdatedRestaurantRatingSummary([{ rating: 5 }, { rating: 4 }, { rating: 4 }]),
+    { rating: '4.3', reviewCount: 3 }
+  );
+});
+
+test('formatMapRestaurantOfferBadge, filterRankedRestaurantsByOffer, and canActorManageRestaurantOffer handle store offers and ownership', () => {
+  const sampleCoupons = [
+    {
+      id: 1,
+      code: 'SULTAN100',
+      title: '৳100 Off Kacchi',
+      type: 'fixed',
+      value: 100,
+      minOrder: 500,
+      maxDiscount: 100,
+      restaurantId: 10,
+      usageLimit: 100,
+      usedCount: 5,
+      isActive: true,
+    },
+    {
+      id: 2,
+      code: 'PAUSED50',
+      title: 'Paused Promo',
+      type: 'percentage',
+      value: 50,
+      minOrder: 200,
+      maxDiscount: 200,
+      restaurantId: 20,
+      usageLimit: 100,
+      usedCount: 0,
+      isActive: false,
+    },
+    {
+      id: 3,
+      code: 'FREEDEL21',
+      title: 'Free Delivery Today',
+      type: 'free_delivery',
+      value: 0,
+      minOrder: 250,
+      maxDiscount: 80,
+      restaurantId: 30,
+      usageLimit: 50,
+      usedCount: 1,
+      isActive: true,
+    },
+  ];
+
+  // Store with both % OFF and active coupon
+  const combined = formatMapRestaurantOfferBadge({
+    restaurantId: 10,
+    discountPct: 15,
+    coupons: sampleCoupons,
+    lang: 'en',
+  });
+  assert.equal(combined.hasOffer, true);
+  assert.equal(combined.badgeShortText, '15% OFF');
+  assert.equal(combined.badgeText, '15% OFF · SULTAN100');
+  assert.equal(combined.couponCode, 'SULTAN100');
+
+  // Store with only free_delivery coupon
+  const freeDel = formatMapRestaurantOfferBadge({
+    restaurantId: 30,
+    discountPct: 0,
+    coupons: sampleCoupons,
+    lang: 'bn',
+  });
+  assert.equal(freeDel.hasOffer, true);
+  assert.equal(freeDel.badgeShortText, 'ফ্রি ডেলিভারি');
+  assert.equal(freeDel.couponCode, 'FREEDEL21');
+
+  // Store with paused coupon only has no active offer
+  const paused = formatMapRestaurantOfferBadge({
+    restaurantId: 20,
+    discountPct: 0,
+    coupons: sampleCoupons,
+    lang: 'en',
+  });
+  assert.equal(paused.hasOffer, false);
+  assert.equal(paused.badgeText, null);
+
+  // Filter nearby ranked entries by Offers Only
+  const rankedMock = [
+    { restaurant: { id: 10, discountPct: 15 }, distanceKm: 1.1 },
+    { restaurant: { id: 20, discountPct: 0 }, distanceKm: 0.9 },
+    { restaurant: { id: 30, discountPct: 0 }, distanceKm: 1.5 },
+  ];
+  assert.equal(doesRestaurantHaveActiveOffer(rankedMock[1].restaurant, sampleCoupons), false);
+  assert.equal(doesRestaurantHaveActiveOffer(rankedMock[2].restaurant, sampleCoupons), true);
+  const onlyOffersList = filterRankedRestaurantsByOffer(rankedMock, true, sampleCoupons);
+  assert.deepEqual(
+    onlyOffersList.map((i) => i.restaurant.id),
+    [10, 30]
+  );
+
+  // Offer management RBAC + ownership checks
+  assert.equal(
+    canActorManageRestaurantOffer({
+      actorUid: 'owner-1',
+      actorRole: 'restaurant_owner',
+      restaurantOwnerUid: 'owner-1',
+    }),
+    true
+  );
+  assert.equal(
+    canActorManageRestaurantOffer({
+      actorUid: 'owner-2',
+      actorRole: 'restaurant_owner',
+      restaurantOwnerUid: 'owner-1',
+    }),
+    false
+  );
+  assert.equal(
+    canActorManageRestaurantOffer({
+      actorUid: 'admin-1',
+      actorRole: 'admin',
+      restaurantOwnerUid: 'owner-1',
+    }),
+    true
+  );
+});

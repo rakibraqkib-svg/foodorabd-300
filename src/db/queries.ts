@@ -507,7 +507,7 @@ export async function getVendorWorkspace(
               .orderBy(desc(orders.createdAt))
           : [];
 
-      const [ledger, payouts, jobs, applications, unreadRows, settings, allRiders] = await Promise.all([
+      const [ledger, payouts, jobs, applications, unreadRows, settings, allRiders, vendorCoupons] = await Promise.all([
         restaurantIdsToQuery.length > 0
           ? db
               .select()
@@ -556,6 +556,13 @@ export async function getVendorWorkspace(
           })
           .from(riders)
           .catch(() => []),
+        restaurantIdsToQuery.length > 0
+          ? db
+              .select()
+              .from(coupons)
+              .where(inArray(coupons.restaurantId, restaurantIdsToQuery))
+              .orderBy(desc(coupons.createdAt))
+          : Promise.resolve([]),
       ]);
 
       const deliveryFinancialConfig = mergeDeliveryFinancialConfig(
@@ -573,6 +580,7 @@ export async function getVendorWorkspace(
         payouts,
         riderJobs: jobs,
         riderJobApplications: applications,
+        coupons: vendorCoupons,
         unreadMessageCount: unreadRows.length,
         deliveryFinancialConfig,
         dhakaZoneCoverage,
@@ -691,6 +699,7 @@ export async function getAdminWorkspace() {
         adminPinCreds,
         allTransactions,
         allWalletLedger,
+        allReviews,
       ] = await Promise.all([
         db.select().from(restaurants).orderBy(desc(restaurants.createdAt)),
         db.select().from(foodItems).orderBy(desc(foodItems.id)),
@@ -708,6 +717,7 @@ export async function getAdminWorkspace() {
           .where(like(localCredentials.email, '__admin_pin__:%')),
         db.select().from(paymentTransactions).orderBy(desc(paymentTransactions.createdAt)).limit(250),
         db.select().from(riderWalletLedger).orderBy(desc(riderWalletLedger.createdAt)).limit(300),
+        db.select().from(reviews).orderBy(desc(reviews.createdAt)).limit(200),
       ]);
 
       const adminPinEmailSet = new Set<string>(PROTECTED_SUPER_ADMIN_EMAILS);
@@ -750,6 +760,7 @@ export async function getAdminWorkspace() {
         dhakaZoneCoverage,
         paymentTransactions: allTransactions,
         riderWalletLedger: allWalletLedger,
+        reviews: allReviews,
       };
     });
   } catch (error) {

@@ -6424,5 +6424,385 @@ export function rankNearbyRestaurants<T extends NearbyRestaurantCandidate>(
   };
 }
 
+export function canActorDeleteUserAccount(params: {
+  actorUid: string;
+  actorRole: string;
+  targetUid: string;
+  targetEmail: string;
+  targetRole: string;
+}): { allowed: boolean; reason?: string } {
+  const { actorUid, actorRole, targetUid, targetEmail, targetRole } = params;
+  if (actorRole !== 'admin' && actorRole !== 'super_admin') {
+    return { allowed: false, reason: 'Only authorized Admin accounts can delete user accounts.' };
+  }
+  if (isProtectedSuperAdminEmail(targetEmail)) {
+    return {
+      allowed: false,
+      reason: 'Primary Super Admin accounts are protected and cannot be deleted.',
+    };
+  }
+  if (actorUid === targetUid) {
+    return { allowed: false, reason: 'You cannot delete your own active admin account.' };
+  }
+  if ((targetRole === 'admin' || targetRole === 'super_admin') && actorRole !== 'super_admin') {
+    return {
+      allowed: false,
+      reason: 'Only Super Admin can delete Admin or Super Admin accounts.',
+    };
+  }
+  return { allowed: true };
+}
 
+export interface SanitizedCouponInput {
+  code?: string;
+  title?: string;
+  type?: 'percentage' | 'fixed' | 'free_delivery';
+  value?: number;
+  minOrder?: number;
+  maxDiscount?: number;
+  usageLimit?: number;
+  restaurantId?: number | null;
+  isActive?: boolean;
+}
 
+export function sanitizeCouponPatch(
+  raw: Record<string, unknown>
+):
+  | { valid: true; data: SanitizedCouponInput }
+  | { valid: false; reason: string } {
+  const data: SanitizedCouponInput = {};
+  if (typeof raw.code === 'string') {
+    const cleanCode = raw.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (cleanCode.length < 3 || cleanCode.length > 24) {
+      return { valid: false, reason: 'Coupon code must be 3–24 alphanumeric characters.' };
+    }
+    data.code = cleanCode;
+  }
+  if (typeof raw.title === 'string') {
+    const cleanTitle = raw.title.trim();
+    if (cleanTitle.length < 3 || cleanTitle.length > 120) {
+      return { valid: false, reason: 'Coupon title must be 3–120 characters.' };
+    }
+    data.title = cleanTitle;
+  }
+  if (typeof raw.type === 'string') {
+    if (!['percentage', 'fixed', 'free_delivery'].includes(raw.type)) {
+      return { valid: false, reason: 'Invalid coupon discount type.' };
+    }
+    data.type = raw.type as 'percentage' | 'fixed' | 'free_delivery';
+  }
+  if (raw.value !== undefined) {
+    const val = Math.round(Number(raw.value));
+    if (!Number.isFinite(val) || val < 0) {
+      return { valid: false, reason: 'Coupon discount value must be 0 or greater.' };
+    }
+    if (data.type === 'percentage' && val > 100) {
+      return { valid: false, reason: 'Percentage discount cannot exceed 100%.' };
+    }
+    data.value = val;
+  }
+  if (raw.minOrder !== undefined) {
+    const minOrder = Math.round(Number(raw.minOrder));
+    if (!Number.isFinite(minOrder) || minOrder < 0) {
+      return { valid: false, reason: 'Minimum order must be 0 or greater.' };
+    }
+    data.minOrder = minOrder;
+  }
+  if (raw.maxDiscount !== undefined) {
+    const maxDiscount = Math.round(Number(raw.maxDiscount));
+    if (!Number.isFinite(maxDiscount) || maxDiscount < 0) {
+      return { valid: false, reason: 'Max discount must be 0 or greater.' };
+    }
+    data.maxDiscount = maxDiscount;
+  }
+  if (raw.usageLimit !== undefined) {
+    const usageLimit = Math.round(Number(raw.usageLimit));
+    if (!Number.isFinite(usageLimit) || usageLimit < 1) {
+      return { valid: false, reason: 'Usage limit must be at least 1.' };
+    }
+    data.usageLimit = usageLimit;
+  }
+  if (raw.restaurantId !== undefined) {
+    if (raw.restaurantId === null || raw.restaurantId === '' || raw.restaurantId === 0) {
+      data.restaurantId = null;
+    } else {
+      const restId = Math.round(Number(raw.restaurantId));
+      if (!Number.isInteger(restId) || restId <= 0) {
+        return { valid: false, reason: 'Invalid restaurant ID for coupon scope.' };
+      }
+      data.restaurantId = restId;
+    }
+  }
+  if (typeof raw.isActive === 'boolean') {
+    data.isActive = raw.isActive;
+  }
+  return { valid: true, data };
+}
+
+export function recalculateAdminOrderTotals(
+  current: {
+    subtotal: number;
+    discountAmount: number;
+    deliveryFee: number;
+    serviceFee: number;
+    taxAmount: number;
+    commissionRate: string | number;
+    paymentMethod: string;
+    paymentStatus: string;
+    paymentSplitMode: string;
+    cashCollectionStatus: string;
+    riderEarningRule?: DeliveryFinancialConfig['riderEarningRule'] | null;
+  },
+  patch: {
+    discountAmount?: number;
+    deliveryFee?: number;
+    serviceFee?: number;
+    taxAmount?: number;
+    paymentMethod?: string;
+    paymentStatus?: string;
+    paymentSplitMode?: string;
+    cashCollectionStatus?: string;
+  }
+) {
+  const subtotal = Math.max(0, Math.round(Number(current.subtotal) || 0));
+  const discountAmount = Math.max(
+    0,
+    Math.min(subtotal, Math.round(patch.discountAmount ?? current.discountAmount ?? 0))
+  );
+  const deliveryFee = Math.max(0, Math.round(patch.deliveryFee ?? current.deliveryFee ?? 0));
+  const serviceFee = Math.max(0, Math.round(patch.serviceFee ?? current.serviceFee ?? 0));
+  const taxAmount = Math.max(0, Math.round(patch.taxAmount ?? current.taxAmount ?? 0));
+  const netFoodRevenue = Math.max(0, subtotal - discountAmount);
+  const totalAmount = netFoodRevenue + deliveryFee + serviceFee + taxAmount;
+
+  const commRate = Math.max(0, Math.min(100, Number(current.commissionRate) || 0));
+  const platformCommission = Math.round((netFoodRevenue * commRate) / 100);
+  const restaurantEarnings = Math.max(0, netFoodRevenue - platformCommission);
+
+  const paymentMethod = String(patch.paymentMethod ?? current.paymentMethod ?? 'bkash')
+    .trim()
+    .toLowerCase();
+  const paymentStatus = String(patch.paymentStatus ?? current.paymentStatus ?? 'pending')
+    .trim()
+    .toLowerCase();
+
+  let paymentSplitMode = String(
+    patch.paymentSplitMode ?? current.paymentSplitMode ?? 'online_food_cash_delivery'
+  )
+    .trim()
+    .toLowerCase();
+
+  if (paymentMethod === 'cod') {
+    paymentSplitMode = 'legacy_cod';
+  } else if (paymentSplitMode === 'legacy_cod') {
+    paymentSplitMode = 'online_food_cash_delivery';
+  }
+
+  let onlineFoodPaidAmount = 0;
+  let cashDueToRider = 0;
+  if (paymentSplitMode === 'legacy_cod') {
+    onlineFoodPaidAmount = 0;
+    cashDueToRider = totalAmount;
+  } else if (paymentSplitMode === 'full_online') {
+    onlineFoodPaidAmount = totalAmount;
+    cashDueToRider = 0;
+  } else {
+    paymentSplitMode = 'online_food_cash_delivery';
+    onlineFoodPaidAmount = netFoodRevenue + serviceFee + taxAmount;
+    cashDueToRider = deliveryFee;
+  }
+
+  const cashCollectionStatus = String(
+    patch.cashCollectionStatus ?? current.cashCollectionStatus ?? 'pending'
+  )
+    .trim()
+    .toLowerCase();
+  const cashCollectedAmount = cashCollectionStatus === 'collected' ? cashDueToRider : 0;
+
+  const rule = current.riderEarningRule || DEFAULT_DELIVERY_FINANCIAL_CONFIG.riderEarningRule;
+  let riderEarningAmount = 0;
+  let foodoraDeliveryCommission = 0;
+  if (deliveryFee > 0) {
+    if (rule.mode === 'fixed') {
+      riderEarningAmount = Math.min(deliveryFee, Math.max(0, Math.round(rule.value)));
+    } else {
+      const pct = Math.max(0, Math.min(100, Number(rule.value) || 0));
+      riderEarningAmount = Math.min(deliveryFee, Math.round((deliveryFee * pct) / 100));
+    }
+    foodoraDeliveryCommission = Math.max(0, deliveryFee - riderEarningAmount);
+  }
+
+  return {
+    subtotal,
+    discountAmount,
+    deliveryFee,
+    serviceFee,
+    taxAmount,
+    totalAmount,
+    platformCommission,
+    restaurantEarnings,
+    paymentMethod,
+    paymentStatus,
+    paymentSplitMode,
+    onlineFoodPaidAmount,
+    cashDueToRider,
+    cashCollectionStatus,
+    cashCollectedAmount,
+    riderEarningAmount,
+    foodoraDeliveryCommission,
+  };
+}
+
+export function buildUpdatedRestaurantRatingSummary(
+  reviewsList: ReadonlyArray<{ rating: number }>
+): { rating: string; reviewCount: number } {
+  if (!reviewsList || reviewsList.length === 0) {
+    return { rating: '4.7', reviewCount: 0 };
+  }
+  const sum = reviewsList.reduce((acc, r) => acc + Math.max(1, Math.min(5, Number(r.rating) || 5)), 0);
+  return {
+    rating: (sum / reviewsList.length).toFixed(1),
+    reviewCount: reviewsList.length,
+  };
+}
+
+export interface OfferCouponSummaryLike {
+  id?: number;
+  code: string;
+  title?: string;
+  type: 'percentage' | 'fixed' | 'free_delivery' | string;
+  value: number;
+  minOrder?: number;
+  maxDiscount?: number;
+  restaurantId?: number | null;
+  usageLimit?: number;
+  usedCount?: number;
+  isActive: boolean;
+}
+
+export function isCouponAvailableForOfferBadge(coupon: OfferCouponSummaryLike): boolean {
+  if (!coupon.isActive) return false;
+  if (
+    typeof coupon.usageLimit === 'number' &&
+    typeof coupon.usedCount === 'number' &&
+    coupon.usageLimit > 0 &&
+    coupon.usedCount >= coupon.usageLimit
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function formatCouponShortOfferText(
+  coupon: OfferCouponSummaryLike,
+  lang: 'bn' | 'en' = 'en'
+): string {
+  const val = Math.max(0, Math.round(Number(coupon.value) || 0));
+  if (coupon.type === 'free_delivery') {
+    return lang === 'bn' ? 'ফ্রি ডেলিভারি' : 'FREE DEL';
+  }
+  if (coupon.type === 'percentage') {
+    return lang === 'bn' ? `${toBengaliDigits(val)}% ছাড়` : `${val}% OFF`;
+  }
+  return lang === 'bn' ? `${formatBdt(val, 'bn')} ছাড়` : `৳${val} OFF`;
+}
+
+export function formatMapRestaurantOfferBadge<T extends OfferCouponSummaryLike>(params: {
+  restaurantId: number;
+  discountPct?: number | null;
+  coupons?: ReadonlyArray<T>;
+  lang?: 'bn' | 'en';
+}): {
+  hasOffer: boolean;
+  discountPct: number;
+  activeCoupons: T[];
+  topCoupon: T | null;
+  badgeText: string | null;
+  badgeShortText: string | null;
+  couponCode: string | null;
+} {
+  const lang = params.lang || 'en';
+  const discountPct = Math.max(0, Math.min(90, Math.round(Number(params.discountPct) || 0)));
+  const activeCoupons = (params.coupons || []).filter(
+    (c) =>
+      Number(c.restaurantId) === Number(params.restaurantId) &&
+      isCouponAvailableForOfferBadge(c)
+  );
+  const topCoupon = activeCoupons[0] || null;
+  const hasOffer = discountPct > 0 || Boolean(topCoupon);
+
+  if (!hasOffer) {
+    return {
+      hasOffer: false,
+      discountPct: 0,
+      activeCoupons: [],
+      topCoupon: null,
+      badgeText: null,
+      badgeShortText: null,
+      couponCode: null,
+    };
+  }
+
+  const pctText =
+    discountPct > 0
+      ? lang === 'bn'
+        ? `${toBengaliDigits(discountPct)}% ছাড়`
+        : `${discountPct}% OFF`
+      : null;
+  const couponShort = topCoupon ? formatCouponShortOfferText(topCoupon, lang) : null;
+
+  let badgeShortText = pctText;
+  if (!badgeShortText && topCoupon && couponShort) {
+    badgeShortText = couponShort;
+  }
+
+  let badgeText = badgeShortText;
+  if (pctText && topCoupon) {
+    badgeText = `${pctText} · ${topCoupon.code}`;
+  } else if (topCoupon && couponShort) {
+    badgeText = `${couponShort} · ${topCoupon.code}`;
+  }
+
+  return {
+    hasOffer: true,
+    discountPct,
+    activeCoupons,
+    topCoupon,
+    badgeText,
+    badgeShortText,
+    couponCode: topCoupon ? topCoupon.code : null,
+  };
+}
+
+export function doesRestaurantHaveActiveOffer(
+  restaurant: { id: number; discountPct?: number | null },
+  coupons: ReadonlyArray<OfferCouponSummaryLike> = []
+): boolean {
+  if ((Number(restaurant.discountPct) || 0) > 0) return true;
+  return coupons.some(
+    (c) => Number(c.restaurantId) === Number(restaurant.id) && isCouponAvailableForOfferBadge(c)
+  );
+}
+
+export function filterRankedRestaurantsByOffer<
+  T extends { restaurant: { id: number; discountPct?: number | null } }
+>(
+  items: ReadonlyArray<T>,
+  onlyOffers: boolean,
+  coupons: ReadonlyArray<OfferCouponSummaryLike> = []
+): T[] {
+  if (!onlyOffers) return [...items];
+  return items.filter((entry) => doesRestaurantHaveActiveOffer(entry.restaurant, coupons));
+}
+
+export function canActorManageRestaurantOffer(params: {
+  actorUid: string;
+  actorRole: string;
+  restaurantOwnerUid: string;
+}): boolean {
+  if (params.actorRole === 'admin' || params.actorRole === 'super_admin') return true;
+  if (params.actorRole === 'restaurant_owner') {
+    return isOwnerRestaurant(params.restaurantOwnerUid, params.actorUid);
+  }
+  return false;
+}

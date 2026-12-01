@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   Sparkles,
   Store,
+  Tag,
   Trash2,
   Truck,
   Upload,
@@ -80,6 +81,7 @@ import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
 import type {
   AppUser,
+  Coupon,
   FoodItem,
   Lang,
   LedgerEntry,
@@ -126,6 +128,7 @@ interface VendorDashboardProps {
 type VendorTab =
   | 'orders'
   | 'menu'
+  | 'offers'
   | 'riders'
   | 'rider-zones'
   | 'messages'
@@ -158,6 +161,7 @@ export function VendorDashboard({
   const [riderJobs, setRiderJobs] = useState<RiderJob[]>([]);
   const [riderApps, setRiderApps] = useState<RiderJobApplication[]>([]);
   const [availableRiders, setAvailableRiders] = useState<VendorRiderOption[]>([]);
+  const [vendorCoupons, setVendorCoupons] = useState<Coupon[]>([]);
   const [messages, setMessages] = useState<VendorAdminMessage[]>([]);
   const [unreadMessages, setUnreadMessages] = useState(0);
 
@@ -320,7 +324,21 @@ export function VendorDashboard({
   });
   const [editLogoUrl, setEditLogoUrl] = useState('');
   const [editCoverUrl, setEditCoverUrl] = useState('');
+  const [editDiscountPct, setEditDiscountPct] = useState('0');
   const [savingSettings, setSavingSettings] = useState(false);
+
+  // Store offers & restaurant-scoped promo coupons state
+  const [savingOfferPct, setSavingOfferPct] = useState(false);
+  const [offerCode, setOfferCode] = useState('');
+  const [offerTitle, setOfferTitle] = useState('');
+  const [offerType, setOfferType] = useState<'fixed' | 'percentage' | 'free_delivery'>('fixed');
+  const [offerValue, setOfferValue] = useState('100');
+  const [offerMinOrder, setOfferMinOrder] = useState('350');
+  const [offerMaxDiscount, setOfferMaxDiscount] = useState('250');
+  const [offerUsageLimit, setOfferUsageLimit] = useState('500');
+  const [savingOfferCoupon, setSavingOfferCoupon] = useState(false);
+  const [editingOfferCoupon, setEditingOfferCoupon] = useState<Coupon | null>(null);
+  const [confirmDeleteOfferId, setConfirmDeleteOfferId] = useState<number | null>(null);
 
   // Own Restaurant Delivery Zone editor state (isolated to active store)
   const [deliveryFinancialConfig, setDeliveryFinancialConfig] = useState<DeliveryFinancialConfig>(
@@ -423,6 +441,7 @@ export function VendorDashboard({
           payouts: PayoutRecord[];
           riderJobs?: RiderJob[];
           riderJobApplications?: RiderJobApplication[];
+          coupons?: Coupon[];
           unreadMessageCount?: number;
           deliveryFinancialConfig?: DeliveryFinancialConfig;
         }>(`/api/vendor/workspace${query}`);
@@ -434,6 +453,7 @@ export function VendorDashboard({
         setMenuItems(res.menuItems);
         setRiderJobs(res.riderJobs || []);
         setRiderApps(res.riderJobApplications || []);
+        setVendorCoupons(res.coupons || []);
         setUnreadMessages(res.unreadMessageCount ?? 0);
         if (res.deliveryFinancialConfig) {
           setDeliveryFinancialConfig(mergeDeliveryFinancialConfig(res.deliveryFinancialConfig));
@@ -493,6 +513,7 @@ export function VendorDashboard({
             });
             setEditLogoUrl(res.restaurant.logoUrl || '');
             setEditCoverUrl(res.restaurant.coverUrl || '');
+            setEditDiscountPct(String(res.restaurant.discountPct ?? 0));
 
             const [keyMetaRes, ridersRes, msgRes] = await Promise.allSettled([
               apiFetch<{
@@ -1359,6 +1380,7 @@ export function VendorDashboard({
           lng: editCoords.lng,
           logoUrl: editLogoUrl.trim(),
           coverUrl: editCoverUrl.trim(),
+          discountPct: Math.max(0, Math.min(90, Math.round(Number(editDiscountPct) || 0))),
         }),
       });
       showNotice(
@@ -1371,6 +1393,154 @@ export function VendorDashboard({
       showNotice(err instanceof Error ? err.message : 'Failed to save store settings', false);
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleSaveStoreOfferPct = async (nextPct?: number) => {
+    const targetRest = activeStoreForActions;
+    if (!targetRest) return;
+    const pct = Math.max(
+      0,
+      Math.min(90, Math.round(nextPct !== undefined ? nextPct : Number(editDiscountPct) || 0))
+    );
+    setEditDiscountPct(String(pct));
+    setSavingOfferPct(true);
+    setFeedback(null);
+    try {
+      await apiFetch('/api/vendor/restaurant', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          restaurantId: targetRest.id,
+          discountPct: pct,
+        }),
+      });
+      showNotice(
+        pct > 0
+          ? lang === 'bn'
+            ? `স্টোর অফার ${pct}% ছাড় চালু করা হয়েছে ও ম্যাপে আপডেট হয়েছে।`
+            : `Storewide ${pct}% OFF banner published to Storefront & Map.`
+          : lang === 'bn'
+          ? 'স্টোর ডিসকাউন্ট ব্যানার ০% করা হয়েছে।'
+          : 'Storewide discount banner cleared (0%).',
+        true
+      );
+      await loadWorkspace(selectedRestaurantId, true);
+      await onMenuMutated?.();
+    } catch (err: unknown) {
+      showNotice(err instanceof Error ? err.message : 'Failed to update store offer', false);
+    } finally {
+      setSavingOfferPct(false);
+    }
+  };
+
+  const handleCreateOfferCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetRest = activeStoreForActions;
+    if (!targetRest) return;
+    setSavingOfferCoupon(true);
+    setFeedback(null);
+    try {
+      await apiFetch('/api/vendor/coupons', {
+        method: 'POST',
+        body: JSON.stringify({
+          restaurantId: targetRest.id,
+          code: offerCode.trim().toUpperCase(),
+          title: offerTitle.trim(),
+          type: offerType,
+          value: offerType === 'free_delivery' ? 0 : Math.max(0, Math.round(Number(offerValue) || 0)),
+          minOrder: Math.max(0, Math.round(Number(offerMinOrder) || 0)),
+          maxDiscount: Math.max(0, Math.round(Number(offerMaxDiscount) || 300)),
+          usageLimit: Math.max(1, Math.round(Number(offerUsageLimit) || 500)),
+          isActive: true,
+        }),
+      });
+      setOfferCode('');
+      setOfferTitle('');
+      showNotice(
+        lang === 'bn'
+          ? 'নতুন স্টোর অফার কুপন প্রকাশ হয়েছে এবং ম্যাপ ও স্টোরফ্রন্টে যুক্ত হয়েছে।'
+          : 'Store offer coupon published to Storefront & Live Map.',
+        true
+      );
+      await loadWorkspace(selectedRestaurantId, true);
+      await onMenuMutated?.();
+    } catch (err: unknown) {
+      showNotice(err instanceof Error ? err.message : 'Failed to create store offer', false);
+    } finally {
+      setSavingOfferCoupon(false);
+    }
+  };
+
+  const handleToggleOfferCoupon = async (coupon: Coupon) => {
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/vendor/coupons/${coupon.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: !coupon.isActive }),
+      });
+      showNotice(
+        !coupon.isActive
+          ? lang === 'bn'
+            ? `অফার ${coupon.code} চালু করা হয়েছে।`
+            : `Offer ${coupon.code} activated.`
+          : lang === 'bn'
+          ? `অফার ${coupon.code} বিরতি দেওয়া হয়েছে।`
+          : `Offer ${coupon.code} paused.`,
+        true
+      );
+      await loadWorkspace(selectedRestaurantId, true);
+      await onMenuMutated?.();
+    } catch (err: unknown) {
+      showNotice(err instanceof Error ? err.message : 'Failed to update offer status', false);
+    }
+  };
+
+  const handleSaveEditedOfferCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOfferCoupon) return;
+    setSavingOfferCoupon(true);
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/vendor/coupons/${editingOfferCoupon.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          code: editingOfferCoupon.code.trim().toUpperCase(),
+          title: editingOfferCoupon.title.trim(),
+          type: editingOfferCoupon.type,
+          value:
+            editingOfferCoupon.type === 'free_delivery'
+              ? 0
+              : Math.max(0, Math.round(Number(editingOfferCoupon.value) || 0)),
+          minOrder: Math.max(0, Math.round(Number(editingOfferCoupon.minOrder) || 0)),
+          maxDiscount: Math.max(0, Math.round(Number(editingOfferCoupon.maxDiscount) || 300)),
+          usageLimit: Math.max(1, Math.round(Number(editingOfferCoupon.usageLimit) || 500)),
+          isActive: editingOfferCoupon.isActive,
+        }),
+      });
+      setEditingOfferCoupon(null);
+      showNotice(
+        lang === 'bn' ? 'অফার কুপন আপডেট হয়েছে।' : 'Store offer updated.',
+        true
+      );
+      await loadWorkspace(selectedRestaurantId, true);
+      await onMenuMutated?.();
+    } catch (err: unknown) {
+      showNotice(err instanceof Error ? err.message : 'Failed to save offer changes', false);
+    } finally {
+      setSavingOfferCoupon(false);
+    }
+  };
+
+  const handleDeleteOfferCoupon = async (couponId: number) => {
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/vendor/coupons/${couponId}`, { method: 'DELETE' });
+      setConfirmDeleteOfferId(null);
+      showNotice(lang === 'bn' ? 'অফার মুছে ফেলা হয়েছে।' : 'Offer deleted.', true);
+      await loadWorkspace(selectedRestaurantId, true);
+      await onMenuMutated?.();
+    } catch (err: unknown) {
+      showNotice(err instanceof Error ? err.message : 'Failed to delete offer', false);
     }
   };
 
@@ -1582,6 +1752,17 @@ export function VendorDashboard({
       icon: Utensils,
       badge: stockStats.outOfStock > 0 ? stockStats.outOfStock : undefined,
       badgeTone: 'amber',
+    },
+    {
+      id: 'offers',
+      labelBn: 'অফার ও কুপন',
+      labelEn: 'Offers & Coupons',
+      icon: Tag,
+      badge:
+        vendorCoupons.filter((c) => c.isActive).length + ((restaurant?.discountPct ?? 0) > 0 ? 1 : 0) > 0
+          ? vendorCoupons.filter((c) => c.isActive).length + ((restaurant?.discountPct ?? 0) > 0 ? 1 : 0)
+          : undefined,
+      badgeTone: 'pink',
     },
     {
       id: 'riders',
@@ -4002,6 +4183,458 @@ export function VendorDashboard({
                 </div>
               )}
 
+              {/* ---------------- TAB: OFFERS & COUPONS ---------------- */}
+              {tab === 'offers' && (
+                <div className="space-y-5" data-testid="vendor-offers-tab-panel">
+                  {/* Storewide Discount % Banner Control */}
+                  <div className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <h2 className="font-bold text-sm text-[#2E3138] flex items-center gap-2">
+                          <Tag className="w-4 h-4 text-[#E21B70]" />
+                          <span>
+                            {lang === 'bn'
+                              ? 'স্টোরের মূল অফার (% ছাড়) — ম্যাপ ও কার্ডে দেখাবে'
+                              : 'Storewide % OFF Offer Banner — Shown on Map & Cards'}
+                          </span>
+                        </h2>
+                        <p className="text-xs text-neutral-500">
+                          {lang === 'bn'
+                            ? 'কাস্টমাররা ম্যাপ ও হোমপেজে আপনার রেস্টুরেন্ট পিনে এই অফার ব্যাজ দেখতে পাবে।'
+                            : 'Displayed directly on your map pin and storefront restaurant card to attract offer-seekers.'}
+                        </p>
+                      </div>
+                      <span className="px-3 py-1 rounded-full bg-amber-400 text-[#1F2937] text-xs font-extrabold">
+                        {(activeStoreForActions?.discountPct ?? 0) > 0
+                          ? `${activeStoreForActions?.discountPct}% OFF LIVE`
+                          : lang === 'bn'
+                          ? 'কোনো % ছাড় নেই'
+                          : 'No % Discount'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {[0, 10, 15, 20, 25, 30, 50].map((pct) => {
+                        const isCur = Number(editDiscountPct) === pct;
+                        return (
+                          <button
+                            key={pct}
+                            type="button"
+                            disabled={savingOfferPct}
+                            onClick={() => handleSaveStoreOfferPct(pct)}
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                              isCur
+                                ? 'bg-[#E21B70] border-[#E21B70] text-white'
+                                : 'bg-neutral-50 border-neutral-200 text-neutral-700 hover:border-[#E21B70]'
+                            }`}
+                          >
+                            {pct === 0 ? (lang === 'bn' ? 'অফার বন্ধ (0%)' : 'Off (0%)') : `${pct}% OFF`}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-end gap-3 pt-1">
+                      <div>
+                        <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                          {lang === 'bn' ? 'কাস্টম ছাড় (%)' : 'Custom Discount (%)'}
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="90"
+                          aria-label="Storewide discount percentage"
+                          value={editDiscountPct}
+                          onChange={(e) => setEditDiscountPct(e.target.value)}
+                          className="w-32 px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingOfferPct}
+                        data-testid="vendor-save-discount-pct-btn"
+                        onClick={() => handleSaveStoreOfferPct()}
+                        className="px-4 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {savingOfferPct
+                          ? lang === 'bn'
+                            ? 'সংরক্ষণ হচ্ছে...'
+                            : 'Saving...'
+                          : lang === 'bn'
+                          ? 'স্টোর অফার সেভ করুন'
+                          : 'Save Store Offer'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTab('menu')}
+                        className="px-3.5 py-2 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-xs font-semibold text-neutral-700"
+                      >
+                        {lang === 'bn'
+                          ? 'আইটেম ভিত্তিক ডিসকাউন্ট দাম এডিট করুন →'
+                          : 'Edit Per-Dish Offer Prices →'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Store Promo Coupons Builder + List */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    <form
+                      onSubmit={handleCreateOfferCoupon}
+                      className="lg:col-span-5 bg-white rounded-2xl border border-neutral-200 p-5 space-y-3 h-fit"
+                    >
+                      <h3 className="font-bold text-sm text-[#2E3138]">
+                        {lang === 'bn'
+                          ? 'নতুন স্টোর অফার কুপন তৈরি করুন'
+                          : 'Create Store Offer Coupon'}
+                      </h3>
+                      <p className="text-[11px] text-neutral-500">
+                        {lang === 'bn'
+                          ? 'শুধু আপনার রেস্টুরেন্টের জন্য কোড বানান — এটি ম্যাপ পিন ও ডেইলি ডিলসে দেখাবে।'
+                          : 'Scoped strictly to your restaurant — automatically shown on Live Map & Storefront Deals.'}
+                      </p>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <input
+                          required
+                          placeholder="Code (e.g. SAVE100)"
+                          value={offerCode}
+                          onChange={(e) => setOfferCode(e.target.value)}
+                          className="px-3 py-2 text-sm border border-neutral-200 rounded-lg uppercase font-mono-nums"
+                        />
+                        <select
+                          value={offerType}
+                          onChange={(e) =>
+                            setOfferType(e.target.value as 'fixed' | 'percentage' | 'free_delivery')
+                          }
+                          aria-label="Store offer discount type"
+                          className="px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                        >
+                          <option value="fixed">Fixed ৳ Off</option>
+                          <option value="percentage">Percentage % Off</option>
+                          <option value="free_delivery">Free Delivery</option>
+                        </select>
+                      </div>
+                      <input
+                        required
+                        placeholder={
+                          lang === 'bn'
+                            ? 'অফারের শিরোনাম (যেমন: কাবাব ও বিরিয়ানিতে ৳১০০ ছাড়)'
+                            : 'Offer Title (e.g. ৳100 Off Dinner Platter)'
+                        }
+                        value={offerTitle}
+                        onChange={(e) => setOfferTitle(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                      />
+                      <div className="grid grid-cols-2 gap-2.5 text-xs">
+                        <div>
+                          <label className="block font-semibold text-neutral-600 mb-1">
+                            {offerType === 'percentage'
+                              ? 'Discount %'
+                              : offerType === 'free_delivery'
+                              ? 'Value (৳0 Free)'
+                              : 'Discount (৳)'}
+                          </label>
+                          <input
+                            type="number"
+                            disabled={offerType === 'free_delivery'}
+                            value={offerType === 'free_delivery' ? '0' : offerValue}
+                            onChange={(e) => setOfferValue(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums disabled:bg-neutral-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-neutral-600 mb-1">
+                            Min Order (৳)
+                          </label>
+                          <input
+                            type="number"
+                            value={offerMinOrder}
+                            onChange={(e) => setOfferMinOrder(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-neutral-600 mb-1">
+                            Max Discount (৳)
+                          </label>
+                          <input
+                            type="number"
+                            value={offerMaxDiscount}
+                            onChange={(e) => setOfferMaxDiscount(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-neutral-600 mb-1">
+                            Usage Limit
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            value={offerUsageLimit}
+                            onChange={(e) => setOfferUsageLimit(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={savingOfferCoupon}
+                        data-testid="vendor-create-offer-btn"
+                        className="w-full py-2.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {savingOfferCoupon
+                          ? lang === 'bn'
+                            ? 'প্রকাশ হচ্ছে...'
+                            : 'Publishing...'
+                          : lang === 'bn'
+                          ? 'অফার প্রকাশ করুন'
+                          : 'Publish Store Offer'}
+                      </button>
+                    </form>
+
+                    <div className="lg:col-span-7 bg-white rounded-2xl border border-neutral-200 p-5 space-y-3">
+                      <h3 className="font-bold text-sm text-[#2E3138]">
+                        {lang === 'bn'
+                          ? `আপনার স্টোরের অফার ও কুপন (${vendorCoupons.length})`
+                          : `Your Store Offers & Coupons (${vendorCoupons.length})`}
+                      </h3>
+                      {vendorCoupons.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-neutral-200 bg-neutral-50 p-6 text-center text-xs text-neutral-500">
+                          {lang === 'bn'
+                            ? 'এখনো কোনো প্রোমো কুপন তৈরি করা হয়নি। বাম পাশের ফর্ম দিয়ে আপনার প্রথম অফার তৈরি করুন।'
+                            : 'No store coupons created yet. Use the form on the left to launch your first promo code.'}
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {vendorCoupons.map((c) => (
+                            <div
+                              key={c.id}
+                              data-testid={`vendor-offer-row-${c.code}`}
+                              className="rounded-xl border border-neutral-200 p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="space-y-0.5 min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="px-2 py-0.5 rounded bg-[#FFF0F6] text-[#E21B70] font-mono-nums font-extrabold">
+                                    {c.code}
+                                  </span>
+                                  <span className="font-bold text-[#2E3138]">{c.title}</span>
+                                </div>
+                                <p className="text-[11px] text-neutral-500 tabular-nums">
+                                  {c.type === 'free_delivery'
+                                    ? 'Free Delivery'
+                                    : c.type === 'percentage'
+                                    ? `${c.value}% Off (Max ৳${c.maxDiscount ?? 300})`
+                                    : `৳${c.value} Off`}{' '}
+                                  · Min ৳{c.minOrder}
+                                  {typeof c.usedCount === 'number'
+                                    ? ` · Used ${c.usedCount}/${c.usageLimit ?? 500}`
+                                    : ''}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingOfferCoupon({ ...c })}
+                                  className="px-2.5 py-1 rounded-lg border border-neutral-200 hover:border-[#E21B70] font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleOfferCoupon(c)}
+                                  className={`px-2.5 py-1 rounded-lg font-semibold border ${
+                                    c.isActive
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                                  }`}
+                                >
+                                  {c.isActive ? (lang === 'bn' ? 'চালু' : 'Active') : lang === 'bn' ? 'বন্ধ' : 'Paused'}
+                                </button>
+                                {confirmDeleteOfferId === c.id ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteOfferCoupon(c.id)}
+                                      className="px-2 py-1 rounded-lg bg-red-600 text-white font-bold"
+                                    >
+                                      {lang === 'bn' ? 'নিশ্চিত' : 'Confirm'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteOfferId(null)}
+                                      className="px-2 py-1 rounded-lg border border-neutral-200 text-neutral-600"
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    aria-label={`Delete offer ${c.code}`}
+                                    onClick={() => setConfirmDeleteOfferId(c.id)}
+                                    className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Inline Modal to Edit Vendor Offer */}
+                  {editingOfferCoupon && (
+                    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                      <form
+                        onSubmit={handleSaveEditedOfferCoupon}
+                        className="bg-white rounded-2xl border border-neutral-200 max-w-md w-full p-5 space-y-3"
+                      >
+                        <div className="flex items-center justify-between">
+                          <h3 className="font-bold text-sm text-[#2E3138]">
+                            {lang === 'bn' ? 'অফার সম্পাদনা করুন' : 'Edit Store Offer'}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => setEditingOfferCoupon(null)}
+                            className="p-1 rounded-lg text-neutral-500 hover:bg-neutral-100"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <input
+                            required
+                            value={editingOfferCoupon.code}
+                            onChange={(e) =>
+                              setEditingOfferCoupon({
+                                ...editingOfferCoupon,
+                                code: e.target.value,
+                              })
+                            }
+                            className="px-3 py-2 text-sm border border-neutral-200 rounded-lg uppercase font-mono-nums"
+                          />
+                          <select
+                            value={editingOfferCoupon.type}
+                            onChange={(e) =>
+                              setEditingOfferCoupon({
+                                ...editingOfferCoupon,
+                                type: e.target.value as 'fixed' | 'percentage' | 'free_delivery',
+                              })
+                            }
+                            className="px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                          >
+                            <option value="fixed">Fixed ৳ Off</option>
+                            <option value="percentage">Percentage % Off</option>
+                            <option value="free_delivery">Free Delivery</option>
+                          </select>
+                        </div>
+                        <input
+                          required
+                          value={editingOfferCoupon.title}
+                          onChange={(e) =>
+                            setEditingOfferCoupon({ ...editingOfferCoupon, title: e.target.value })
+                          }
+                          className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                        />
+                        <div className="grid grid-cols-2 gap-2.5 text-xs">
+                          <div>
+                            <label className="block font-semibold text-neutral-600 mb-1">Value</label>
+                            <input
+                              type="number"
+                              disabled={editingOfferCoupon.type === 'free_delivery'}
+                              value={editingOfferCoupon.value}
+                              onChange={(e) =>
+                                setEditingOfferCoupon({
+                                  ...editingOfferCoupon,
+                                  value: Number(e.target.value),
+                                })
+                              }
+                              className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-neutral-600 mb-1">
+                              Min Order (৳)
+                            </label>
+                            <input
+                              type="number"
+                              value={editingOfferCoupon.minOrder}
+                              onChange={(e) =>
+                                setEditingOfferCoupon({
+                                  ...editingOfferCoupon,
+                                  minOrder: Number(e.target.value),
+                                })
+                              }
+                              className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-neutral-600 mb-1">
+                              Max Discount (৳)
+                            </label>
+                            <input
+                              type="number"
+                              value={editingOfferCoupon.maxDiscount}
+                              onChange={(e) =>
+                                setEditingOfferCoupon({
+                                  ...editingOfferCoupon,
+                                  maxDiscount: Number(e.target.value),
+                                })
+                              }
+                              className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block font-semibold text-neutral-600 mb-1">
+                              Usage Limit
+                            </label>
+                            <input
+                              type="number"
+                              min="1"
+                              value={editingOfferCoupon.usageLimit ?? 500}
+                              onChange={(e) =>
+                                setEditingOfferCoupon({
+                                  ...editingOfferCoupon,
+                                  usageLimit: Number(e.target.value),
+                                })
+                              }
+                              className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingOfferCoupon(null)}
+                            className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold"
+                          >
+                            {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={savingOfferCoupon}
+                            className="px-4 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-bold"
+                          >
+                            {savingOfferCoupon
+                              ? lang === 'bn'
+                                ? 'সংরক্ষণ হচ্ছে...'
+                                : 'Saving...'
+                              : lang === 'bn'
+                              ? 'আপডেট করুন'
+                              : 'Save Changes'}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* ---------------- TAB 3: DELIVERY MEN & RIDER JOBS ---------------- */}
               {tab === 'riders' && (
                 <div className="space-y-5">
@@ -5949,6 +6582,19 @@ export function VendorDashboard({
                         type="number"
                         value={editMinOrder}
                         onChange={(e) => setEditMinOrder(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                        {lang === 'bn' ? 'স্টোর অফার ডিসকাউন্ট (%)' : 'Storewide Offer Discount (%)'}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="90"
+                        value={editDiscountPct}
+                        onChange={(e) => setEditDiscountPct(e.target.value)}
                         className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
                       />
                     </div>
