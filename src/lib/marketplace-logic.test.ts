@@ -119,6 +119,7 @@ import {
   buildRestaurantZoneMapOverlay,
   buildRiderAssignedAreaOverlay,
   sanitizeRiderAssignedAreaInput,
+  evaluateDeliveryOnlineConversion,
 } from './marketplace-logic';
 import { DEFAULT_STOREFRONT_CONFIG, mergeStorefrontConfig } from './storefront-config';
 import { BANGLADESH_AREAS, BANGLADESH_SEARCH_PLACES, DHAKA_DELIVERY_ZONES } from './i18n';
@@ -2663,3 +2664,93 @@ test('Per-rider map area assignment isolates each rider operating circle while k
   assert.equal(built.lat, 23.807123);
   assert.equal(built.zoneCode, 'RIDER-rider-uid-1');
 });
+
+test('evaluateDeliveryOnlineConversion handles pending Online+Cash, paid Online+Cash delivery-only, COD conversion, and rejection guards', () => {
+  // State A: Online+Cash with food payment still pending -> merge into full_online pending
+  const stateA = evaluateDeliveryOnlineConversion({
+    status: 'confirmed',
+    paymentMethod: 'bkash',
+    paymentStatus: 'pending',
+    paymentSplitMode: 'online_food_cash_delivery',
+    cashCollectionStatus: 'pending',
+    totalAmount: 560,
+    deliveryFee: 60,
+    onlineFoodPaidAmount: 500,
+    cashDueToRider: 60,
+  });
+  assert.equal(stateA.eligible, true);
+  assert.equal(stateA.conversionKind, 'merge_pending_to_full_online');
+  assert.equal(stateA.chargeAmount, 560);
+  assert.equal(stateA.nextOnlineFoodPaidAmount, 560);
+  assert.equal(stateA.nextCashDueToRider, 0);
+  assert.equal(stateA.nextPaymentStatus, 'pending');
+
+  // State B: Online+Cash with food already paid -> charge only remaining delivery fee (৳60)
+  const stateB = evaluateDeliveryOnlineConversion({
+    status: 'preparing',
+    paymentMethod: 'bkash',
+    paymentStatus: 'paid',
+    paymentSplitMode: 'online_food_cash_delivery',
+    cashCollectionStatus: 'pending',
+    totalAmount: 560,
+    deliveryFee: 60,
+    onlineFoodPaidAmount: 500,
+    cashDueToRider: 60,
+  });
+  assert.equal(stateB.eligible, true);
+  assert.equal(stateB.conversionKind, 'charge_delivery_fee_only');
+  assert.equal(stateB.chargeAmount, 60);
+  assert.equal(stateB.nextOnlineFoodPaidAmount, 560);
+  assert.equal(stateB.nextCashDueToRider, 0);
+  assert.equal(stateB.nextPaymentStatus, 'paid');
+
+  // State C: COD order converted later to full online payment
+  const stateC = evaluateDeliveryOnlineConversion({
+    status: 'accepted',
+    paymentMethod: 'cod',
+    paymentStatus: 'pending',
+    paymentSplitMode: 'legacy_cod',
+    cashCollectionStatus: 'pending',
+    totalAmount: 560,
+    deliveryFee: 60,
+    onlineFoodPaidAmount: 0,
+    cashDueToRider: 560,
+  });
+  assert.equal(stateC.eligible, true);
+  assert.equal(stateC.conversionKind, 'convert_cod_to_full_online');
+  assert.equal(stateC.chargeAmount, 560);
+  assert.equal(stateC.nextPaymentStatus, 'paid');
+
+  // Rejections: delivered, cancelled, already full_online paid
+  assert.equal(
+    evaluateDeliveryOnlineConversion({
+      status: 'delivered',
+      paymentMethod: 'bkash',
+      paymentStatus: 'paid',
+      paymentSplitMode: 'online_food_cash_delivery',
+      cashDueToRider: 60,
+    }).eligible,
+    false
+  );
+  assert.equal(
+    evaluateDeliveryOnlineConversion({
+      status: 'cancelled',
+      paymentMethod: 'bkash',
+      paymentStatus: 'pending',
+      paymentSplitMode: 'online_food_cash_delivery',
+      cashDueToRider: 60,
+    }).eligible,
+    false
+  );
+  assert.equal(
+    evaluateDeliveryOnlineConversion({
+      status: 'on_the_way',
+      paymentMethod: 'bkash',
+      paymentStatus: 'paid',
+      paymentSplitMode: 'full_online',
+      cashDueToRider: 0,
+    }).eligible,
+    false
+  );
+});
+

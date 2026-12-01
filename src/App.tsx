@@ -1891,6 +1891,7 @@ function MarketplaceApp() {
             initialToken={view.token}
             lang={lang}
             mapsApiKey={mapsApiKey}
+            paymentGateways={publicGateways}
             onBack={() => setView({ type: 'home' })}
           />
         ) : view.type === 'customer' ? (

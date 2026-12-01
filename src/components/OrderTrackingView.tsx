@@ -23,10 +23,13 @@ import {
   buildOrderTrackingUrl,
   calculateLiveRiderEta,
   computeOrderEtaSummary,
+  DEFAULT_PAYMENT_GATEWAYS,
+  evaluateDeliveryOnlineConversion,
   formatBdt,
   formatDurationEstimate,
   getDeliveryVehicleMeta,
   normalizeDeliveryVehicleMode,
+  normalizeGatewayCode,
   type LiveRouteTrafficSummary,
 } from '../lib/marketplace-logic';
 import { playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
@@ -36,6 +39,7 @@ import type {
   OrderEmailLog,
   OrderRecord,
   PaymentTransactionRecord,
+  PublicPaymentGateway,
   Restaurant,
   RiderLiveLocation,
 } from '../types/marketplace';
@@ -45,6 +49,7 @@ interface OrderTrackingViewProps {
   initialToken?: string;
   lang: Lang;
   mapsApiKey: string;
+  paymentGateways?: PublicPaymentGateway[];
   onBack: () => void;
 }
 
@@ -63,6 +68,7 @@ export function OrderTrackingView({
   initialToken,
   lang,
   mapsApiKey,
+  paymentGateways,
   onBack,
 }: OrderTrackingViewProps) {
   const [order, setOrder] = useState<OrderRecord | null>(null);
@@ -76,6 +82,10 @@ export function OrderTrackingView({
   >([]);
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
+  const [selectedDeliveryGateway, setSelectedDeliveryGateway] = useState<string>('bkash');
+  const [payingDeliveryOnline, setPayingDeliveryOnline] = useState(false);
+  const [deliveryPayNotice, setDeliveryPayNotice] = useState<string | null>(null);
+  const [deliveryPayError, setDeliveryPayError] = useState<string | null>(null);
 
   // Email tracking state
   const [trackEmailInput, setTrackEmailInput] = useState('');
@@ -194,6 +204,24 @@ export function OrderTrackingView({
       .catch(() => {});
   }, [order, restaurant, riderLocation?.vehicleType, nearestRider?.vehicleType]);
 
+  const onlineGateways = React.useMemo(() => {
+    const raw =
+      paymentGateways && paymentGateways.length > 0
+        ? paymentGateways
+        : DEFAULT_PAYMENT_GATEWAYS.map((g) => ({ ...g, isConfigured: true }));
+    return raw.filter((g) => g.isActive && normalizeGatewayCode(g.code) !== 'cod');
+  }, [paymentGateways]);
+
+  useEffect(() => {
+    if (!order) return;
+    const currentCode = normalizeGatewayCode(order.paymentMethod || '');
+    if (currentCode && currentCode !== 'cod' && onlineGateways.some((g) => g.code === currentCode)) {
+      setSelectedDeliveryGateway(currentCode);
+    } else if (onlineGateways[0]?.code) {
+      setSelectedDeliveryGateway(onlineGateways[0].code);
+    }
+  }, [order?.id, order?.paymentMethod, onlineGateways]);
+
   const handleVerifyPayment = async () => {
     if (!order) return;
     setVerifying(true);
@@ -209,6 +237,48 @@ export function OrderTrackingView({
       await loadOrder();
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const handlePayDeliveryOnline = async () => {
+    if (!order) return;
+    setPayingDeliveryOnline(true);
+    setDeliveryPayError(null);
+    setDeliveryPayNotice(null);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        order: OrderRecord;
+        transactions?: PaymentTransactionRecord[];
+        history?: Array<{ id: number; status: string; note: string; createdAt: string }>;
+        message?: string;
+      }>(`/api/orders/${order.id}/pay-delivery-online`, {
+        method: 'POST',
+        body: JSON.stringify({
+          paymentMethod: selectedDeliveryGateway,
+          token: initialToken || order.trackingToken || undefined,
+        }),
+      });
+      setOrder(res.order);
+      if (res.transactions) setTransactions(res.transactions);
+      if (res.history) setHistory(res.history);
+      setDeliveryPayNotice(
+        res.message ||
+          (lang === 'bn'
+            ? 'ডেলিভারি ফি অনলাইনে যুক্ত ও পরিশোধ সম্পন্ন হয়েছে।'
+            : 'Delivery fee updated to online payment.')
+      );
+      await loadOrder();
+    } catch (err: unknown) {
+      setDeliveryPayError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+          ? 'ডেলিভারি ফি অনলাইন পেমেন্ট সম্পন্ন করা যায়নি।'
+          : 'Failed to pay delivery fee online.'
+      );
+    } finally {
+      setPayingDeliveryOnline(false);
     }
   };
 
@@ -484,6 +554,123 @@ export function OrderTrackingView({
           );
         })()}
 
+        {deliveryPayNotice && (
+          <div
+            data-testid="delivery-pay-success-banner"
+            className="mt-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{deliveryPayNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDeliveryPayNotice(null)}
+              className="text-emerald-700 hover:text-emerald-900 p-0.5"
+              aria-label="Dismiss payment notice"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {(() => {
+          const deliveryConversion = evaluateDeliveryOnlineConversion(order);
+          if (!deliveryConversion.eligible || onlineGateways.length === 0) return null;
+          const deliveryAmount = order.cashDueToRider ?? order.deliveryFee;
+          return (
+            <div
+              data-testid="pay-delivery-online-card"
+              className="mt-4 p-4 rounded-xl border border-amber-200 bg-amber-50/70 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-[#2E3138]">
+                    {deliveryConversion.conversionKind === 'merge_pending_to_full_online'
+                      ? lang === 'bn'
+                        ? `ভুলে Online + Cash সিলেক্ট করেছেন? ডেলিভারি ফি (+${formatBdt(deliveryAmount, lang)}) অনলাইনে যুক্ত করুন`
+                        : `Selected Online + Cash by mistake? Include Delivery Fee (+${formatBdt(deliveryAmount, lang)}) Online`
+                      : deliveryConversion.conversionKind === 'convert_cod_to_full_online'
+                      ? lang === 'bn'
+                        ? `ক্যাশ অন ডেলিভারির বদলে সম্পূর্ণ বিল (${formatBdt(deliveryConversion.chargeAmount, lang)}) অনলাইনে পে করুন`
+                        : `Switch Cash on Delivery to Online Payment (${formatBdt(deliveryConversion.chargeAmount, lang)})`
+                      : lang === 'bn'
+                      ? `পরবর্তীতে ডেলিভারি ফি অনলাইনে পে করুন (${formatBdt(deliveryConversion.chargeAmount, lang)})`
+                      : `Pay Delivery Fee Online (${formatBdt(deliveryConversion.chargeAmount, lang)})`}
+                  </p>
+                  <p className="text-[11px] text-neutral-600 mt-0.5">
+                    {deliveryConversion.conversionKind === 'merge_pending_to_full_online'
+                      ? lang === 'bn'
+                        ? `ডেলিভারি ফি অনলাইনে যুক্ত করলে রাইডারকে কোনো নগদ (৳০) দিতে হবে না — একসাথে ${formatBdt(order.totalAmount, lang)} অনলাইনে পে করুন।`
+                        : `Merge delivery fee into your online total (${formatBdt(order.totalAmount, lang)}) so ৳0 cash is due to the rider.`
+                      : lang === 'bn'
+                      ? `এখনই অনলাইনে পেমেন্ট করলে রাইডারকে ডেলিভারির সময় কোনো নগদ (৳০) দিতে হবে না।`
+                      : `Settle delivery fee online now so the rider collects ৳0 cash at your door.`}
+                  </p>
+                </div>
+                <span className="text-xs font-bold text-[#E21B70] tabular-nums">
+                  {formatBdt(deliveryConversion.chargeAmount, lang)}
+                </span>
+              </div>
+
+              {deliveryPayError && (
+                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                  {deliveryPayError}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Select online gateway for delivery fee">
+                  {onlineGateways.map((gw) => {
+                    const active = selectedDeliveryGateway === gw.code;
+                    return (
+                      <button
+                        key={gw.code}
+                        type="button"
+                        onClick={() => setSelectedDeliveryGateway(gw.code)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                          active
+                            ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                            : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300'
+                        }`}
+                      >
+                        {lang === 'bn' ? gw.nameBn || gw.name : gw.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="pay-delivery-online-btn"
+                  disabled={payingDeliveryOnline}
+                  onClick={handlePayDeliveryOnline}
+                  className="px-4 py-2 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>
+                    {payingDeliveryOnline
+                      ? lang === 'bn'
+                        ? 'প্রসেস হচ্ছে...'
+                        : 'Processing...'
+                      : deliveryConversion.conversionKind === 'merge_pending_to_full_online'
+                      ? lang === 'bn'
+                        ? `ডেলিভারি ফি অনলাইনে যুক্ত করুন (+${formatBdt(deliveryAmount, lang)})`
+                        : `Include Delivery Fee Online (+${formatBdt(deliveryAmount, lang)})`
+                      : deliveryConversion.conversionKind === 'convert_cod_to_full_online'
+                      ? lang === 'bn'
+                        ? `সম্পূর্ণ বিল অনলাইনে পে করুন (${formatBdt(deliveryConversion.chargeAmount, lang)})`
+                        : `Pay Full Total Online (${formatBdt(deliveryConversion.chargeAmount, lang)})`
+                      : lang === 'bn'
+                      ? `ডেলিভারি ফি অনলাইনে পে করুন (${formatBdt(deliveryConversion.chargeAmount, lang)})`
+                      : `Pay Delivery Fee Online (${formatBdt(deliveryConversion.chargeAmount, lang)})`}
+                  </span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {order.paymentMethod !== 'cod' && order.paymentStatus === 'pending' && !isCancelled && (
           <div className="mt-4 p-4 rounded-xl bg-[#FFF0F6] border border-[#E21B70]/20 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 text-sm text-[#2E3138]">
@@ -510,6 +697,10 @@ export function OrderTrackingView({
                   ? lang === 'bn'
                     ? 'যাচাই হচ্ছে...'
                     : 'Verifying...'
+                  : order.paymentSplitMode === 'full_online'
+                  ? lang === 'bn'
+                    ? 'সম্পূর্ণ অনলাইন পেমেন্ট যাচাই করুন'
+                    : 'Complete & Verify Full Payment'
                   : lang === 'bn'
                   ? 'অনলাইন ফুড পেমেন্ট যাচাই করুন'
                   : 'Complete & Verify Payment'}

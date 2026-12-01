@@ -5023,6 +5023,112 @@ function canVendorProcessPrepaidOrder(order) {
   }
   return { allowed: true };
 }
+function evaluateDeliveryOnlineConversion(order) {
+  const status = String(order.status || "").trim().toLowerCase();
+  const method = String(order.paymentMethod || "").trim().toLowerCase();
+  const pStatus = String(order.paymentStatus || "").trim().toLowerCase();
+  const splitMode = String(order.paymentSplitMode || "").trim().toLowerCase();
+  const cashStatus = String(order.cashCollectionStatus || "").trim().toLowerCase();
+  const total = Math.max(0, Math.round(Number(order.totalAmount) || 0));
+  const deliveryFee = Math.max(0, Math.round(Number(order.deliveryFee) || 0));
+  const cashDue = Math.max(
+    0,
+    Math.round(
+      typeof order.cashDueToRider === "number" ? order.cashDueToRider : method === "cod" ? total : splitMode === "full_online" ? 0 : deliveryFee
+    )
+  );
+  if (status === "delivered" || status === "cancelled") {
+    return {
+      eligible: false,
+      reason: "Cannot pay delivery fee online after order is delivered or cancelled.",
+      conversionKind: "charge_delivery_fee_only",
+      chargeAmount: 0,
+      nextPaymentSplitMode: "full_online",
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: pStatus === "paid" ? "paid" : "pending"
+    };
+  }
+  if (pStatus === "refunded") {
+    return {
+      eligible: false,
+      reason: "Refunded orders cannot convert delivery fee payment online.",
+      conversionKind: "charge_delivery_fee_only",
+      chargeAmount: 0,
+      nextPaymentSplitMode: "full_online",
+      nextOnlineFoodPaidAmount: 0,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: "pending"
+    };
+  }
+  if ((splitMode === "full_online" || cashDue <= 0) && pStatus === "paid") {
+    return {
+      eligible: false,
+      reason: "Delivery fee and total order are already paid online.",
+      conversionKind: "charge_delivery_fee_only",
+      chargeAmount: 0,
+      nextPaymentSplitMode: "full_online",
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: "paid"
+    };
+  }
+  if (splitMode === "full_online" && method !== "cod" && pStatus !== "paid") {
+    return {
+      eligible: false,
+      reason: "This order is already set to Full Total Pay Online. Verify the pending online payment.",
+      conversionKind: "merge_pending_to_full_online",
+      chargeAmount: total,
+      nextPaymentSplitMode: "full_online",
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: "pending"
+    };
+  }
+  if (method !== "cod" && pStatus === "paid" && cashStatus === "collected") {
+    return {
+      eligible: false,
+      reason: "Delivery cash has already been collected.",
+      conversionKind: "charge_delivery_fee_only",
+      chargeAmount: 0,
+      nextPaymentSplitMode: "full_online",
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: "paid"
+    };
+  }
+  if (method === "cod" && pStatus !== "paid") {
+    return {
+      eligible: true,
+      conversionKind: "convert_cod_to_full_online",
+      chargeAmount: total,
+      nextPaymentSplitMode: "full_online",
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: "paid"
+    };
+  }
+  if (method !== "cod" && pStatus !== "paid") {
+    return {
+      eligible: true,
+      conversionKind: "merge_pending_to_full_online",
+      chargeAmount: total,
+      nextPaymentSplitMode: "full_online",
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: "pending"
+    };
+  }
+  return {
+    eligible: true,
+    conversionKind: "charge_delivery_fee_only",
+    chargeAmount: cashDue,
+    nextPaymentSplitMode: "full_online",
+    nextOnlineFoodPaidAmount: total,
+    nextCashDueToRider: 0,
+    nextPaymentStatus: "paid"
+  };
+}
 function summarizeRiderWalletLedger(entries) {
   let totalCashCollected = 0;
   let totalRiderEarnings = 0;
@@ -8209,15 +8315,18 @@ async function recordRiderDeliveryWalletIdempotent(orderId, collectedCashInput, 
     }
     const delCashKey = `delivery_cash:${order.orderNumber}`;
     const existingDelTx = await tx.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
+    const isPrepaidOnlineDelivery = order.paymentSplitMode === "full_online" && finalCollectedCash === 0;
     if (existingDelTx.length > 0) {
-      await tx.update(paymentTransactions).set({
-        amount: finalCollectedCash,
-        status: "succeeded",
-        riderUid: order.riderUid || existingDelTx[0].riderUid || "",
-        note: `Cash delivery charge collected by rider (${actorUid})`,
-        updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
-    } else {
+      if (!isPrepaidOnlineDelivery || existingDelTx[0].status !== "succeeded") {
+        await tx.update(paymentTransactions).set({
+          amount: finalCollectedCash,
+          status: "succeeded",
+          riderUid: order.riderUid || existingDelTx[0].riderUid || "",
+          note: isPrepaidOnlineDelivery ? existingDelTx[0].note || "Settled online in full (\u09F30 cash due to rider)" : `Cash delivery charge collected by rider (${actorUid})`,
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
+      }
+    } else if (!isPrepaidOnlineDelivery) {
       await tx.insert(paymentTransactions).values({
         orderId: order.id,
         orderNumber: order.orderNumber,
@@ -8251,9 +8360,9 @@ async function recordRiderDeliveryWalletIdempotent(orderId, collectedCashInput, 
       commissionOwedDelta: 0,
       commissionSettledDelta: 0,
       referenceId: `DEL-${order.orderNumber}`,
-      note: `Cash collected \u09F3${finalCollectedCash} \xB7 Rider earned \u09F3${riderShare}`
+      note: isPrepaidOnlineDelivery ? `Online delivery paid (\u09F30 cash) \xB7 Rider earned \u09F3${riderShare}` : `Cash collected \u09F3${finalCollectedCash} \xB7 Rider earned \u09F3${riderShare}`
     }).onConflictDoNothing({ target: riderWalletLedger.idempotencyKey });
-    if (foodoraCommission > 0) {
+    if (foodoraCommission > 0 && finalCollectedCash > 0) {
       await tx.insert(riderWalletLedger).values({
         riderUid: order.riderUid,
         orderId: order.id,
@@ -9499,6 +9608,361 @@ app.post("/api/orders/:id/send-tracking-email", optionalAuth, async (req, res) =
     });
   } catch (error) {
     return res.status(500).json({ error: error.message || "Failed to send tracking email" });
+  }
+});
+app.post("/api/orders/:id/pay-delivery-online", optionalAuth, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: "Invalid order ID" });
+  }
+  const schema = z.object({
+    paymentMethod: z.string().trim().min(2).max(40).optional(),
+    token: z.string().trim().optional()
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid payment conversion request" });
+  }
+  try {
+    const gatewayRows = await ensureDefaultPaymentGateways();
+    const actorUid = req.user?.uid || "tracking_token_customer";
+    const outcome = await db.transaction(async (tx) => {
+      const orderRows = await tx.select().from(orders).where(eq5(orders.id, id)).limit(1);
+      if (orderRows.length === 0) {
+        return { ok: false, statusCode: 404, error: "Order not found" };
+      }
+      const order = orderRows[0];
+      const isAdmin = req.user?.role === "super_admin" || req.user?.role === "admin";
+      const isOwner = Boolean(
+        req.user?.uid && req.user.uid === order.customerUid || req.user?.email && doesEmailMatchOrder(order.customerEmail, req.user.email)
+      );
+      const hasToken = Boolean(
+        parsed.data.token && order.trackingToken && parsed.data.token === order.trackingToken
+      );
+      if (!isAdmin && !isOwner && !hasToken) {
+        return {
+          ok: false,
+          statusCode: 403,
+          error: "Sign in or use your order tracking link to pay the delivery fee online."
+        };
+      }
+      const evaluation = evaluateDeliveryOnlineConversion(order);
+      if (!evaluation.eligible) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: evaluation.reason || "Order is not eligible for online delivery fee payment."
+        };
+      }
+      const requestedMethod = normalizeGatewayCode(parsed.data.paymentMethod || "");
+      const fallbackOnlineMethod = order.paymentMethod && normalizeGatewayCode(order.paymentMethod) !== "cod" ? normalizeGatewayCode(order.paymentMethod) : "bkash";
+      const chosenMethod = requestedMethod || fallbackOnlineMethod;
+      if (!chosenMethod || chosenMethod === "cod") {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: "Please select an online payment gateway (bKash, Nagad, or SSLCommerz)."
+        };
+      }
+      const matchedGateway = gatewayRows.find(
+        (g) => normalizeGatewayCode(g.code) === chosenMethod && g.isActive
+      );
+      if (!matchedGateway) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: `Selected payment gateway "${chosenMethod}" is inactive or unavailable.`
+        };
+      }
+      const restRows = await tx.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq5(restaurants.id, order.restaurantId)).limit(1);
+      const restaurantOwnerUid = restRows[0]?.ownerUid || "";
+      const delCashKey = `delivery_cash:${order.orderNumber}`;
+      const foodPayKey = `food_pay:${order.orderNumber}`;
+      let updatedOrder2 = order;
+      let statusNote = "";
+      let actionMessage = "";
+      if (evaluation.conversionKind === "merge_pending_to_full_online") {
+        const updatedRows = await tx.update(orders).set({
+          paymentMethod: chosenMethod,
+          paymentSplitMode: "full_online",
+          onlineFoodPaidAmount: evaluation.nextOnlineFoodPaidAmount,
+          cashDueToRider: 0,
+          cashCollectionStatus: "collected",
+          cashCollectedAmount: 0,
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(eq5(orders.id, order.id)).returning();
+        updatedOrder2 = updatedRows[0] || order;
+        const existingFoodTx = await tx.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, foodPayKey)).limit(1);
+        if (existingFoodTx.length > 0) {
+          await tx.update(paymentTransactions).set({
+            paymentMethod: chosenMethod,
+            amount: evaluation.nextOnlineFoodPaidAmount,
+            note: `Full total online payment (Food + Delivery merged after checkout via ${chosenMethod.toUpperCase()})`,
+            updatedAt: /* @__PURE__ */ new Date()
+          }).where(eq5(paymentTransactions.idempotencyKey, foodPayKey));
+        }
+        const existingDelCashTx = await tx.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
+        if (existingDelCashTx.length > 0) {
+          await tx.update(paymentTransactions).set({
+            amount: 0,
+            status: "succeeded",
+            note: `Delivery fee merged into full online payment via ${chosenMethod.toUpperCase()}`,
+            updatedAt: /* @__PURE__ */ new Date()
+          }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
+        }
+        statusNote = `Customer switched to Full Total Pay Online via ${chosenMethod.toUpperCase()} (\u09F3${evaluation.nextOnlineFoodPaidAmount} pending verification \xB7 \u09F30 cash to rider)`;
+        actionMessage = `Delivery fee added to your ${chosenMethod.toUpperCase()} total (\u09F3${evaluation.nextOnlineFoodPaidAmount}). Verify payment below to complete.`;
+      } else if (evaluation.conversionKind === "convert_cod_to_full_online") {
+        const session = initiatePaymentSession(
+          chosenMethod,
+          order.orderNumber,
+          evaluation.chargeAmount,
+          matchedGateway
+        );
+        const verification = verifyPaymentServerSide(
+          chosenMethod,
+          session.transactionId,
+          evaluation.chargeAmount,
+          matchedGateway
+        );
+        if (!verification.verified) {
+          return {
+            ok: false,
+            statusCode: 400,
+            error: verification.message || "Online payment verification failed."
+          };
+        }
+        const updatedRows = await tx.update(orders).set({
+          paymentMethod: chosenMethod,
+          paymentStatus: "paid",
+          paymentTxId: verification.transactionId,
+          paymentSplitMode: "full_online",
+          onlineFoodPaidAmount: evaluation.chargeAmount,
+          cashDueToRider: 0,
+          cashCollectionStatus: "collected",
+          cashCollectedAmount: 0,
+          cashCollectedAt: /* @__PURE__ */ new Date(),
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(eq5(orders.id, order.id)).returning();
+        updatedOrder2 = updatedRows[0] || order;
+        await tx.insert(paymentTransactions).values({
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          txKind: "food_payment",
+          idempotencyKey: foodPayKey,
+          payerRole: "customer",
+          recipientRole: "platform_restaurant",
+          paymentMethod: chosenMethod,
+          amount: evaluation.chargeAmount,
+          status: "succeeded",
+          gatewayTxId: verification.transactionId,
+          note: `Converted from COD to Full Total Online via ${chosenMethod.toUpperCase()}`
+        }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
+        const existingDelCashTx = await tx.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
+        if (existingDelCashTx.length > 0) {
+          await tx.update(paymentTransactions).set({
+            amount: 0,
+            status: "succeeded",
+            note: `Converted from COD to online payment (${verification.transactionId})`,
+            updatedAt: /* @__PURE__ */ new Date()
+          }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
+        }
+        statusNote = `Converted from Cash on Delivery to Full Online Payment \u09F3${evaluation.chargeAmount} via ${chosenMethod.toUpperCase()} (${verification.transactionId})`;
+        actionMessage = `Full order total \u09F3${evaluation.chargeAmount} paid online via ${chosenMethod.toUpperCase()}. \u09F30 cash due to rider.`;
+      } else {
+        const delSession = initiatePaymentSession(
+          chosenMethod,
+          `${order.orderNumber}-DEL`,
+          evaluation.chargeAmount,
+          matchedGateway
+        );
+        const delVerification = verifyPaymentServerSide(
+          chosenMethod,
+          delSession.transactionId,
+          evaluation.chargeAmount,
+          matchedGateway
+        );
+        if (!delVerification.verified) {
+          return {
+            ok: false,
+            statusCode: 400,
+            error: delVerification.message || "Online delivery fee payment verification failed."
+          };
+        }
+        const updatedRows = await tx.update(orders).set({
+          paymentSplitMode: "full_online",
+          onlineFoodPaidAmount: evaluation.nextOnlineFoodPaidAmount,
+          cashDueToRider: 0,
+          cashCollectionStatus: "collected",
+          cashCollectedAmount: 0,
+          cashCollectedAt: /* @__PURE__ */ new Date(),
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(eq5(orders.id, order.id)).returning();
+        updatedOrder2 = updatedRows[0] || order;
+        await tx.insert(paymentTransactions).values({
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          txKind: "delivery_online_payment",
+          idempotencyKey: `delivery_online:${order.orderNumber}`,
+          payerRole: "customer",
+          recipientRole: "platform_rider",
+          paymentMethod: chosenMethod,
+          amount: evaluation.chargeAmount,
+          status: "succeeded",
+          gatewayTxId: delVerification.transactionId,
+          riderUid: order.riderUid || "",
+          note: `Delivery fee \u09F3${evaluation.chargeAmount} paid online via ${chosenMethod.toUpperCase()} (\u09F30 cash due to rider)`
+        }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
+        const existingDelCashTx = await tx.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
+        if (existingDelCashTx.length > 0) {
+          await tx.update(paymentTransactions).set({
+            amount: 0,
+            status: "succeeded",
+            note: `Settled online via ${chosenMethod.toUpperCase()} (${delVerification.transactionId}) \u2014 \u09F30 cash due`,
+            updatedAt: /* @__PURE__ */ new Date()
+          }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
+        }
+        statusNote = `Delivery fee \u09F3${evaluation.chargeAmount} paid online via ${chosenMethod.toUpperCase()} (${delVerification.transactionId}) \u2014 \u09F30 cash due to rider`;
+        actionMessage = `Delivery fee \u09F3${evaluation.chargeAmount} paid online via ${chosenMethod.toUpperCase()}. \u09F30 cash due to rider!`;
+      }
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        status: updatedOrder2.status,
+        note: statusNote,
+        actorUid
+      });
+      const notifRows = [
+        {
+          recipientUid: order.customerUid,
+          roleTarget: "customer",
+          title: `Delivery Fee Online \xB7 ${order.orderNumber}`,
+          message: actionMessage,
+          type: "order",
+          relatedOrderId: order.id
+        },
+        {
+          recipientUid: "role-super_admin",
+          roleTarget: "super_admin",
+          title: `Delivery Online Update \xB7 ${order.orderNumber}`,
+          message: statusNote,
+          type: "order",
+          relatedOrderId: order.id
+        }
+      ];
+      if (restaurantOwnerUid) {
+        notifRows.push({
+          recipientUid: restaurantOwnerUid,
+          roleTarget: "restaurant_owner",
+          title: `Order ${order.orderNumber} Payment Updated`,
+          message: statusNote,
+          type: "order",
+          relatedOrderId: order.id
+        });
+      }
+      if (order.riderUid) {
+        notifRows.push({
+          recipientUid: order.riderUid,
+          roleTarget: "rider",
+          title: `\u09F30 Cash Due \xB7 ${order.orderNumber}`,
+          message: `Customer paid delivery fee online for ${order.orderNumber}. Do NOT collect cash on delivery.`,
+          type: "order",
+          relatedOrderId: order.id
+        });
+      }
+      await tx.insert(notifications).values(notifRows);
+      return {
+        ok: true,
+        order: updatedOrder2,
+        evaluation,
+        chosenMethod,
+        restaurantOwnerUid,
+        statusNote,
+        actionMessage
+      };
+    });
+    if (!outcome.ok) {
+      return res.status(outcome.statusCode).json({ error: outcome.error });
+    }
+    const detail = await getOrderById(id);
+    const updatedOrder = detail?.order || outcome.order;
+    const recipientEmail = await resolveCustomerEmailForOrder(
+      updatedOrder.customerEmail,
+      updatedOrder.customerUid
+    );
+    if (recipientEmail && updatedOrder.paymentStatus === "paid") {
+      await sendAndLogOrderTrackingEmail({
+        origin: getRequestOrigin(req),
+        orderId: updatedOrder.id,
+        orderNumber: updatedOrder.orderNumber,
+        trackingToken: updatedOrder.trackingToken,
+        customerName: updatedOrder.customerName,
+        customerEmail: recipientEmail,
+        restaurantName: updatedOrder.restaurantName,
+        deliveryArea: updatedOrder.deliveryArea,
+        deliveryAddress: updatedOrder.deliveryAddress,
+        subtotal: updatedOrder.subtotal,
+        discountAmount: updatedOrder.discountAmount,
+        couponCode: updatedOrder.couponCode,
+        deliveryFee: updatedOrder.deliveryFee,
+        serviceFee: updatedOrder.serviceFee,
+        taxAmount: updatedOrder.taxAmount,
+        totalAmount: updatedOrder.totalAmount,
+        paymentMethod: updatedOrder.paymentMethod,
+        paymentStatus: updatedOrder.paymentStatus,
+        status: updatedOrder.status,
+        statusEvent: "payment_verified",
+        statusNote: outcome.statusNote,
+        riderName: updatedOrder.riderName,
+        etaMinutes: updatedOrder.estimatedMinutes,
+        createdAt: updatedOrder.createdAt,
+        paymentSplitMode: updatedOrder.paymentSplitMode,
+        onlineFoodPaidAmount: updatedOrder.onlineFoodPaidAmount,
+        cashDueToRider: updatedOrder.cashDueToRider,
+        items: updatedOrder.itemsSnapshotJson
+      }).catch(() => null);
+    }
+    broadcastOrderEvent("order:updated", {
+      orderId: updatedOrder.id,
+      orderNumber: updatedOrder.orderNumber,
+      restaurantId: updatedOrder.restaurantId,
+      restaurantName: updatedOrder.restaurantName,
+      restaurantOwnerUid: outcome.restaurantOwnerUid || null,
+      customerUid: updatedOrder.customerUid,
+      riderUid: updatedOrder.riderUid,
+      riderName: updatedOrder.riderName,
+      status: updatedOrder.status,
+      deliveryMode: updatedOrder.deliveryMode,
+      deliveryArea: updatedOrder.deliveryArea,
+      totalAmount: updatedOrder.totalAmount
+    });
+    broadcastNotificationEvent({
+      recipientUid: updatedOrder.customerUid,
+      roleTarget: "customer",
+      title: `Delivery Fee Online \xB7 ${updatedOrder.orderNumber}`,
+      message: outcome.actionMessage,
+      type: "order",
+      relatedOrderId: updatedOrder.id
+    });
+    if (updatedOrder.riderUid) {
+      broadcastNotificationEvent({
+        recipientUid: updatedOrder.riderUid,
+        roleTarget: "rider",
+        title: `\u09F30 Cash Due \xB7 ${updatedOrder.orderNumber}`,
+        message: `Customer paid delivery fee online for ${updatedOrder.orderNumber}. Do NOT collect cash on delivery.`,
+        type: "order",
+        relatedOrderId: updatedOrder.id
+      });
+    }
+    return res.json({
+      ok: true,
+      order: updatedOrder,
+      transactions: detail?.transactions || [],
+      history: detail?.history || [],
+      conversion: outcome.evaluation,
+      message: outcome.actionMessage
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || "Could not process online delivery payment" });
   }
 });
 app.post("/api/orders", requireAuth, async (req, res) => {

@@ -5587,6 +5587,152 @@ export function canVendorProcessPrepaidOrder(order: {
   return { allowed: true };
 }
 
+export interface DeliveryOnlineConversionEvaluation {
+  eligible: boolean;
+  reason?: string;
+  conversionKind:
+    | 'merge_pending_to_full_online'
+    | 'charge_delivery_fee_only'
+    | 'convert_cod_to_full_online';
+  chargeAmount: number;
+  nextPaymentSplitMode: 'full_online';
+  nextOnlineFoodPaidAmount: number;
+  nextCashDueToRider: 0;
+  nextPaymentStatus: 'pending' | 'paid';
+}
+
+export function evaluateDeliveryOnlineConversion(order: {
+  status?: string | null;
+  paymentMethod?: string | null;
+  paymentStatus?: string | null;
+  paymentSplitMode?: string | null;
+  cashCollectionStatus?: string | null;
+  totalAmount?: number | null;
+  deliveryFee?: number | null;
+  onlineFoodPaidAmount?: number | null;
+  cashDueToRider?: number | null;
+}): DeliveryOnlineConversionEvaluation {
+  const status = String(order.status || '').trim().toLowerCase();
+  const method = String(order.paymentMethod || '').trim().toLowerCase();
+  const pStatus = String(order.paymentStatus || '').trim().toLowerCase();
+  const splitMode = String(order.paymentSplitMode || '').trim().toLowerCase();
+  const cashStatus = String(order.cashCollectionStatus || '').trim().toLowerCase();
+  const total = Math.max(0, Math.round(Number(order.totalAmount) || 0));
+  const deliveryFee = Math.max(0, Math.round(Number(order.deliveryFee) || 0));
+  const cashDue = Math.max(
+    0,
+    Math.round(
+      typeof order.cashDueToRider === 'number'
+        ? order.cashDueToRider
+        : method === 'cod'
+        ? total
+        : splitMode === 'full_online'
+        ? 0
+        : deliveryFee
+    )
+  );
+
+  if (status === 'delivered' || status === 'cancelled') {
+    return {
+      eligible: false,
+      reason: 'Cannot pay delivery fee online after order is delivered or cancelled.',
+      conversionKind: 'charge_delivery_fee_only',
+      chargeAmount: 0,
+      nextPaymentSplitMode: 'full_online',
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: pStatus === 'paid' ? 'paid' : 'pending',
+    };
+  }
+
+  if (pStatus === 'refunded') {
+    return {
+      eligible: false,
+      reason: 'Refunded orders cannot convert delivery fee payment online.',
+      conversionKind: 'charge_delivery_fee_only',
+      chargeAmount: 0,
+      nextPaymentSplitMode: 'full_online',
+      nextOnlineFoodPaidAmount: 0,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: 'pending',
+    };
+  }
+
+  if ((splitMode === 'full_online' || cashDue <= 0) && pStatus === 'paid') {
+    return {
+      eligible: false,
+      reason: 'Delivery fee and total order are already paid online.',
+      conversionKind: 'charge_delivery_fee_only',
+      chargeAmount: 0,
+      nextPaymentSplitMode: 'full_online',
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: 'paid',
+    };
+  }
+
+  if (splitMode === 'full_online' && method !== 'cod' && pStatus !== 'paid') {
+    return {
+      eligible: false,
+      reason: 'This order is already set to Full Total Pay Online. Verify the pending online payment.',
+      conversionKind: 'merge_pending_to_full_online',
+      chargeAmount: total,
+      nextPaymentSplitMode: 'full_online',
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: 'pending',
+    };
+  }
+
+  if (method !== 'cod' && pStatus === 'paid' && cashStatus === 'collected') {
+    return {
+      eligible: false,
+      reason: 'Delivery cash has already been collected.',
+      conversionKind: 'charge_delivery_fee_only',
+      chargeAmount: 0,
+      nextPaymentSplitMode: 'full_online',
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: 'paid',
+    };
+  }
+
+  if (method === 'cod' && pStatus !== 'paid') {
+    return {
+      eligible: true,
+      conversionKind: 'convert_cod_to_full_online',
+      chargeAmount: total,
+      nextPaymentSplitMode: 'full_online',
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: 'paid',
+    };
+  }
+
+  if (method !== 'cod' && pStatus !== 'paid') {
+    return {
+      eligible: true,
+      conversionKind: 'merge_pending_to_full_online',
+      chargeAmount: total,
+      nextPaymentSplitMode: 'full_online',
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: 'pending',
+    };
+  }
+
+  // State B: Food already paid online, customer now pays remaining delivery fee online
+  return {
+    eligible: true,
+    conversionKind: 'charge_delivery_fee_only',
+    chargeAmount: cashDue,
+    nextPaymentSplitMode: 'full_online',
+    nextOnlineFoodPaidAmount: total,
+    nextCashDueToRider: 0,
+    nextPaymentStatus: 'paid',
+  };
+}
+
 export interface RiderWalletLedgerSummary {
   totalCashCollected: number;
   totalRiderEarnings: number;

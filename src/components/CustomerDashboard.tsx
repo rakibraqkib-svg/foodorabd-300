@@ -331,13 +331,28 @@ export function CustomerDashboard({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-3">
                   <div className="text-right tabular-nums">
                     <p className="font-bold text-[#2E3138]">{formatBdt(ord.totalAmount, lang)}</p>
                     <p className="text-[11px] text-neutral-500 uppercase">
                       {ord.paymentMethod} · {ord.paymentStatus}
                     </p>
                   </div>
+                  {!['delivered', 'cancelled'].includes(ord.status) &&
+                    ord.paymentSplitMode !== 'full_online' &&
+                    ord.paymentMethod !== 'cod' &&
+                    (ord.cashDueToRider ?? ord.deliveryFee) > 0 &&
+                    ord.cashCollectionStatus !== 'collected' && (
+                      <button
+                        type="button"
+                        onClick={() => onTrackOrder(ord.id)}
+                        className="px-3 py-2 rounded-xl border border-[#E21B70]/40 bg-[#FFF0F6] hover:bg-[#FCE4EE] text-[#E21B70] text-xs font-semibold"
+                      >
+                        {lang === 'bn'
+                          ? `ডেলিভারি ফি (${formatBdt(ord.cashDueToRider ?? ord.deliveryFee, lang)}) অনলাইনে দিন`
+                          : `Pay Delivery ${formatBdt(ord.cashDueToRider ?? ord.deliveryFee, lang)} Online`}
+                      </button>
+                    )}
                   <button
                     type="button"
                     onClick={() => onTrackOrder(ord.id)}
