@@ -1736,17 +1736,27 @@ export function buildOrderTrackingEmailPayload(input: {
   const serviceFeeVal = Math.max(0, Number(input.serviceFee ?? 0));
   const taxVal = Math.max(0, Number(input.taxAmount ?? 0));
 
+  const isCodOrder = String(input.paymentMethod || '').toLowerCase() === 'cod';
+  const isFullOnlineOrder =
+    !isCodOrder && input.paymentSplitMode === 'full_online';
   const isSplitOrder =
-    input.paymentSplitMode === 'online_food_cash_delivery' ||
-    (typeof input.onlineFoodPaidAmount === 'number' && typeof input.cashDueToRider === 'number');
+    !isCodOrder &&
+    !isFullOnlineOrder &&
+    (input.paymentSplitMode === 'online_food_cash_delivery' ||
+      (typeof input.onlineFoodPaidAmount === 'number' &&
+        typeof input.cashDueToRider === 'number' &&
+        input.cashDueToRider > 0));
   const onlineFoodPart =
     typeof input.onlineFoodPaidAmount === 'number'
       ? Math.max(0, Math.round(input.onlineFoodPaidAmount))
+      : isFullOnlineOrder
+      ? input.totalAmount
       : Math.max(0, Math.round(input.totalAmount - deliveryFeeVal));
-  const cashRiderPart =
-    typeof input.cashDueToRider === 'number'
-      ? Math.max(0, Math.round(input.cashDueToRider))
-      : deliveryFeeVal;
+  const cashRiderPart = isFullOnlineOrder
+    ? 0
+    : typeof input.cashDueToRider === 'number'
+    ? Math.max(0, Math.round(input.cashDueToRider))
+    : deliveryFeeVal;
 
   const itemsBlock =
     itemsList.length > 0
@@ -1821,6 +1831,9 @@ export function buildOrderTrackingEmailPayload(input: {
                isSplitOrder
                  ? `<p style="margin:4px 0;color:#059669;"><span>Online Food Payment (${escapeXml(input.paymentMethod.toUpperCase())}):</span> <strong style="float:right;">৳${onlineFoodPart}</strong></p>
                     <p style="margin:4px 0;color:#B45309;"><span>Pay Cash to Rider (Delivery Charge):</span> <strong style="float:right;">৳${cashRiderPart}</strong></p>`
+                 : isFullOnlineOrder
+                 ? `<p style="margin:4px 0;color:#059669;"><span>Full Total Online (${escapeXml(input.paymentMethod.toUpperCase())}):</span> <strong style="float:right;">৳${input.totalAmount}</strong></p>
+                    <p style="margin:4px 0;color:#6B7280;"><span>Cash to Rider on Delivery:</span> <strong style="float:right;">৳0</strong></p>`
                  : ''
              }
              <p style="margin:6px 0 0;padding-top:6px;border-top:1px dashed #FBCFE8;font-size:13px;color:#E21B70;"><span><strong>${isSplitOrder ? 'Customer Total Cost:' : 'Total Payable:'}</strong></span> <strong style="float:right;">৳${input.totalAmount}</strong></p>
@@ -4008,6 +4021,15 @@ export function resolveRiderCashCollectAmount(
 } {
   const isCod = String(paymentMethod || '').toLowerCase() === 'cod';
   const splitMode = String(options?.paymentSplitMode || '').toLowerCase();
+  if (splitMode === 'full_online' && !isCod) {
+    return {
+      isCod: false,
+      isDeliveryCashOnly: false,
+      amountToCollect: 0,
+      statusLabelEn: 'Full total paid online (৳0 cash due)',
+      statusLabelBn: 'সম্পূর্ণ বিল অনলাইনে পরিশোধিত (৳০ ক্যাশ)',
+    };
+  }
   const hasDeliveryCashSplit = splitMode === 'online_food_cash_delivery';
 
   if (hasDeliveryCashSplit && !isCod) {
@@ -5469,7 +5491,7 @@ export function calculateZoneDistanceDeliveryFee(input: {
 }
 
 export interface SplitOrderFinancialBreakdown extends OrderFinancialBreakdown {
-  paymentSplitMode: 'online_food_cash_delivery' | 'legacy_cod';
+  paymentSplitMode: 'online_food_cash_delivery' | 'full_online' | 'legacy_cod';
   onlineFoodPayable: number;
   cashDueToRider: number;
   customerTotalCost: number;
@@ -5480,12 +5502,15 @@ export interface SplitOrderFinancialBreakdown extends OrderFinancialBreakdown {
 export function calculateSplitOrderFinancials(
   params: OrderFinancialParams & {
     paymentMethod?: string | null;
+    paymentSplitMode?: 'online_food_cash_delivery' | 'full_online' | 'legacy_cod' | string | null;
     riderEarningRule?: DeliveryFinancialConfig['riderEarningRule'] | null;
   }
 ): SplitOrderFinancialBreakdown {
   const base = calculateOrderFinancials(params);
   const method = String(params.paymentMethod || 'bkash').trim().toLowerCase();
   const isLegacyCod = method === 'cod';
+  const requestedSplitMode = String(params.paymentSplitMode || '').trim().toLowerCase();
+  const isFullOnline = !isLegacyCod && requestedSplitMode === 'full_online';
   const rule = params.riderEarningRule || DEFAULT_DELIVERY_FINANCIAL_CONFIG.riderEarningRule;
 
   let riderEarningAmount = 0;
@@ -5507,6 +5532,18 @@ export function calculateSplitOrderFinancials(
       paymentSplitMode: 'legacy_cod',
       onlineFoodPayable: 0,
       cashDueToRider: base.totalPayable,
+      customerTotalCost: base.totalPayable,
+      riderEarningAmount,
+      foodoraDeliveryCommission,
+    };
+  }
+
+  if (isFullOnline) {
+    return {
+      ...base,
+      paymentSplitMode: 'full_online',
+      onlineFoodPayable: base.totalPayable,
+      cashDueToRider: 0,
       customerTotalCost: base.totalPayable,
       riderEarningAmount,
       foodoraDeliveryCommission,

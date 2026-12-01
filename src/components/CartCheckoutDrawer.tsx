@@ -157,19 +157,29 @@ export function CartCheckoutDrawer({
     restaurant ||
     allRestaurants?.find((r) => r.id === cartItems[0]?.restaurantId) ||
     null;
-  const activeGateways = React.useMemo(() => {
+  const selectableGateways = React.useMemo(() => {
     const source =
       paymentGateways && paymentGateways.length > 0
         ? paymentGateways
         : DEFAULT_PAYMENT_GATEWAYS.map((g) => toPublicPaymentGatewayView(g, false));
     const filtered = source.filter(isGatewaySelectableAtCheckout);
-    const selectable =
-      filtered.length > 0
-        ? filtered
-        : DEFAULT_PAYMENT_GATEWAYS.map((g) => toPublicPaymentGatewayView(g, false));
-    const onlineOnly = selectable.filter((g) => g.code !== 'cod');
-    return onlineOnly.length > 0 ? onlineOnly : selectable;
+    return filtered.length > 0
+      ? filtered
+      : DEFAULT_PAYMENT_GATEWAYS.map((g) => toPublicPaymentGatewayView(g, false));
   }, [paymentGateways]);
+
+  const onlineGateways = React.useMemo(() => {
+    const onlineOnly = selectableGateways.filter((g) => g.code !== 'cod');
+    return onlineOnly.length > 0 ? onlineOnly : selectableGateways;
+  }, [selectableGateways]);
+
+  const [paymentOptionMode, setPaymentOptionMode] = useState<'online_food_cash_delivery' | 'full_online'>(
+    'online_food_cash_delivery'
+  );
+
+  const activeGateways = React.useMemo(() => {
+    return paymentOptionMode === 'online_food_cash_delivery' ? onlineGateways : selectableGateways;
+  }, [paymentOptionMode, onlineGateways, selectableGateways]);
 
   const [step, setStep] = useState<'cart' | 'checkout'>('cart');
   const [couponInput, setCouponInput] = useState('');
@@ -323,6 +333,7 @@ export function CartCheckoutDrawer({
     commissionRate: Number(primaryRestaurant?.commissionRate ?? 15),
     fixedCommission: primaryRestaurant?.fixedCommission ?? 0,
     paymentMethod,
+    paymentSplitMode: paymentOptionMode,
     riderEarningRule: activeFinancialConfig.riderEarningRule,
   });
   const matchedAreaZone = matchDhakaDeliveryZone(area);
@@ -409,6 +420,7 @@ export function CartCheckoutDrawer({
             deliveryMode,
             deliveryServiceCode,
             paymentMethod,
+            paymentSplitMode: financials.paymentSplitMode,
             couponCode: appliedCoupon?.code || '',
             items: items.map((i) => ({
               foodItemId: i.foodItemId,
@@ -691,30 +703,92 @@ export function CartCheckoutDrawer({
 
               <div
                 data-testid="cart-split-payment-breakdown"
-                className="rounded-xl border border-neutral-200 bg-white p-2.5 space-y-1.5 text-xs"
+                className="rounded-xl border border-neutral-200 bg-white p-2.5 space-y-2 text-xs"
               >
-                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
-                  <span className="font-semibold">
-                    {lang === 'bn'
-                      ? 'অনলাইনে পেমেন্ট (শুধু খাবার)'
-                      : 'Online Food Payment (Excl. Delivery)'}
-                  </span>
-                  <span className="font-bold tabular-nums">
-                    {formatBdt(financials.onlineFoodPayable, lang)}
-                  </span>
+                <div className="grid grid-cols-2 gap-1.5" data-testid="cart-payment-mode-toggle">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentOptionMode('online_food_cash_delivery')}
+                    className={`px-2 py-1.5 rounded-lg border text-left transition-colors ${
+                      paymentOptionMode === 'online_food_cash_delivery'
+                        ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                        : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-neutral-300'
+                    }`}
+                  >
+                    <p className="font-bold text-[11px]">
+                      {lang === 'bn' ? 'অনলাইন + ক্যাশ' : 'Online + Cash'}
+                    </p>
+                    <p className="text-[10px] opacity-80 truncate">
+                      {lang === 'bn' ? 'খাবার অনলাইনে · ডেলিভারি ক্যাশ' : 'Food online · Delivery cash'}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentOptionMode('full_online')}
+                    className={`px-2 py-1.5 rounded-lg border text-left transition-colors ${
+                      paymentOptionMode === 'full_online'
+                        ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                        : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-neutral-300'
+                    }`}
+                  >
+                    <p className="font-bold text-[11px]">
+                      {lang === 'bn' ? 'সম্পূর্ণ বিল (Total Pay)' : 'Normal Total Pay'}
+                    </p>
+                    <p className="text-[10px] opacity-80 truncate">
+                      {lang === 'bn' ? 'খাবার + ডেলিভারি একসাথে' : 'Full total (Online / COD)'}
+                    </p>
+                  </button>
                 </div>
-                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
-                  <span className="font-semibold">
-                    {lang === 'bn'
-                      ? 'রাইডারকে নগদ দিন (ডেলিভারি)'
-                      : 'Cash to Rider (Delivery Charge)'}
-                  </span>
-                  <span className="font-bold tabular-nums">
-                    {formatBdt(financials.cashDueToRider, lang)}
-                  </span>
-                </div>
+
+                {financials.paymentSplitMode === 'online_food_cash_delivery' ? (
+                  <>
+                    <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
+                      <span className="font-semibold">
+                        {lang === 'bn'
+                          ? 'অনলাইনে পেমেন্ট (শুধু খাবার)'
+                          : 'Online Food Payment (Excl. Delivery)'}
+                      </span>
+                      <span className="font-bold tabular-nums">
+                        {formatBdt(financials.onlineFoodPayable, lang)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                      <span className="font-semibold">
+                        {lang === 'bn'
+                          ? 'রাইডারকে নগদ দিন (ডেলিভারি)'
+                          : 'Cash to Rider (Delivery Charge)'}
+                      </span>
+                      <span className="font-bold tabular-nums">
+                        {formatBdt(financials.cashDueToRider, lang)}
+                      </span>
+                    </div>
+                  </>
+                ) : financials.paymentSplitMode === 'full_online' ? (
+                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
+                    <span className="font-semibold">
+                      {lang === 'bn'
+                        ? 'সম্পূর্ণ বিল অনলাইনে (ক্যাশ ৳০)'
+                        : 'Total Pay Online (৳0 Cash to Rider)'}
+                    </span>
+                    <span className="font-bold tabular-nums">
+                      {formatBdt(financials.customerTotalCost, lang)}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                    <span className="font-semibold">
+                      {lang === 'bn'
+                        ? 'ডেলিভারিতে সম্পূর্ণ ক্যাশ (COD)'
+                        : 'Total Pay Cash on Delivery (COD)'}
+                    </span>
+                    <span className="font-bold tabular-nums">
+                      {formatBdt(financials.customerTotalCost, lang)}
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between pt-1 px-1 font-bold text-sm text-[#2E3138]">
-                  <span>{lang === 'bn' ? 'গ্রাহকের মোট খরচ' : 'Customer Total Cost'}</span>
+                  <span>{lang === 'bn' ? 'সর্বমোট বিল (Total)' : 'Total Payable'}</span>
                   <div className="text-right tabular-nums">
                     <span className="text-[#E21B70]">{formatBdt(financials.customerTotalCost, lang)}</span>
                     <span className="ml-1.5 text-[10px] font-medium text-neutral-500">
@@ -1115,95 +1189,189 @@ export function CartCheckoutDrawer({
                 </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-                  {lang === 'bn'
-                    ? 'অনলাইন ফুড পেমেন্ট পদ্ধতি (শুধুমাত্র খাবারের দাম)'
-                    : 'Online Food Payment Method (Food Price Only)'}
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {activeGateways.map((pm) => {
-                    const selected = paymentMethod === pm.code;
-                    return (
-                      <button
-                        key={pm.code}
-                        type="button"
-                        onClick={() => setPaymentMethod(pm.code)}
-                        className={`px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-1.5 text-left ${
-                          selected
-                            ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
-                            : 'border-neutral-200 text-neutral-700 hover:border-neutral-300'
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-1.5 min-w-0">
-                          <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">{lang === 'bn' ? pm.nameBn : pm.name}</span>
-                        </span>
-                        {pm.code !== 'cod' && (
-                          <span
-                            className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                              pm.mode === 'live' && pm.isConfigured
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-neutral-100 text-neutral-500'
-                            }`}
-                          >
-                            {pm.mode === 'live' && pm.isConfigured ? 'Live' : 'Test'}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                    {lang === 'bn' ? 'পেমেন্ট সিস্টেম বেছে নিন' : 'Payment Style'}
+                  </label>
+                  <div className="grid grid-cols-2 gap-2" data-testid="checkout-payment-mode-toggle">
+                    <button
+                      type="button"
+                      data-testid="checkout-mode-split-btn"
+                      onClick={() => setPaymentOptionMode('online_food_cash_delivery')}
+                      className={`p-2.5 rounded-xl border text-left transition-colors ${
+                        paymentOptionMode === 'online_food_cash_delivery'
+                          ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                          : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300'
+                      }`}
+                    >
+                      <p className="text-xs font-bold">
+                        {lang === 'bn' ? 'অনলাইন + ক্যাশ (Split)' : 'Online + Cash (Split)'}
+                      </p>
+                      <p className="text-[10px] opacity-85 mt-0.5">
+                        {lang === 'bn'
+                          ? 'খাবার অনলাইনে · ডেলিভারি চার্জ ক্যাশ'
+                          : 'Pay food online · Delivery cash to rider'}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="checkout-mode-total-btn"
+                      onClick={() => setPaymentOptionMode('full_online')}
+                      className={`p-2.5 rounded-xl border text-left transition-colors ${
+                        paymentOptionMode === 'full_online'
+                          ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                          : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300'
+                      }`}
+                    >
+                      <p className="text-xs font-bold">
+                        {lang === 'bn' ? 'নরমাল টোটাল পে (Full)' : 'Normal Total Pay (Full)'}
+                      </p>
+                      <p className="text-[10px] opacity-85 mt-0.5">
+                        {lang === 'bn'
+                          ? 'খাবার + ডেলিভারি সম্পূর্ণ বিল একসাথে'
+                          : 'Pay full total (Online or Cash COD)'}
+                      </p>
+                    </button>
+                  </div>
                 </div>
-                {(() => {
-                  const chosen = activeGateways.find((g) => g.code === paymentMethod);
-                  return chosen?.instructions ? (
-                    <p className="text-[11px] text-neutral-500 mt-1.5">{chosen.instructions}</p>
-                  ) : null;
-                })()}
 
-                <div
-                  data-testid="checkout-split-payment-card"
-                  className="mt-3 rounded-xl border border-neutral-200 bg-neutral-50 p-3 space-y-2 text-xs"
-                >
-                  <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
-                    <div>
-                      <p className="font-bold">
-                        {lang === 'bn' ? 'অনলাইনে পরিশোধ (খাবার)' : 'Online Paid (Food Price)'}
-                      </p>
-                      <p className="text-[10px] text-emerald-700">
-                        {lang === 'bn'
-                          ? 'ডেলিভারি চার্জ বাদে · গেটওয়ে যাচাইকৃত'
-                          : 'Excludes delivery fee · Verified before kitchen prep'}
-                      </p>
-                    </div>
-                    <span className="font-bold text-sm tabular-nums">
-                      {formatBdt(financials.onlineFoodPayable, lang)}
-                    </span>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                    {paymentOptionMode === 'online_food_cash_delivery'
+                      ? lang === 'bn'
+                        ? 'অনলাইন ফুড পেমেন্ট মাধ্যম (শুধুমাত্র খাবারের দাম)'
+                        : 'Online Food Payment Method (Food Price Only)'
+                      : lang === 'bn'
+                      ? 'সম্পূর্ণ পেমেন্ট মাধ্যম (অনলাইন বা ক্যাশ অন ডেলিভারি)'
+                      : 'Total Payment Method (Full Online or Cash on Delivery)'}
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {activeGateways.map((pm) => {
+                      const selected = paymentMethod === pm.code;
+                      return (
+                        <button
+                          key={pm.code}
+                          type="button"
+                          onClick={() => setPaymentMethod(pm.code)}
+                          className={`px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-1.5 text-left ${
+                            selected
+                              ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                              : 'border-neutral-200 text-neutral-700 hover:border-neutral-300'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{lang === 'bn' ? pm.nameBn : pm.name}</span>
+                          </span>
+                          {pm.code !== 'cod' && (
+                            <span
+                              className={`text-[9px] uppercase font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                                pm.mode === 'live' && pm.isConfigured
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-neutral-100 text-neutral-500'
+                              }`}
+                            >
+                              {pm.mode === 'live' && pm.isConfigured ? 'Live' : 'Test'}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
+                  {(() => {
+                    const chosen = activeGateways.find((g) => g.code === paymentMethod);
+                    return chosen?.instructions ? (
+                      <p className="text-[11px] text-neutral-500 mt-1.5">{chosen.instructions}</p>
+                    ) : null;
+                  })()}
 
-                  <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
-                    <div>
-                      <p className="font-bold">
-                        {lang === 'bn'
-                          ? 'রাইডারকে নগদ দিন (ডেলিভারি চার্জ)'
-                          : 'Pay Cash to Rider (Delivery Charge)'}
-                      </p>
-                      <p className="text-[10px] text-amber-800">
-                        {lang === 'bn'
-                          ? 'ডেলিভারির সময় রাইডারের হাতে সরাসরি দেবেন'
-                          : 'Paid directly in cash to rider upon delivery'}
-                      </p>
+                  <div
+                    data-testid="checkout-split-payment-card"
+                    className="mt-3 rounded-xl border border-neutral-200 bg-neutral-50 p-3 space-y-2 text-xs"
+                  >
+                    {financials.paymentSplitMode === 'online_food_cash_delivery' ? (
+                      <>
+                        <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
+                          <div>
+                            <p className="font-bold">
+                              {lang === 'bn' ? 'অনলাইনে পরিশোধ (খাবার)' : 'Online Paid (Food Price)'}
+                            </p>
+                            <p className="text-[10px] text-emerald-700">
+                              {lang === 'bn'
+                                ? 'ডেলিভারি চার্জ বাদে · গেটওয়ে যাচাইকৃত'
+                                : 'Excludes delivery fee · Verified before kitchen prep'}
+                            </p>
+                          </div>
+                          <span className="font-bold text-sm tabular-nums">
+                            {formatBdt(financials.onlineFoodPayable, lang)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                          <div>
+                            <p className="font-bold">
+                              {lang === 'bn'
+                                ? 'রাইডারকে নগদ দিন (ডেলিভারি চার্জ)'
+                                : 'Pay Cash to Rider (Delivery Charge)'}
+                            </p>
+                            <p className="text-[10px] text-amber-800">
+                              {lang === 'bn'
+                                ? 'ডেলিভারির সময় রাইডারের হাতে সরাসরি দেবেন'
+                                : 'Paid directly in cash to rider upon delivery'}
+                            </p>
+                          </div>
+                          <span className="font-bold text-sm tabular-nums">
+                            {formatBdt(financials.cashDueToRider, lang)}
+                          </span>
+                        </div>
+                      </>
+                    ) : financials.paymentSplitMode === 'full_online' ? (
+                      <>
+                        <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
+                          <div>
+                            <p className="font-bold">
+                              {lang === 'bn'
+                                ? 'সম্পূর্ণ অর্ডার অনলাইনে পেমেন্ট (খাবার + ডেলিভারি)'
+                                : 'Total Pay Online (Food + Delivery)'}
+                            </p>
+                            <p className="text-[10px] text-emerald-700">
+                              {lang === 'bn'
+                                ? 'ডেলিভারির সময় রাইডারকে কোনো ক্যাশ দিতে হবে না (৳০)'
+                                : 'Full total settled online · ৳0 cash due to rider'}
+                            </p>
+                          </div>
+                          <span className="font-bold text-sm tabular-nums">
+                            {formatBdt(financials.customerTotalCost, lang)}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                        <div>
+                          <p className="font-bold">
+                            {lang === 'bn'
+                              ? 'ক্যাশ অন ডেলিভারি (সম্পূর্ণ বিল)'
+                              : 'Cash on Delivery (Full Total)'}
+                          </p>
+                          <p className="text-[10px] text-amber-800">
+                            {lang === 'bn'
+                              ? 'খাবার হাতে পেয়ে রাইডারকে সম্পূর্ণ টাকা নগদে দিন'
+                              : 'Pay full total in cash to rider upon delivery'}
+                          </p>
+                        </div>
+                        <span className="font-bold text-sm tabular-nums">
+                          {formatBdt(financials.customerTotalCost, lang)}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between pt-1 border-t border-neutral-200 font-bold text-sm text-[#2E3138]">
+                      <span>{lang === 'bn' ? 'সর্বমোট বিল (Total)' : 'Total Payable'}</span>
+                      <span className="text-[#E21B70] tabular-nums">
+                        {formatBdt(financials.customerTotalCost, lang)}
+                      </span>
                     </div>
-                    <span className="font-bold text-sm tabular-nums">
-                      {formatBdt(financials.cashDueToRider, lang)}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1 border-t border-neutral-200 font-bold text-sm text-[#2E3138]">
-                    <span>{lang === 'bn' ? 'গ্রাহকের মোট খরচ' : 'Customer Total Cost'}</span>
-                    <span className="text-[#E21B70] tabular-nums">
-                      {formatBdt(financials.customerTotalCost, lang)}
-                    </span>
                   </div>
                 </div>
               </div>
@@ -1231,9 +1399,17 @@ export function CartCheckoutDrawer({
               <div className="flex items-center justify-between text-xs text-neutral-500 mb-2">
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  {lang === 'bn'
-                    ? `এখন অনলাইনে: ${formatBdt(financials.onlineFoodPayable, lang)} · রাইডারকে ক্যাশ: ${formatBdt(financials.cashDueToRider, lang)}`
-                    : `Online now: ${formatBdt(financials.onlineFoodPayable, lang)} · Cash to rider: ${formatBdt(financials.cashDueToRider, lang)}`}
+                  {financials.paymentSplitMode === 'online_food_cash_delivery'
+                    ? lang === 'bn'
+                      ? `এখন অনলাইনে: ${formatBdt(financials.onlineFoodPayable, lang)} · রাইডারকে ক্যাশ: ${formatBdt(financials.cashDueToRider, lang)}`
+                      : `Online now: ${formatBdt(financials.onlineFoodPayable, lang)} · Cash to rider: ${formatBdt(financials.cashDueToRider, lang)}`
+                    : financials.paymentSplitMode === 'full_online'
+                    ? lang === 'bn'
+                      ? `সম্পূর্ণ অনলাইনে: ${formatBdt(financials.customerTotalCost, lang)} · ক্যাশ ৳০`
+                      : `Full online total: ${formatBdt(financials.customerTotalCost, lang)} · ৳0 cash`
+                    : lang === 'bn'
+                    ? `ডেলিভারিতে সম্পূর্ণ ক্যাশ: ${formatBdt(financials.customerTotalCost, lang)}`
+                    : `Cash on delivery total: ${formatBdt(financials.customerTotalCost, lang)}`}
                 </span>
                 <div className="text-right tabular-nums">
                   <span className="font-bold text-sm text-[#2E3138]">
@@ -1258,9 +1434,17 @@ export function CartCheckoutDrawer({
                   ? lang === 'bn'
                     ? 'অর্ডার প্রসেস হচ্ছে...'
                     : 'Placing Order...'
+                  : financials.paymentSplitMode === 'online_food_cash_delivery'
+                  ? lang === 'bn'
+                    ? `অনলাইনে ${formatBdt(financials.onlineFoodPayable, lang)} পে করুন · রাইডারকে ${formatBdt(financials.cashDueToRider, lang)} ক্যাশ`
+                    : `Pay ${formatBdt(financials.onlineFoodPayable, lang)} Online · ${formatBdt(financials.cashDueToRider, lang)} Cash to Rider`
+                  : financials.paymentSplitMode === 'full_online'
+                  ? lang === 'bn'
+                    ? `সম্পূর্ণ ${formatBdt(financials.customerTotalCost, lang)} অনলাইনে পে করুন`
+                    : `Pay Full Total ${formatBdt(financials.customerTotalCost, lang)} Online`
                   : lang === 'bn'
-                  ? `অনলাইনে ${formatBdt(financials.onlineFoodPayable, lang)} পে করুন · রাইডারকে ${formatBdt(financials.cashDueToRider, lang)} ক্যাশ`
-                  : `Pay ${formatBdt(financials.onlineFoodPayable, lang)} Online · ${formatBdt(financials.cashDueToRider, lang)} Cash to Rider`}
+                  ? `অর্ডার করুন · ডেলিভারিতে ${formatBdt(financials.customerTotalCost, lang)} ক্যাশ`
+                  : `Place COD Order · Pay ${formatBdt(financials.customerTotalCost, lang)} Cash`}
               </button>
             </div>
           </form>

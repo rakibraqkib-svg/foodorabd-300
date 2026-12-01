@@ -2171,6 +2171,33 @@ test('calculateSplitOrderFinancials splits food payment online and delivery char
   assert.equal(riderCollect.isCod, true);
   assert.equal(riderCollect.isDeliveryCashOnly, true);
   assert.equal(riderCollect.amountToCollect, 60);
+
+  // Normal Total Pay (full_online) charges Food + Delivery together online and ৳0 cash to rider
+  const fullOnline = calculateSplitOrderFinancials({
+    subtotal: 500,
+    discountAmount: 0,
+    deliveryFee: 60,
+    serviceFee: 0,
+    taxAmount: 0,
+    commissionType: 'percentage',
+    commissionRate: 15,
+    fixedCommission: 0,
+    paymentMethod: 'bkash',
+    paymentSplitMode: 'full_online',
+    riderEarningRule: { mode: 'percentage', value: 75 },
+  });
+  assert.equal(fullOnline.paymentSplitMode, 'full_online');
+  assert.equal(fullOnline.onlineFoodPayable, 560);
+  assert.equal(fullOnline.cashDueToRider, 0);
+  assert.equal(fullOnline.customerTotalCost, 560);
+  assert.equal(fullOnline.riderEarningAmount, 45);
+
+  const riderFullOnline = resolveRiderCashCollectAmount('bkash', 560, null, {
+    paymentSplitMode: 'full_online',
+    cashDueToRider: 0,
+  });
+  assert.equal(riderFullOnline.isCod, false);
+  assert.equal(riderFullOnline.amountToCollect, 0);
 });
 
 test('calculateZoneDistanceDeliveryFee applies Admin Dhaka zone rates and distance pricing rules', () => {
@@ -2313,6 +2340,31 @@ test('summarizeRiderWalletLedger, canRiderAcceptOrders, and summarizeDhakaZoneRi
   assert.ok(emailSplit.html.includes('Online Food Payment'));
   assert.ok(emailSplit.html.includes('Pay Cash to Rider (Delivery Charge)'));
   assert.ok(emailSplit.text.includes('Cash to Rider (Delivery Charge): BDT 60'));
+
+  const emailFull = buildOrderTrackingEmailPayload({
+    origin: 'https://foodorabd.example',
+    orderId: 902,
+    orderNumber: 'FD-BD-99002',
+    trackingToken: 'tok992',
+    customerName: 'Nadia',
+    customerEmail: 'nadia@example.com',
+    restaurantName: 'Kacchi Bhai',
+    deliveryArea: 'Gulshan 2',
+    deliveryAddress: 'Road 44, Gulshan 2',
+    subtotal: 500,
+    deliveryFee: 60,
+    serviceFee: 0,
+    totalAmount: 560,
+    paymentMethod: 'bkash',
+    paymentStatus: 'paid',
+    status: 'confirmed',
+    paymentSplitMode: 'full_online',
+    onlineFoodPaidAmount: 560,
+    cashDueToRider: 0,
+    items: [{ name: 'Chicken Biryani', quantity: 1, lineTotal: 500 }],
+  });
+  assert.ok(emailFull.html.includes('Full Total Online'));
+  assert.ok(emailFull.html.includes('Cash to Rider on Delivery:</span> <strong style="float:right;">৳0'));
 });
 
 test('Dhaka Rider Zone map overlays support Admin map edits, custom zones, coordinate lookup, and nearby restaurant ranking', () => {

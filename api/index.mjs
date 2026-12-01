@@ -3074,9 +3074,11 @@ function buildOrderTrackingEmailPayload(input) {
   const deliveryFeeVal = Math.max(0, Number(input.deliveryFee ?? 0));
   const serviceFeeVal = Math.max(0, Number(input.serviceFee ?? 0));
   const taxVal = Math.max(0, Number(input.taxAmount ?? 0));
-  const isSplitOrder = input.paymentSplitMode === "online_food_cash_delivery" || typeof input.onlineFoodPaidAmount === "number" && typeof input.cashDueToRider === "number";
-  const onlineFoodPart = typeof input.onlineFoodPaidAmount === "number" ? Math.max(0, Math.round(input.onlineFoodPaidAmount)) : Math.max(0, Math.round(input.totalAmount - deliveryFeeVal));
-  const cashRiderPart = typeof input.cashDueToRider === "number" ? Math.max(0, Math.round(input.cashDueToRider)) : deliveryFeeVal;
+  const isCodOrder = String(input.paymentMethod || "").toLowerCase() === "cod";
+  const isFullOnlineOrder = !isCodOrder && input.paymentSplitMode === "full_online";
+  const isSplitOrder = !isCodOrder && !isFullOnlineOrder && (input.paymentSplitMode === "online_food_cash_delivery" || typeof input.onlineFoodPaidAmount === "number" && typeof input.cashDueToRider === "number" && input.cashDueToRider > 0);
+  const onlineFoodPart = typeof input.onlineFoodPaidAmount === "number" ? Math.max(0, Math.round(input.onlineFoodPaidAmount)) : isFullOnlineOrder ? input.totalAmount : Math.max(0, Math.round(input.totalAmount - deliveryFeeVal));
+  const cashRiderPart = isFullOnlineOrder ? 0 : typeof input.cashDueToRider === "number" ? Math.max(0, Math.round(input.cashDueToRider)) : deliveryFeeVal;
   const itemsBlock = itemsList.length > 0 ? `<div style="border-top:1px solid #F3F4F6;padding-top:10px;margin-top:10px;">
            <p style="margin:0 0 8px;font-size:12px;font-weight:bold;color:#2E3138;">Itemized Invoice (${escapeXml(invoiceNumber)}):</p>
            <table style="width:100%;border-collapse:collapse;font-size:12px;color:#374151;">
@@ -3121,7 +3123,8 @@ function buildOrderTrackingEmailPayload(input) {
              ${typeof input.serviceFee === "number" ? `<p style="margin:2px 0;"><span>Service Fee:</span> <strong style="float:right;">\u09F3${serviceFeeVal}</strong></p>` : ""}
              ${taxVal > 0 ? `<p style="margin:2px 0;"><span>VAT / Tax:</span> <strong style="float:right;">\u09F3${taxVal}</strong></p>` : ""}
              ${isSplitOrder ? `<p style="margin:4px 0;color:#059669;"><span>Online Food Payment (${escapeXml(input.paymentMethod.toUpperCase())}):</span> <strong style="float:right;">\u09F3${onlineFoodPart}</strong></p>
-                    <p style="margin:4px 0;color:#B45309;"><span>Pay Cash to Rider (Delivery Charge):</span> <strong style="float:right;">\u09F3${cashRiderPart}</strong></p>` : ""}
+                    <p style="margin:4px 0;color:#B45309;"><span>Pay Cash to Rider (Delivery Charge):</span> <strong style="float:right;">\u09F3${cashRiderPart}</strong></p>` : isFullOnlineOrder ? `<p style="margin:4px 0;color:#059669;"><span>Full Total Online (${escapeXml(input.paymentMethod.toUpperCase())}):</span> <strong style="float:right;">\u09F3${input.totalAmount}</strong></p>
+                    <p style="margin:4px 0;color:#6B7280;"><span>Cash to Rider on Delivery:</span> <strong style="float:right;">\u09F30</strong></p>` : ""}
              <p style="margin:6px 0 0;padding-top:6px;border-top:1px dashed #FBCFE8;font-size:13px;color:#E21B70;"><span><strong>${isSplitOrder ? "Customer Total Cost:" : "Total Payable:"}</strong></span> <strong style="float:right;">\u09F3${input.totalAmount}</strong></p>
            </div>
          </div>` : "";
@@ -3798,7 +3801,7 @@ var DEFAULT_AI_PROVIDERS = [
     code: "nvidia",
     name: "NVIDIA NIM AI",
     providerType: "nvidia",
-    model: "meta/llama-3.3-70b-instruct",
+    model: "nvidia/nemotron-3.5-lightning-30b-a3b",
     apiBaseUrl: "https://integrate.api.nvidia.com/v1",
     isActive: true,
     isDefault: false,
@@ -3963,9 +3966,39 @@ function coerceSafeErrorText(err, fallback = "Something went wrong. Please try a
       const nested = obj.error.message;
       if (typeof nested === "string" && nested.trim()) return nested.trim();
     }
+    if (typeof obj.detail === "string" && obj.detail.trim()) return obj.detail.trim();
     if (typeof obj.message === "string" && obj.message.trim()) return obj.message.trim();
+    if (typeof obj.title === "string" && obj.title.trim()) return obj.title.trim();
   }
   return fallback;
+}
+var NVIDIA_ACTIVE_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
+var NVIDIA_DEPRECATED_EOL_MODELS = /* @__PURE__ */ new Set([
+  "meta/llama-3.3-70b-instruct",
+  "nvidia/llama-3.1-nemotron-70b-instruct",
+  "meta/llama-3.1-8b-instruct",
+  "meta/llama-3.1-70b-instruct",
+  "meta/llama-3.1-405b-instruct",
+  "qwen/qwen2.5-72b-instruct",
+  "deepseek-ai/deepseek-r1"
+]);
+var NVIDIA_ACTIVE_FALLBACK_MODELS = [
+  "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "nvidia/nemotron-3.5-bolt-e4b",
+  "google/gemma-3-12b-it",
+  "nvidia/nemotron-3-ultra-550b-a55b",
+  "mistralai/mistral-large-4-1t-a52b"
+];
+function resolveNvidiaActiveModel(preferredModel) {
+  const clean = String(preferredModel || "").trim();
+  if (!clean || NVIDIA_DEPRECATED_EOL_MODELS.has(clean)) {
+    return NVIDIA_ACTIVE_DEFAULT_MODEL;
+  }
+  return clean;
+}
+function getNvidiaCandidateModels(preferredModel) {
+  const primary = resolveNvidiaActiveModel(preferredModel);
+  return Array.from(/* @__PURE__ */ new Set([primary, ...NVIDIA_ACTIVE_FALLBACK_MODELS]));
 }
 function filterGeminiCandidateModels(preferredModel) {
   const cleanPreferred = String(preferredModel || "").trim();
@@ -4926,6 +4959,8 @@ function calculateSplitOrderFinancials(params) {
   const base = calculateOrderFinancials(params);
   const method = String(params.paymentMethod || "bkash").trim().toLowerCase();
   const isLegacyCod = method === "cod";
+  const requestedSplitMode = String(params.paymentSplitMode || "").trim().toLowerCase();
+  const isFullOnline = !isLegacyCod && requestedSplitMode === "full_online";
   const rule = params.riderEarningRule || DEFAULT_DELIVERY_FINANCIAL_CONFIG.riderEarningRule;
   let riderEarningAmount = 0;
   let foodoraDeliveryCommission = 0;
@@ -4944,6 +4979,17 @@ function calculateSplitOrderFinancials(params) {
       paymentSplitMode: "legacy_cod",
       onlineFoodPayable: 0,
       cashDueToRider: base.totalPayable,
+      customerTotalCost: base.totalPayable,
+      riderEarningAmount,
+      foodoraDeliveryCommission
+    };
+  }
+  if (isFullOnline) {
+    return {
+      ...base,
+      paymentSplitMode: "full_online",
+      onlineFoodPayable: base.totalPayable,
+      cashDueToRider: 0,
       customerTotalCost: base.totalPayable,
       riderEarningAmount,
       foodoraDeliveryCommission
@@ -5373,6 +5419,19 @@ async function ensureDefaultAiProviders() {
           apiKey: ""
         }))
       ).onConflictDoNothing();
+      existing = await db.select().from(aiProviders).orderBy(asc(aiProviders.sortOrder), asc(aiProviders.id));
+    }
+    let didUpgrade = false;
+    for (const row of existing) {
+      if (row.providerType === "nvidia" && NVIDIA_DEPRECATED_EOL_MODELS.has((row.model || "").trim())) {
+        await db.update(aiProviders).set({ model: NVIDIA_ACTIVE_DEFAULT_MODEL, updatedAt: /* @__PURE__ */ new Date() }).where(eq(aiProviders.id, row.id));
+        didUpgrade = true;
+      } else if (row.providerType === "huggingface" && (row.apiBaseUrl || "").includes("api-inference.huggingface.co")) {
+        await db.update(aiProviders).set({ apiBaseUrl: "https://router.huggingface.co/v1", updatedAt: /* @__PURE__ */ new Date() }).where(eq(aiProviders.id, row.id));
+        didUpgrade = true;
+      }
+    }
+    if (didUpgrade) {
       existing = await db.select().from(aiProviders).orderBy(asc(aiProviders.sortOrder), asc(aiProviders.id));
     }
     return existing;
@@ -8233,7 +8292,8 @@ async function reverseOrderSplitFinancialsTx(tx, order, reason) {
     }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
   }
   const delCashKey = `delivery_cash:${order.orderNumber}`;
-  if (order.cashCollectionStatus === "collected") {
+  const collectedAmt = order.paymentSplitMode === "full_online" ? 0 : order.cashCollectedAmount || order.cashDueToRider || order.deliveryFee || 0;
+  if (order.cashCollectionStatus === "collected" && collectedAmt > 0) {
     await tx.insert(paymentTransactions).values({
       orderId: order.id,
       orderNumber: order.orderNumber,
@@ -8242,13 +8302,13 @@ async function reverseOrderSplitFinancialsTx(tx, order, reason) {
       payerRole: "rider",
       recipientRole: "customer",
       paymentMethod: "cash",
-      amount: order.cashCollectedAmount || order.cashDueToRider || order.deliveryFee || 0,
+      amount: collectedAmt,
       status: "refunded",
       riderUid: order.riderUid || "",
       note: reason
     }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
     await tx.update(orders).set({ cashCollectionStatus: "reversed", updatedAt: /* @__PURE__ */ new Date() }).where(eq5(orders.id, order.id));
-  } else {
+  } else if (collectedAmt > 0) {
     await tx.update(paymentTransactions).set({ status: "cancelled", note: reason, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
   }
   if (order.riderUid) {
@@ -9455,6 +9515,7 @@ app.post("/api/orders", requireAuth, async (req, res) => {
     deliveryMode: z.enum(["platform", "restaurant", "third_party"]),
     deliveryServiceCode: z.string().trim().max(32).optional(),
     paymentMethod: z.string().min(2).max(32),
+    paymentSplitMode: z.enum(["online_food_cash_delivery", "full_online", "legacy_cod"]).optional(),
     couponCode: z.string().optional(),
     items: z.array(
       z.object({
@@ -9615,10 +9676,11 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         commissionRate: Number(rest.commissionRate) || 15,
         fixedCommission: rest.fixedCommission || 0,
         paymentMethod: normalizedMethod,
+        paymentSplitMode: input.paymentSplitMode,
         riderEarningRule: deliveryFinancialConfig.riderEarningRule
       });
       const orderNumber = `FD-BD-${Math.floor(1e4 + Math.random() * 89999)}`;
-      const onlineChargeAmount = financials.paymentSplitMode === "online_food_cash_delivery" ? financials.onlineFoodPayable : financials.totalPayable;
+      const onlineChargeAmount = financials.paymentSplitMode === "online_food_cash_delivery" || financials.paymentSplitMode === "full_online" ? financials.onlineFoodPayable : financials.totalPayable;
       const paymentInit = initiatePaymentSession(
         normalizedMethod,
         orderNumber,
@@ -9710,6 +9772,20 @@ app.post("/api/orders", requireAuth, async (req, res) => {
             note: financials.cashDueToRider === 0 ? "Free delivery coupon applied (\u09F30 cash due to rider)" : `Pay cash to rider on delivery (Rider \u09F3${financials.riderEarningAmount} + Foodora commission \u09F3${financials.foodoraDeliveryCommission})`
           }
         ]).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
+      } else if (financials.paymentSplitMode === "full_online") {
+        await tx.insert(paymentTransactions).values({
+          orderId: newOrder.id,
+          orderNumber: newOrder.orderNumber,
+          txKind: "food_payment",
+          idempotencyKey: `food_pay:${newOrder.orderNumber}`,
+          payerRole: "customer",
+          recipientRole: "platform_restaurant",
+          paymentMethod: normalizedMethod,
+          amount: financials.totalPayable,
+          status: "pending",
+          gatewayTxId: paymentInit.transactionId,
+          note: `Full total online payment (Food + Delivery) via ${normalizedMethod.toUpperCase()}`
+        }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
       } else {
         await tx.insert(paymentTransactions).values({
           orderId: newOrder.id,
@@ -9721,13 +9797,13 @@ app.post("/api/orders", requireAuth, async (req, res) => {
           paymentMethod: "cod",
           amount: financials.cashDueToRider,
           status: "pending",
-          note: "Legacy Cash on Delivery full order collection"
+          note: "Cash on Delivery full order collection"
         }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
       }
       await tx.insert(orderStatusHistory).values({
         orderId: newOrder.id,
         status: "confirmed",
-        note: financials.paymentSplitMode === "online_food_cash_delivery" ? `Order placed via ${input.paymentMethod.toUpperCase()} (Food Online \u09F3${financials.onlineFoodPayable} \xB7 Delivery Cash to Rider \u09F3${financials.cashDueToRider})` : `Order placed via ${input.paymentMethod.toUpperCase()} (${deliveryDispatch.provider})`,
+        note: financials.paymentSplitMode === "online_food_cash_delivery" ? `Order placed via ${input.paymentMethod.toUpperCase()} (Food Online \u09F3${financials.onlineFoodPayable} \xB7 Delivery Cash to Rider \u09F3${financials.cashDueToRider})` : financials.paymentSplitMode === "full_online" ? `Order placed via ${input.paymentMethod.toUpperCase()} (Full Total Online \u09F3${financials.totalPayable} \xB7 \u09F30 Cash to Rider)` : `Order placed via ${input.paymentMethod.toUpperCase()} (${deliveryDispatch.provider})`,
         actorUid: req.user.uid
       });
       await tx.insert(notifications).values([
@@ -9735,7 +9811,7 @@ app.post("/api/orders", requireAuth, async (req, res) => {
           recipientUid: rest.ownerUid,
           roleTarget: "restaurant_owner",
           title: `New Order ${newOrder.orderNumber}`,
-          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Food \u09F3${financials.onlineFoodPayable} (${normalizedMethod.toUpperCase()} pending verify) \xB7 Delivery Cash \u09F3${financials.cashDueToRider} \xB7 ${input.deliveryArea}` : `\u09F3${newOrder.totalAmount} order from ${input.customerName} (${input.deliveryArea})`,
+          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Food \u09F3${financials.onlineFoodPayable} (${normalizedMethod.toUpperCase()} pending verify) \xB7 Delivery Cash \u09F3${financials.cashDueToRider} \xB7 ${input.deliveryArea}` : financials.paymentSplitMode === "full_online" ? `Full Total \u09F3${financials.totalPayable} (${normalizedMethod.toUpperCase()} pending verify) \xB7 ${input.deliveryArea}` : `\u09F3${newOrder.totalAmount} COD order from ${input.customerName} (${input.deliveryArea})`,
           type: "order",
           relatedOrderId: newOrder.id
         },
@@ -9743,7 +9819,7 @@ app.post("/api/orders", requireAuth, async (req, res) => {
           recipientUid: "role-super_admin",
           roleTarget: "super_admin",
           title: `New Order ${newOrder.orderNumber} \xB7 ${rest.name}`,
-          message: `Food \u09F3${financials.onlineFoodPayable} + Cash Delivery \u09F3${financials.cashDueToRider} (${input.deliveryArea})`,
+          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Food \u09F3${financials.onlineFoodPayable} + Cash Delivery \u09F3${financials.cashDueToRider} (${input.deliveryArea})` : financials.paymentSplitMode === "full_online" ? `Full Total Online \u09F3${financials.totalPayable} (${input.deliveryArea})` : `Total COD \u09F3${financials.totalPayable} (${input.deliveryArea})`,
           type: "order",
           relatedOrderId: newOrder.id
         },
@@ -9751,7 +9827,7 @@ app.post("/api/orders", requireAuth, async (req, res) => {
           recipientUid: req.user.uid,
           roleTarget: "customer",
           title: `Order ${newOrder.orderNumber} Confirmed`,
-          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Pay food \u09F3${financials.onlineFoodPayable} online; pay \u09F3${financials.cashDueToRider} delivery cash to rider.` : `Your order from ${rest.name} has been received.`,
+          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Pay food \u09F3${financials.onlineFoodPayable} online; pay \u09F3${financials.cashDueToRider} delivery cash to rider.` : financials.paymentSplitMode === "full_online" ? `Pay full total \u09F3${financials.totalPayable} online (\u09F30 cash due to rider).` : `Pay \u09F3${financials.totalPayable} in cash to rider upon delivery.`,
           type: "order",
           relatedOrderId: newOrder.id
         }
@@ -14851,6 +14927,72 @@ async function callExternalAiProvider(options) {
     }
     throw lastErr || new Error("OpenRouter API failed.");
   }
+  if (options.providerType === "nvidia") {
+    const candidateModels = getNvidiaCandidateModels(options.model);
+    let lastErr = null;
+    for (const candidateModel of candidateModels) {
+      const controller2 = new AbortController();
+      const timer2 = setTimeout(() => controller2.abort(), 16e3);
+      try {
+        const res = await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          signal: controller2.signal,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${options.apiKey}`
+          },
+          body: JSON.stringify({
+            model: candidateModel,
+            temperature: 0.4,
+            max_tokens: 700,
+            messages: [
+              { role: "system", content: options.systemInstruction },
+              ...options.history.slice(-8).map((h) => ({
+                role: h.role === "model" ? "assistant" : "user",
+                content: h.text
+              })),
+              { role: "user", content: options.message }
+            ]
+          })
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const rawMsg = coerceSafeErrorText(
+            json?.error?.message ?? json?.error ?? json?.detail ?? json?.message ?? json?.title ?? json,
+            `NVIDIA NIM API failed (${res.status})`
+          );
+          if (res.status === 401 || res.status === 403) {
+            const hint = /invalid jwt|missing dot/i.test(rawMsg) ? 'NVIDIA NIM API key rejected (401). Please generate an "nvapi-..." API key from build.nvidia.com and paste it here.' : rawMsg;
+            const authErr = new Error(hint);
+            authErr.status = res.status;
+            throw authErr;
+          }
+          const err = new Error(rawMsg);
+          err.status = res.status;
+          if (res.status === 410 || res.status === 404) {
+            lastErr = err;
+            continue;
+          }
+          throw err;
+        }
+        const text2 = extractAiReplyText(json?.choices?.[0]?.message?.content);
+        if (!text2) throw new Error("NVIDIA NIM AI returned an empty response.");
+        return { reply: text2, actualModel: candidateModel };
+      } catch (err) {
+        lastErr = err;
+        const status = err?.status;
+        if (status === 401 || status === 403) {
+          throw err;
+        }
+        if (status !== 410 && status !== 404) {
+          throw err;
+        }
+      } finally {
+        clearTimeout(timer2);
+      }
+    }
+    throw lastErr || new Error("NVIDIA NIM API failed.");
+  }
   const controller = new AbortController();
   const timeoutMs = 15e3;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -14879,7 +15021,7 @@ async function callExternalAiProvider(options) {
       });
       const json2 = await res2.json().catch(() => ({}));
       if (!res2.ok) {
-        const err = new Error(coerceSafeErrorText(json2?.error?.message ?? json2?.error, `Anthropic API failed (${res2.status})`));
+        const err = new Error(coerceSafeErrorText(json2?.error?.message ?? json2?.error ?? json2, `Anthropic API failed (${res2.status})`));
         err.status = res2.status;
         throw err;
       }
@@ -14910,7 +15052,12 @@ async function callExternalAiProvider(options) {
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const err = new Error(coerceSafeErrorText(json?.error?.message ?? json?.error, `AI API failed (${res.status})`));
+      const err = new Error(
+        coerceSafeErrorText(
+          json?.error?.message ?? json?.error ?? json?.detail ?? json?.message ?? json?.title ?? json,
+          `AI API failed (${res.status})`
+        )
+      );
       err.status = res.status;
       throw err;
     }

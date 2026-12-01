@@ -383,25 +383,29 @@ export function OrderTrackingView({
           </div>
         </div>
 
-        {/* Split Payment Summary Banner */}
+        {/* Payment Summary Banner */}
         {(() => {
+          const isFullOnline =
+            order.paymentMethod !== 'cod' && order.paymentSplitMode === 'full_online';
           const isSplit =
-            order.paymentMethod !== 'cod' ||
-            order.paymentSplitMode === 'online_food_cash_delivery';
+            order.paymentMethod !== 'cod' && !isFullOnline;
           const onlineFood =
             typeof order.onlineFoodPaidAmount === 'number'
               ? order.onlineFoodPaidAmount
               : order.paymentMethod === 'cod'
               ? 0
-              : Math.max(0, order.totalAmount - order.deliveryFee);
-          const cashDelivery =
-            typeof order.cashDueToRider === 'number'
-              ? order.cashDueToRider
-              : order.paymentMethod === 'cod'
+              : isFullOnline
               ? order.totalAmount
-              : order.deliveryFee;
+              : Math.max(0, order.totalAmount - order.deliveryFee);
+          const cashDelivery = isFullOnline
+            ? 0
+            : typeof order.cashDueToRider === 'number'
+            ? order.cashDueToRider
+            : order.paymentMethod === 'cod'
+            ? order.totalAmount
+            : order.deliveryFee;
           const cashStatus = String(order.cashCollectionStatus || 'pending');
-          if (!isSplit) return null;
+          if (!isSplit && !isFullOnline) return null;
           return (
             <div
               data-testid="tracking-split-payment-cards"
@@ -410,7 +414,15 @@ export function OrderTrackingView({
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <div>
                   <p className="font-bold text-emerald-900">
-                    {order.paymentStatus === 'paid'
+                    {isFullOnline
+                      ? order.paymentStatus === 'paid'
+                        ? lang === 'bn'
+                          ? 'সম্পূর্ণ বিল পরিশোধিত (অনলাইন)'
+                          : 'Total Paid Online'
+                        : lang === 'bn'
+                        ? 'অনলাইনে সম্পূর্ণ বিল বাকি'
+                        : 'Total Payable Online'
+                      : order.paymentStatus === 'paid'
                       ? lang === 'bn'
                         ? 'অনলাইন পেমেন্ট সম্পন্ন (খাবার)'
                         : 'Online Paid (Food)'
@@ -433,7 +445,11 @@ export function OrderTrackingView({
                     {lang === 'bn' ? 'রাইডারকে নগদ দিন' : 'Pay Cash to Rider'}
                   </p>
                   <p className="text-[10px] text-amber-800">
-                    {cashStatus === 'collected'
+                    {isFullOnline
+                      ? lang === 'bn'
+                        ? 'সম্পূর্ণ অনলাইনে পরিশোধিত (৳০ বাকি)'
+                        : 'Settled online in full (৳0 cash due)'
+                      : cashStatus === 'collected'
                       ? lang === 'bn'
                         ? `রাইডার কর্তৃক সংগৃহীত (${formatBdt(order.cashCollectedAmount ?? cashDelivery, lang)})`
                         : `Collected ${formatBdt(order.cashCollectedAmount ?? cashDelivery, lang)} by Rider`
@@ -473,7 +489,11 @@ export function OrderTrackingView({
             <div className="flex items-center gap-2.5 text-sm text-[#2E3138]">
               <CreditCard className="w-4 h-4 text-[#E21B70]" />
               <span>
-                {lang === 'bn'
+                {order.paymentSplitMode === 'full_online'
+                  ? lang === 'bn'
+                    ? `${order.paymentMethod.toUpperCase()} সম্পূর্ণ অনলাইন পেমেন্ট (${formatBdt(order.onlineFoodPaidAmount ?? order.totalAmount, lang)}) সম্পন্ন ও যাচাই করুন (${order.paymentTxId})`
+                    : `Verify ${order.paymentMethod.toUpperCase()} Total Online Payment (${formatBdt(order.onlineFoodPaidAmount ?? order.totalAmount, lang)}) · ${order.paymentTxId}`
+                  : lang === 'bn'
                   ? `${order.paymentMethod.toUpperCase()} অনলাইন ফুড পেমেন্ট (${formatBdt(order.onlineFoodPaidAmount ?? Math.max(0, order.totalAmount - order.deliveryFee), lang)}, ডেলিভারি চার্জ ছাড়া) সম্পন্ন ও যাচাই করুন (${order.paymentTxId})`
                   : `Verify ${order.paymentMethod.toUpperCase()} Online Food Payment (${formatBdt(order.onlineFoodPaidAmount ?? Math.max(0, order.totalAmount - order.deliveryFee), lang)}, excl. delivery charge) · ${order.paymentTxId}`}
               </span>
@@ -936,19 +956,34 @@ export function OrderTrackingView({
                 </div>
                 {order.paymentMethod !== 'cod' && (
                   <div className="pt-2 mt-2 border-t border-dashed border-neutral-200 space-y-1">
-                    <div className="flex justify-between text-emerald-800 font-semibold">
-                      <span>{lang === 'bn' ? 'অনলাইনে খাবার পেমেন্ট' : 'Online Food Payment'}</span>
-                      <span>
-                        {formatBdt(
-                          order.onlineFoodPaidAmount ?? Math.max(0, order.totalAmount - order.deliveryFee),
-                          lang
-                        )}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-amber-800 font-semibold">
-                      <span>{lang === 'bn' ? 'রাইডারকে নগদ (ডেলিভারি)' : 'Cash to Rider (Delivery)'}</span>
-                      <span>{formatBdt(order.cashDueToRider ?? order.deliveryFee, lang)}</span>
-                    </div>
+                    {order.paymentSplitMode === 'full_online' ? (
+                      <>
+                        <div className="flex justify-between text-emerald-800 font-semibold">
+                          <span>{lang === 'bn' ? 'সম্পূর্ণ অনলাইনে পেমেন্ট' : 'Full Total Online Payment'}</span>
+                          <span>{formatBdt(order.onlineFoodPaidAmount ?? order.totalAmount, lang)}</span>
+                        </div>
+                        <div className="flex justify-between text-neutral-500 font-semibold">
+                          <span>{lang === 'bn' ? 'রাইডারকে নগদ (ডেলিভারি)' : 'Cash to Rider'}</span>
+                          <span>{formatBdt(0, lang)}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex justify-between text-emerald-800 font-semibold">
+                          <span>{lang === 'bn' ? 'অনলাইনে খাবার পেমেন্ট' : 'Online Food Payment'}</span>
+                          <span>
+                            {formatBdt(
+                              order.onlineFoodPaidAmount ?? Math.max(0, order.totalAmount - order.deliveryFee),
+                              lang
+                            )}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-amber-800 font-semibold">
+                          <span>{lang === 'bn' ? 'রাইডারকে নগদ (ডেলিভারি)' : 'Cash to Rider (Delivery)'}</span>
+                          <span>{formatBdt(order.cashDueToRider ?? order.deliveryFee, lang)}</span>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
               </div>

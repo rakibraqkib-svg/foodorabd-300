@@ -2998,7 +2998,9 @@ export function VendorDashboard({
                             ? 0
                             : Math.max(0, ord.totalAmount - ord.deliveryFee);
                         const cashToRiderAmount =
-                          typeof ord.cashDueToRider === 'number' && ord.cashDueToRider > 0
+                          ord.paymentSplitMode === 'full_online'
+                            ? 0
+                            : typeof ord.cashDueToRider === 'number'
                             ? ord.cashDueToRider
                             : ord.paymentMethod === 'cod'
                             ? ord.totalAmount

@@ -400,7 +400,11 @@ async function reverseOrderSplitFinancialsTx(
   }
 
   const delCashKey = `delivery_cash:${order.orderNumber}`;
-  if (order.cashCollectionStatus === 'collected') {
+  const collectedAmt =
+    order.paymentSplitMode === 'full_online'
+      ? 0
+      : order.cashCollectedAmount || order.cashDueToRider || order.deliveryFee || 0;
+  if (order.cashCollectionStatus === 'collected' && collectedAmt > 0) {
     await tx
       .insert(paymentTransactions)
       .values({
@@ -411,7 +415,7 @@ async function reverseOrderSplitFinancialsTx(
         payerRole: 'rider',
         recipientRole: 'customer',
         paymentMethod: 'cash',
-        amount: order.cashCollectedAmount || order.cashDueToRider || order.deliveryFee || 0,
+        amount: collectedAmt,
         status: 'refunded',
         riderUid: order.riderUid || '',
         note: reason,
@@ -422,7 +426,7 @@ async function reverseOrderSplitFinancialsTx(
       .update(orders)
       .set({ cashCollectionStatus: 'reversed', updatedAt: new Date() })
       .where(eq(orders.id, order.id));
-  } else {
+  } else if (collectedAmt > 0) {
     await tx
       .update(paymentTransactions)
       .set({ status: 'cancelled', note: reason, updatedAt: new Date() })
@@ -1956,6 +1960,9 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
     deliveryMode: z.enum(['platform', 'restaurant', 'third_party']),
     deliveryServiceCode: z.string().trim().max(32).optional(),
     paymentMethod: z.string().min(2).max(32),
+    paymentSplitMode: z
+      .enum(['online_food_cash_delivery', 'full_online', 'legacy_cod'])
+      .optional(),
     couponCode: z.string().optional(),
     items: z
       .array(
@@ -2168,7 +2175,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         }
       }
 
-      // 5. Split Financial calculations (Online Food Payment + Cash Delivery Charge to Rider)
+      // 5. Financial calculations (Split: Online Food + Cash Delivery, OR Normal Total Pay: Full Online / COD)
       const financials = calculateSplitOrderFinancials({
         subtotal,
         discountAmount,
@@ -2178,12 +2185,14 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         commissionRate: Number(rest.commissionRate) || 15,
         fixedCommission: rest.fixedCommission || 0,
         paymentMethod: normalizedMethod,
+        paymentSplitMode: input.paymentSplitMode,
         riderEarningRule: deliveryFinancialConfig.riderEarningRule,
       });
 
       const orderNumber = `FD-BD-${Math.floor(10000 + Math.random() * 89999)}`;
       const onlineChargeAmount =
-        financials.paymentSplitMode === 'online_food_cash_delivery'
+        financials.paymentSplitMode === 'online_food_cash_delivery' ||
+        financials.paymentSplitMode === 'full_online'
           ? financials.onlineFoodPayable
           : financials.totalPayable;
 
@@ -2256,7 +2265,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
 
       const newOrder = insertedOrders[0];
 
-      // Record separate idempotent transaction entries for Online Food Payment & Delivery Cash Charge
+      // Record separate idempotent transaction entries for Online Food Payment / Full Total Pay & Delivery Cash Charge
       if (financials.paymentSplitMode === 'online_food_cash_delivery') {
         await tx
           .insert(paymentTransactions)
@@ -2291,6 +2300,23 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
             },
           ])
           .onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
+      } else if (financials.paymentSplitMode === 'full_online') {
+        await tx
+          .insert(paymentTransactions)
+          .values({
+            orderId: newOrder.id,
+            orderNumber: newOrder.orderNumber,
+            txKind: 'food_payment',
+            idempotencyKey: `food_pay:${newOrder.orderNumber}`,
+            payerRole: 'customer',
+            recipientRole: 'platform_restaurant',
+            paymentMethod: normalizedMethod,
+            amount: financials.totalPayable,
+            status: 'pending',
+            gatewayTxId: paymentInit.transactionId,
+            note: `Full total online payment (Food + Delivery) via ${normalizedMethod.toUpperCase()}`,
+          })
+          .onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
       } else {
         await tx
           .insert(paymentTransactions)
@@ -2304,7 +2330,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
             paymentMethod: 'cod',
             amount: financials.cashDueToRider,
             status: 'pending',
-            note: 'Legacy Cash on Delivery full order collection',
+            note: 'Cash on Delivery full order collection',
           })
           .onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
       }
@@ -2315,6 +2341,8 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         note:
           financials.paymentSplitMode === 'online_food_cash_delivery'
             ? `Order placed via ${input.paymentMethod.toUpperCase()} (Food Online ৳${financials.onlineFoodPayable} · Delivery Cash to Rider ৳${financials.cashDueToRider})`
+            : financials.paymentSplitMode === 'full_online'
+            ? `Order placed via ${input.paymentMethod.toUpperCase()} (Full Total Online ৳${financials.totalPayable} · ৳0 Cash to Rider)`
             : `Order placed via ${input.paymentMethod.toUpperCase()} (${deliveryDispatch.provider})`,
         actorUid: req.user!.uid,
       });
@@ -2327,7 +2355,9 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
           message:
             financials.paymentSplitMode === 'online_food_cash_delivery'
               ? `Food ৳${financials.onlineFoodPayable} (${normalizedMethod.toUpperCase()} pending verify) · Delivery Cash ৳${financials.cashDueToRider} · ${input.deliveryArea}`
-              : `৳${newOrder.totalAmount} order from ${input.customerName} (${input.deliveryArea})`,
+              : financials.paymentSplitMode === 'full_online'
+              ? `Full Total ৳${financials.totalPayable} (${normalizedMethod.toUpperCase()} pending verify) · ${input.deliveryArea}`
+              : `৳${newOrder.totalAmount} COD order from ${input.customerName} (${input.deliveryArea})`,
           type: 'order',
           relatedOrderId: newOrder.id,
         },
@@ -2335,7 +2365,12 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
           recipientUid: 'role-super_admin',
           roleTarget: 'super_admin',
           title: `New Order ${newOrder.orderNumber} · ${rest.name}`,
-          message: `Food ৳${financials.onlineFoodPayable} + Cash Delivery ৳${financials.cashDueToRider} (${input.deliveryArea})`,
+          message:
+            financials.paymentSplitMode === 'online_food_cash_delivery'
+              ? `Food ৳${financials.onlineFoodPayable} + Cash Delivery ৳${financials.cashDueToRider} (${input.deliveryArea})`
+              : financials.paymentSplitMode === 'full_online'
+              ? `Full Total Online ৳${financials.totalPayable} (${input.deliveryArea})`
+              : `Total COD ৳${financials.totalPayable} (${input.deliveryArea})`,
           type: 'order',
           relatedOrderId: newOrder.id,
         },
@@ -2346,7 +2381,9 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
           message:
             financials.paymentSplitMode === 'online_food_cash_delivery'
               ? `Pay food ৳${financials.onlineFoodPayable} online; pay ৳${financials.cashDueToRider} delivery cash to rider.`
-              : `Your order from ${rest.name} has been received.`,
+              : financials.paymentSplitMode === 'full_online'
+              ? `Pay full total ৳${financials.totalPayable} online (৳0 cash due to rider).`
+              : `Pay ৳${financials.totalPayable} in cash to rider upon delivery.`,
           type: 'order',
           relatedOrderId: newOrder.id,
         },
