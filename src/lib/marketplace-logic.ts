@@ -6806,3 +6806,225 @@ export function canActorManageRestaurantOffer(params: {
   }
   return false;
 }
+
+export type RestaurantLocationAvailabilityStatus = 'available' | 'outside_zone' | 'closed';
+
+export interface RestaurantLocationAvailability {
+  restaurantId: number;
+  distanceKm: number;
+  estimatedMinutes: number;
+  estimatedDeliveryFee: number;
+  hasCustomRestaurantZone: boolean;
+  isWithinRestaurantZone: boolean;
+  isWithinDeliveryArea: boolean;
+  availabilityStatus: RestaurantLocationAvailabilityStatus;
+  isAvailableAtLocation: boolean;
+  zoneName: string | null;
+  zoneNameBn: string | null;
+}
+
+export function evaluateRestaurantLocationAvailability<
+  T extends Pick<
+    NearbyRestaurantCandidate,
+    'id' | 'name' | 'nameBn' | 'area' | 'lat' | 'lng' | 'deliveryTimeMin' | 'deliveryFee' | 'isOpen'
+  >
+>(
+  restaurant: T,
+  userLat: number,
+  userLng: number,
+  options?: {
+    maxDeliveryRadiusKm?: number | null;
+    fulfillmentTab?: 'delivery' | 'pickup';
+    deliveryFinancialConfig?: DeliveryFinancialConfig | null;
+  }
+): RestaurantLocationAvailability {
+  const rLat = Number(restaurant.lat);
+  const rLng = Number(restaurant.lng);
+  const distanceKm =
+    Number.isFinite(userLat) &&
+    Number.isFinite(userLng) &&
+    Number.isFinite(rLat) &&
+    Number.isFinite(rLng)
+      ? haversineDistanceKm(userLat, userLng, rLat, rLng)
+      : 999;
+
+  const travelMins = Math.round(12 + distanceKm * 5.2);
+  const estimatedMinutes = Math.max(12, Math.max(Number(restaurant.deliveryTimeMin) || 20, travelMins));
+
+  const resolvedRestZone = resolveRestaurantDeliveryZone(
+    restaurant,
+    userLat,
+    userLng,
+    options?.deliveryFinancialConfig
+  );
+
+  const feeCalc = calculateZoneDistanceDeliveryFee({
+    area: resolvedRestZone.hasCustomZone ? resolvedRestZone.zoneName : restaurant.area,
+    distanceKm,
+    fallbackFee: restaurant.deliveryFee,
+    restaurantId: restaurant.id,
+    config: options?.deliveryFinancialConfig,
+  });
+
+  const maxRadiusKm =
+    options?.maxDeliveryRadiusKm === null
+      ? null
+      : typeof options?.maxDeliveryRadiusKm === 'number' &&
+        Number.isFinite(options.maxDeliveryRadiusKm) &&
+        options.maxDeliveryRadiusKm > 0
+      ? options.maxDeliveryRadiusKm
+      : 8;
+
+  const isWithinDeliveryArea =
+    options?.fulfillmentTab === 'pickup'
+      ? true
+      : resolvedRestZone.hasCustomZone
+      ? resolvedRestZone.isWithinRestaurantZone
+      : maxRadiusKm === null
+      ? true
+      : distanceKm <= maxRadiusKm;
+
+  let availabilityStatus: RestaurantLocationAvailabilityStatus = 'available';
+  if (!restaurant.isOpen) {
+    availabilityStatus = 'closed';
+  } else if (!isWithinDeliveryArea) {
+    availabilityStatus = 'outside_zone';
+  }
+
+  return {
+    restaurantId: restaurant.id,
+    distanceKm,
+    estimatedMinutes,
+    estimatedDeliveryFee: feeCalc.deliveryFee,
+    hasCustomRestaurantZone: resolvedRestZone.hasCustomZone,
+    isWithinRestaurantZone: resolvedRestZone.isWithinRestaurantZone,
+    isWithinDeliveryArea,
+    availabilityStatus,
+    isAvailableAtLocation: availabilityStatus === 'available',
+    zoneName: resolvedRestZone.hasCustomZone ? resolvedRestZone.zoneName : feeCalc.zoneName,
+    zoneNameBn: resolvedRestZone.hasCustomZone ? resolvedRestZone.zoneNameBn : null,
+  };
+}
+
+export function summarizeCustomerLocationOffers<
+  T extends Pick<
+    NearbyRestaurantCandidate,
+    | 'id'
+    | 'name'
+    | 'nameBn'
+    | 'slug'
+    | 'area'
+    | 'lat'
+    | 'lng'
+    | 'deliveryTimeMin'
+    | 'deliveryFee'
+    | 'discountPct'
+    | 'isOpen'
+    | 'rating'
+  >,
+  C extends OfferCouponSummaryLike
+>(
+  restaurants: ReadonlyArray<T>,
+  coupons: ReadonlyArray<C>,
+  userLat: number,
+  userLng: number,
+  options?: {
+    maxDeliveryRadiusKm?: number | null;
+    fulfillmentTab?: 'delivery' | 'pickup';
+    deliveryFinancialConfig?: DeliveryFinancialConfig | null;
+    lang?: 'bn' | 'en';
+  }
+): {
+  evaluationsById: Record<number, RestaurantLocationAvailability>;
+  availableRestaurants: Array<{
+    restaurant: T;
+    locationEval: RestaurantLocationAvailability;
+    offerBadge: ReturnType<typeof formatMapRestaurantOfferBadge<C>>;
+  }>;
+  availableOfferRestaurants: Array<{
+    restaurant: T;
+    locationEval: RestaurantLocationAvailability;
+    offerBadge: ReturnType<typeof formatMapRestaurantOfferBadge<C>>;
+  }>;
+  availableCount: number;
+  availableOfferCount: number;
+  outsideZoneCount: number;
+  closedCount: number;
+} {
+  const evaluationsById: Record<number, RestaurantLocationAvailability> = {};
+  const availableRestaurants: Array<{
+    restaurant: T;
+    locationEval: RestaurantLocationAvailability;
+    offerBadge: ReturnType<typeof formatMapRestaurantOfferBadge<C>>;
+  }> = [];
+  let outsideZoneCount = 0;
+  let closedCount = 0;
+
+  for (const r of restaurants) {
+    const locationEval = evaluateRestaurantLocationAvailability(r, userLat, userLng, options);
+    evaluationsById[r.id] = locationEval;
+    if (locationEval.availabilityStatus === 'closed') {
+      closedCount += 1;
+      continue;
+    }
+    if (locationEval.availabilityStatus === 'outside_zone') {
+      outsideZoneCount += 1;
+      continue;
+    }
+    const offerBadge = formatMapRestaurantOfferBadge({
+      restaurantId: r.id,
+      discountPct: r.discountPct,
+      coupons,
+      lang: options?.lang || 'en',
+    });
+    availableRestaurants.push({ restaurant: r, locationEval, offerBadge });
+  }
+
+  availableRestaurants.sort((a, b) => {
+    if (Math.abs(a.locationEval.distanceKm - b.locationEval.distanceKm) > 0.15) {
+      return a.locationEval.distanceKm - b.locationEval.distanceKm;
+    }
+    if (a.offerBadge.hasOffer !== b.offerBadge.hasOffer) {
+      return a.offerBadge.hasOffer ? -1 : 1;
+    }
+    return Number(b.restaurant.rating) - Number(a.restaurant.rating);
+  });
+
+  const availableOfferRestaurants = availableRestaurants.filter((item) => item.offerBadge.hasOffer);
+
+  return {
+    evaluationsById,
+    availableRestaurants,
+    availableOfferRestaurants,
+    availableCount: availableRestaurants.length,
+    availableOfferCount: availableOfferRestaurants.length,
+    outsideZoneCount,
+    closedCount,
+  };
+}
+
+export interface DishStockStatusMeta {
+  status: 'available' | 'sold_out';
+  isOrderable: boolean;
+  labelEn: string;
+  labelBn: string;
+  label: string;
+}
+
+export function getDishStockStatusMeta(
+  inStock: boolean,
+  isAvailable = true,
+  lang: 'en' | 'bn' = 'en'
+): DishStockStatusMeta {
+  const isOrderable = Boolean(inStock) && Boolean(isAvailable);
+  const labelEn = isOrderable ? 'Available' : 'Sold Out';
+  const labelBn = isOrderable ? 'খাবার আছে' : 'খাবার শেষ';
+  return {
+    status: isOrderable ? 'available' : 'sold_out',
+    isOrderable,
+    labelEn,
+    labelBn,
+    label: lang === 'bn' ? labelBn : labelEn,
+  };
+}
+

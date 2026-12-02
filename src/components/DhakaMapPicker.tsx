@@ -1445,6 +1445,7 @@ function GoogleMapInner({
                   ? `${rest.discountPct}% ছাড়`
                   : `${rest.discountPct}% OFF`
                 : '');
+            const displayName = lang === 'bn' && rest.nameBn ? rest.nameBn : rest.name;
             return (
               <AdvancedMarker
                 key={`grest-${rest.id}`}
@@ -1453,29 +1454,32 @@ function GoogleMapInner({
                 zIndex={isSel ? 95 : offerLabel ? 65 : 50}
                 onClick={() => onSelectRestaurantPin?.(rest.id)}
               >
-                <div className="flex flex-col items-center cursor-pointer">
-                  {offerLabel && (
-                    <span className="px-2 py-0.5 -mb-1.5 z-10 rounded-full bg-amber-400 text-[#1F2937] border border-white text-[9px] font-extrabold shadow-sm whitespace-nowrap">
-                      🏷️ {offerLabel}
+                <div
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-lg border-2 cursor-pointer transition-transform ${
+                    isSel
+                      ? 'bg-[#E21B70] text-white border-white scale-110'
+                      : rest.isOpen
+                      ? 'bg-white text-[#2E3138] border-[#E21B70]'
+                      : 'bg-neutral-200 text-neutral-600 border-white'
+                  }`}
+                >
+                  <span>{offerLabel ? '🏷️' : '🍽️'}</span>
+                  <span className="max-w-[115px] truncate">{displayName}</span>
+                  {offerLabel ? (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap ${
+                        isSel
+                          ? 'bg-amber-300 text-[#1F2937]'
+                          : 'bg-amber-400 text-[#1F2937]'
+                      }`}
+                    >
+                      {offerLabel}
                     </span>
-                  )}
-                  <div
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-lg border-2 transition-transform ${
-                      isSel
-                        ? 'bg-[#E21B70] text-white border-white scale-110'
-                        : rest.isOpen
-                        ? 'bg-white text-[#2E3138] border-[#E21B70]'
-                        : 'bg-neutral-200 text-neutral-600 border-white'
-                    }`}
-                  >
-                    <span>🍽️</span>
-                    <span className="max-w-[110px] truncate">
-                      {lang === 'bn' && rest.nameBn ? rest.nameBn : rest.name}
-                    </span>
+                  ) : (
                     <span className={isSel ? 'text-white/90' : 'text-amber-600'}>
                       ★{rest.rating.toFixed(1)}
                     </span>
-                  </div>
+                  )}
                 </div>
               </AdvancedMarker>
             );
@@ -1739,16 +1743,15 @@ function buildLeafletRestaurantPinHtml(
         ? `${rest.discountPct}% ছাড়`
         : `${rest.discountPct}% OFF`
       : '');
-  const offerHtml = offerLabel
-    ? `<span style="padding:1px 7px;margin-bottom:-4px;z-index:2;border-radius:9999px;background:#FBBF24;color:#111827;border:1.5px solid #FFFFFF;font-size:9px;font-weight:900;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.22);">🏷️ ${escapeHtml(offerLabel)}</span>`
-    : '';
+  const tailHtml = offerLabel
+    ? `<span style="padding:1px 6px;border-radius:9999px;background:#FBBF24;color:#111827;font-size:10px;font-weight:900;white-space:nowrap;">${escapeHtml(offerLabel)}</span>`
+    : `<span style="color:${starColor};font-size:10px;">★${rest.rating.toFixed(1)}</span>`;
   return `
     <div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
-      ${offerHtml}
-      <div style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:9999px;background:${bg};color:${color};border:2px solid ${border};font-size:11px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.25);">
-        <span>🍽️</span>
+      <div style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:9999px;background:${bg};color:${color};border:2px solid ${border};font-size:11px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.25);">
+        <span>${offerLabel ? '🏷️' : '🍽️'}</span>
         <span style="max-width:115px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(name)}</span>
-        <span style="color:${starColor};font-size:10px;">★${rest.rating.toFixed(1)}</span>
+        ${tailHtml}
       </div>
       <span style="width:8px;height:8px;background:${border};transform:rotate(45deg);margin-top:-4px;"></span>
     </div>

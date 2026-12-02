@@ -12,10 +12,10 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   MapPin,
   MessageSquare,
   Navigation,
-  PackageCheck,
   Pencil,
   Plus,
   RefreshCw,
@@ -71,6 +71,7 @@ import {
   FOOD_CATEGORY_PRESET_OPTIONS,
   formatBdt,
   formatResolvedMapAddress,
+  getDishStockStatusMeta,
   mergeDeliveryFinancialConfig,
   normalizeAddonsList,
   normalizeVariationsList,
@@ -185,6 +186,20 @@ export function VendorDashboard({
   >('all');
   const [riderSelectionByOrder, setRiderSelectionByOrder] = useState<Record<number, string>>({});
   const [dispatchingOrderId, setDispatchingOrderId] = useState<number | null>(null);
+  const [busyActions, setBusyActions] = useState<Record<string, boolean>>({});
+
+  const withBusy = useCallback(async (key: string, fn: () => Promise<void>) => {
+    setBusyActions((prev) => ({ ...prev, [key]: true }));
+    try {
+      await fn();
+    } finally {
+      setBusyActions((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  }, []);
 
   // Menu & Stock filter + expandable tools
   const [menuSearch, setMenuSearch] = useState('');
@@ -778,26 +793,28 @@ export function VendorDashboard({
     orderId: number,
     status: 'accepted' | 'preparing' | 'ready' | 'on_the_way' | 'delivered' | 'cancelled'
   ) => {
-    try {
-      await apiFetch(`/api/vendor/orders/${orderId}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status }),
-      });
-      emitLocalRealtimeSignal('order:updated', {
-        orderId,
-        status,
-        restaurantId: restaurant?.id,
-      });
-      showNotice(
-        lang === 'bn'
-          ? `অর্ডার স্ট্যাটাস আপডেট হয়েছে: ${status.replace(/_/g, ' ')}`
-          : `Order status updated to ${status.replace(/_/g, ' ')}.`,
-        true
-      );
-      await loadWorkspace(selectedRestaurantId, true);
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Could not update order status', false);
-    }
+    await withBusy(`order-${orderId}-${status}`, async () => {
+      try {
+        await apiFetch(`/api/vendor/orders/${orderId}/status`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status }),
+        });
+        emitLocalRealtimeSignal('order:updated', {
+          orderId,
+          status,
+          restaurantId: restaurant?.id,
+        });
+        showNotice(
+          lang === 'bn'
+            ? `অর্ডার স্ট্যাটাস আপডেট হয়েছে: ${status.replace(/_/g, ' ')}`
+            : `Order status updated to ${status.replace(/_/g, ' ')}.`,
+          true
+        );
+        await loadWorkspace(selectedRestaurantId, true);
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Could not update order status', false);
+      }
+    });
   };
 
   const handleAssignRider = async (
@@ -970,53 +987,62 @@ export function VendorDashboard({
     }
   };
 
-  const handleToggleItemStock = async (item: FoodItem) => {
-    try {
-      await apiFetch(`/api/vendor/menu/${item.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ inStock: !item.inStock }),
-      });
-      showNotice(
-        lang === 'bn'
-          ? `${item.nameBn}: ${!item.inStock ? 'স্টকে যুক্ত' : 'স্টক আউট'} করা হয়েছে।`
-          : `${item.name} marked ${!item.inStock ? 'In Stock' : 'Out of Stock'}.`,
-        true
-      );
-      await loadWorkspace(selectedRestaurantId, true);
-      await onMenuMutated?.();
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Could not update stock', false);
-    }
+  const handleSetItemStock = async (item: FoodItem, nextInStock: boolean) => {
+    if (item.inStock === nextInStock) return;
+    const key = `stock-${nextInStock ? 'in' : 'out'}-${item.id}`;
+    await withBusy(key, async () => {
+      try {
+        await apiFetch(`/api/vendor/menu/${item.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ inStock: nextInStock }),
+        });
+        const stockMeta = getDishStockStatusMeta(nextInStock, item.isAvailable, lang);
+        showNotice(
+          lang === 'bn'
+            ? `${item.nameBn}: "${stockMeta.labelBn}" হিসেবে সেট করা হয়েছে।`
+            : `${item.name} marked "${stockMeta.labelEn}".`,
+          true
+        );
+        await loadWorkspace(selectedRestaurantId, true);
+        await onMenuMutated?.();
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Could not update stock', false);
+      }
+    });
   };
 
   const handleToggleItemAvailable = async (item: FoodItem) => {
-    try {
-      await apiFetch(`/api/vendor/menu/${item.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isAvailable: !item.isAvailable }),
-      });
-      showNotice(
-        lang === 'bn'
-          ? `${item.nameBn}: ${!item.isAvailable ? 'সক্রিয়' : 'বন্ধ'} করা হয়েছে।`
-          : `${item.name} is now ${!item.isAvailable ? 'Active on menu' : 'Unavailable on menu'}.`,
-        true
-      );
-      await loadWorkspace(selectedRestaurantId, true);
-      await onMenuMutated?.();
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Could not toggle availability', false);
-    }
+    await withBusy(`avail-${item.id}`, async () => {
+      try {
+        await apiFetch(`/api/vendor/menu/${item.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ isAvailable: !item.isAvailable }),
+        });
+        showNotice(
+          lang === 'bn'
+            ? `${item.nameBn}: ${!item.isAvailable ? 'সক্রিয়' : 'বন্ধ'} করা হয়েছে।`
+            : `${item.name} is now ${!item.isAvailable ? 'Active on menu' : 'Unavailable on menu'}.`,
+          true
+        );
+        await loadWorkspace(selectedRestaurantId, true);
+        await onMenuMutated?.();
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Could not toggle availability', false);
+      }
+    });
   };
 
   const handleDeleteItem = async (itemId: number) => {
-    try {
-      await apiFetch(`/api/vendor/menu/${itemId}`, { method: 'DELETE' });
-      showNotice(lang === 'bn' ? 'মেনু আইটেম মুছে ফেলা হয়েছে।' : 'Menu item deleted.', true);
-      await loadWorkspace(selectedRestaurantId, true);
-      await onMenuMutated?.();
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Could not delete item', false);
-    }
+    await withBusy(`del-item-${itemId}`, async () => {
+      try {
+        await apiFetch(`/api/vendor/menu/${itemId}`, { method: 'DELETE' });
+        showNotice(lang === 'bn' ? 'মেনু আইটেম মুছে ফেলা হয়েছে।' : 'Menu item deleted.', true);
+        await loadWorkspace(selectedRestaurantId, true);
+        await onMenuMutated?.();
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Could not delete item', false);
+      }
+    });
   };
 
   const handlePostRiderJob = async (e: React.FormEvent) => {
@@ -1055,25 +1081,29 @@ export function VendorDashboard({
   };
 
   const handleToggleJobActive = async (job: RiderJob) => {
-    try {
-      await apiFetch(`/api/vendor/rider-jobs/${job.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isActive: !job.isActive }),
-      });
-      await loadWorkspace(selectedRestaurantId, true);
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Failed to update job status', false);
-    }
+    await withBusy(`job-toggle-${job.id}`, async () => {
+      try {
+        await apiFetch(`/api/vendor/rider-jobs/${job.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ isActive: !job.isActive }),
+        });
+        await loadWorkspace(selectedRestaurantId, true);
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Failed to update job status', false);
+      }
+    });
   };
 
   const handleDeleteRiderJob = async (jobId: number) => {
-    try {
-      await apiFetch(`/api/vendor/rider-jobs/${jobId}`, { method: 'DELETE' });
-      showNotice(lang === 'bn' ? 'রাইডার জব মুছে ফেলা হয়েছে।' : 'Rider job removed.', true);
-      await loadWorkspace(selectedRestaurantId, true);
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Failed to delete rider job', false);
-    }
+    await withBusy(`job-del-${jobId}`, async () => {
+      try {
+        await apiFetch(`/api/vendor/rider-jobs/${jobId}`, { method: 'DELETE' });
+        showNotice(lang === 'bn' ? 'রাইডার জব মুছে ফেলা হয়েছে।' : 'Rider job removed.', true);
+        await loadWorkspace(selectedRestaurantId, true);
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Failed to delete rider job', false);
+      }
+    });
   };
 
   const handleAddDeliveryMan = async (e: React.FormEvent) => {
@@ -1125,38 +1155,42 @@ export function VendorDashboard({
   };
 
   const handleToggleOwnRiderAvailability = async (rider: VendorRiderOption) => {
-    try {
-      const res = await apiFetch<{ rider: VendorRiderOption }>(`/api/vendor/riders/${rider.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isAvailable: !rider.isAvailable }),
-      });
-      setAvailableRiders((prev) =>
-        prev.map((r) => (r.id === rider.id ? { ...r, isAvailable: res.rider.isAvailable } : r))
-      );
-      showNotice(
-        lang === 'bn'
-          ? `${rider.fullName}: ${res.rider.isAvailable ? 'অনলাইন' : 'অফলাইন'} করা হয়েছে।`
-          : `${rider.fullName} is now ${res.rider.isAvailable ? 'Online' : 'Offline'}.`,
-        true
-      );
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Could not update delivery man status', false);
-    }
+    await withBusy(`rider-avail-${rider.id}`, async () => {
+      try {
+        const res = await apiFetch<{ rider: VendorRiderOption }>(`/api/vendor/riders/${rider.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ isAvailable: !rider.isAvailable }),
+        });
+        setAvailableRiders((prev) =>
+          prev.map((r) => (r.id === rider.id ? { ...r, isAvailable: res.rider.isAvailable } : r))
+        );
+        showNotice(
+          lang === 'bn'
+            ? `${rider.fullName}: ${res.rider.isAvailable ? 'অনলাইন' : 'অফলাইন'} করা হয়েছে।`
+            : `${rider.fullName} is now ${res.rider.isAvailable ? 'Online' : 'Offline'}.`,
+          true
+        );
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Could not update delivery man status', false);
+      }
+    });
   };
 
   const handleRemoveOwnRider = async (rider: VendorRiderOption) => {
-    try {
-      await apiFetch(`/api/vendor/riders/${rider.id}`, { method: 'DELETE' });
-      setAvailableRiders((prev) => prev.filter((r) => r.id !== rider.id));
-      showNotice(
-        lang === 'bn'
-          ? `ডেলিভারি ম্যান "${rider.fullName}" তালিকা থেকে সরানো হয়েছে।`
-          : `Removed delivery man "${rider.fullName}".`,
-        true
-      );
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Failed to remove delivery man', false);
-    }
+    await withBusy(`rider-del-${rider.id}`, async () => {
+      try {
+        await apiFetch(`/api/vendor/riders/${rider.id}`, { method: 'DELETE' });
+        setAvailableRiders((prev) => prev.filter((r) => r.id !== rider.id));
+        showNotice(
+          lang === 'bn'
+            ? `ডেলিভারি ম্যান "${rider.fullName}" তালিকা থেকে সরানো হয়েছে।`
+            : `Removed delivery man "${rider.fullName}".`,
+          true
+        );
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Failed to remove delivery man', false);
+      }
+    });
   };
 
   const openOwnRiderAreaEditor = (rider: VendorRiderOption) => {
@@ -1229,25 +1263,27 @@ export function VendorDashboard({
   };
 
   const handleApplicationStatus = async (appId: number, status: 'hired' | 'rejected') => {
-    try {
-      await apiFetch(`/api/vendor/rider-applications/${appId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status }),
-      });
-      showNotice(
-        status === 'hired'
-          ? lang === 'bn'
-            ? 'রাইডার নিয়োগ সম্পন্ন! এখন থেকেই তিনি অর্ডারে অ্যাসাইন হতে পারবেন।'
-            : 'Applicant hired & activated as an approved rider! Ready for dispatch.'
-          : lang === 'bn'
-          ? 'আবেদনটি বাতিল করা হয়েছে।'
-          : 'Applicant marked as rejected.',
-        true
-      );
-      await loadWorkspace(selectedRestaurantId, false);
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Failed to update application', false);
-    }
+    await withBusy(`app-${appId}-${status}`, async () => {
+      try {
+        await apiFetch(`/api/vendor/rider-applications/${appId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status }),
+        });
+        showNotice(
+          status === 'hired'
+            ? lang === 'bn'
+              ? 'রাইডার নিয়োগ সম্পন্ন! এখন থেকেই তিনি অর্ডারে অ্যাসাইন হতে পারবেন।'
+              : 'Applicant hired & activated as an approved rider! Ready for dispatch.'
+            : lang === 'bn'
+            ? 'আবেদনটি বাতিল করা হয়েছে।'
+            : 'Applicant marked as rejected.',
+          true
+        );
+        await loadWorkspace(selectedRestaurantId, false);
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Failed to update application', false);
+      }
+    });
   };
 
   const handleSendAdminMessage = async (e: React.FormEvent) => {
@@ -1473,26 +1509,28 @@ export function VendorDashboard({
 
   const handleToggleOfferCoupon = async (coupon: Coupon) => {
     setFeedback(null);
-    try {
-      await apiFetch(`/api/vendor/coupons/${coupon.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isActive: !coupon.isActive }),
-      });
-      showNotice(
-        !coupon.isActive
-          ? lang === 'bn'
-            ? `অফার ${coupon.code} চালু করা হয়েছে।`
-            : `Offer ${coupon.code} activated.`
-          : lang === 'bn'
-          ? `অফার ${coupon.code} বিরতি দেওয়া হয়েছে।`
-          : `Offer ${coupon.code} paused.`,
-        true
-      );
-      await loadWorkspace(selectedRestaurantId, true);
-      await onMenuMutated?.();
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Failed to update offer status', false);
-    }
+    await withBusy(`coupon-toggle-${coupon.id}`, async () => {
+      try {
+        await apiFetch(`/api/vendor/coupons/${coupon.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ isActive: !coupon.isActive }),
+        });
+        showNotice(
+          !coupon.isActive
+            ? lang === 'bn'
+              ? `অফার ${coupon.code} চালু করা হয়েছে।`
+              : `Offer ${coupon.code} activated.`
+            : lang === 'bn'
+            ? `অফার ${coupon.code} বিরতি দেওয়া হয়েছে।`
+            : `Offer ${coupon.code} paused.`,
+          true
+        );
+        await loadWorkspace(selectedRestaurantId, true);
+        await onMenuMutated?.();
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Failed to update offer status', false);
+      }
+    });
   };
 
   const handleSaveEditedOfferCoupon = async (e: React.FormEvent) => {
@@ -1533,15 +1571,17 @@ export function VendorDashboard({
 
   const handleDeleteOfferCoupon = async (couponId: number) => {
     setFeedback(null);
-    try {
-      await apiFetch(`/api/vendor/coupons/${couponId}`, { method: 'DELETE' });
-      setConfirmDeleteOfferId(null);
-      showNotice(lang === 'bn' ? 'অফার মুছে ফেলা হয়েছে।' : 'Offer deleted.', true);
-      await loadWorkspace(selectedRestaurantId, true);
-      await onMenuMutated?.();
-    } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Failed to delete offer', false);
-    }
+    await withBusy(`coupon-del-${couponId}`, async () => {
+      try {
+        await apiFetch(`/api/vendor/coupons/${couponId}`, { method: 'DELETE' });
+        setConfirmDeleteOfferId(null);
+        showNotice(lang === 'bn' ? 'অফার মুছে ফেলা হয়েছে।' : 'Offer deleted.', true);
+        await loadWorkspace(selectedRestaurantId, true);
+        await onMenuMutated?.();
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Failed to delete offer', false);
+      }
+    });
   };
 
   useEffect(() => {
@@ -1600,14 +1640,21 @@ export function VendorDashboard({
 
   const handleToggleOpen = async () => {
     if (!restaurant) return;
-    await apiFetch('/api/vendor/restaurant', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        restaurantId: restaurant.id,
-        isOpen: !restaurant.isOpen,
-      }),
+    await withBusy('toggle-open', async () => {
+      try {
+        await apiFetch('/api/vendor/restaurant', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            restaurantId: restaurant.id,
+            isOpen: !restaurant.isOpen,
+          }),
+        });
+        await loadWorkspace(selectedRestaurantId, true);
+        await onMenuMutated?.();
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Could not update kitchen status', false);
+      }
     });
-    await loadWorkspace(selectedRestaurantId);
   };
 
   const handleRequestPayout = async (e: React.FormEvent) => {
@@ -2344,20 +2391,24 @@ export function VendorDashboard({
           {restaurant && !showOnboarding && !isAllStoresView && (
             <button
               type="button"
+              disabled={Boolean(busyActions['toggle-open'])}
               onClick={handleToggleOpen}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-60 ${
                 restaurant.isOpen
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
                   : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
               }`}
             >
-              {restaurant.isOpen
-                ? lang === 'bn'
-                  ? 'কিচেন খোলা'
-                  : 'Kitchen Open'
-                : lang === 'bn'
-                ? 'কিচেন বন্ধ'
-                : 'Kitchen Paused'}
+              {busyActions['toggle-open'] && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>
+                {restaurant.isOpen
+                  ? lang === 'bn'
+                    ? 'কিচেন খোলা'
+                    : 'Kitchen Open'
+                  : lang === 'bn'
+                  ? 'কিচেন বন্ধ'
+                  : 'Kitchen Paused'}
+              </span>
             </button>
           )}
 
@@ -3282,39 +3333,59 @@ export function VendorDashboard({
                                   <>
                                     <button
                                       type="button"
-                                      disabled={isPrepaidLocked}
+                                      disabled={
+                                        isPrepaidLocked ||
+                                        Boolean(busyActions[`order-${ord.id}-accepted`]) ||
+                                        Boolean(busyActions[`order-${ord.id}-cancelled`])
+                                      }
                                       onClick={() => handleOrderStatus(ord.id, 'accepted')}
-                                      className="px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
-                                      {lang === 'bn' ? 'অর্ডার গ্রহণ করুন' : 'Accept Order'}
+                                      {busyActions[`order-${ord.id}-accepted`] && (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      )}
+                                      <span>{lang === 'bn' ? 'অর্ডার গ্রহণ করুন' : 'Accept Order'}</span>
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={
+                                        Boolean(busyActions[`order-${ord.id}-accepted`]) ||
+                                        Boolean(busyActions[`order-${ord.id}-cancelled`])
+                                      }
                                       onClick={() => handleOrderStatus(ord.id, 'cancelled')}
-                                      className="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold"
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold disabled:opacity-50"
                                     >
-                                      {lang === 'bn' ? 'বাতিল' : 'Reject'}
+                                      {busyActions[`order-${ord.id}-cancelled`] && (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      )}
+                                      <span>{lang === 'bn' ? 'বাতিল' : 'Reject'}</span>
                                     </button>
                                   </>
                                 )}
                                 {ord.status === 'accepted' && (
                                   <button
                                     type="button"
-                                    disabled={isPrepaidLocked}
+                                    disabled={isPrepaidLocked || Boolean(busyActions[`order-${ord.id}-preparing`])}
                                     onClick={() => handleOrderStatus(ord.id, 'preparing')}
-                                    className="px-3 py-1.5 rounded-lg bg-[#2E3138] hover:bg-black text-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2E3138] hover:bg-black text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                                   >
-                                    {lang === 'bn' ? 'রান্না শুরু করুন' : 'Start Preparing'}
+                                    {busyActions[`order-${ord.id}-preparing`] && (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    )}
+                                    <span>{lang === 'bn' ? 'রান্না শুরু করুন' : 'Start Preparing'}</span>
                                   </button>
                                 )}
                                 {ord.status === 'preparing' && (
                                   <button
                                     type="button"
-                                    disabled={isPrepaidLocked}
+                                    disabled={isPrepaidLocked || Boolean(busyActions[`order-${ord.id}-ready`])}
                                     onClick={() => handleOrderStatus(ord.id, 'ready')}
-                                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                                   >
-                                    {lang === 'bn' ? 'পিকআপের জন্য প্রস্তুত' : 'Mark Ready'}
+                                    {busyActions[`order-${ord.id}-ready`] && (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    )}
+                                    <span>{lang === 'bn' ? 'পিকআপের জন্য প্রস্তুত' : 'Mark Ready'}</span>
                                   </button>
                                 )}
                                 {(ord.status === 'ready' ||
@@ -3323,11 +3394,14 @@ export function VendorDashboard({
                                   ord.status === 'on_the_way') && (
                                   <button
                                     type="button"
-                                    disabled={isPrepaidLocked}
+                                    disabled={isPrepaidLocked || Boolean(busyActions[`order-${ord.id}-delivered`])}
                                     onClick={() => handleOrderStatus(ord.id, 'delivered')}
-                                    className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                                   >
-                                    {lang === 'bn' ? 'ডেলিভারি সম্পন্ন' : 'Mark Delivered'}
+                                    {busyActions[`order-${ord.id}-delivered`] && (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    )}
+                                    <span>{lang === 'bn' ? 'ডেলিভারি সম্পন্ন' : 'Mark Delivered'}</span>
                                   </button>
                                 )}
 
@@ -4094,42 +4168,81 @@ export function VendorDashboard({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleItemStock(item)}
-                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                                  item.inStock
-                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                    : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                }`}
+                              <div
+                                role="group"
+                                aria-label={
+                                  lang === 'bn'
+                                    ? `${item.nameBn} খাবারের অবস্থা`
+                                    : `${item.name} stock status`
+                                }
+                                className="inline-flex items-center rounded-lg border border-neutral-200 bg-neutral-50 p-0.5 gap-1"
                               >
-                                <PackageCheck className="w-3.5 h-3.5" />
-                                <span>
-                                  {item.inStock
-                                    ? lang === 'bn'
-                                      ? 'স্টকে আছে'
-                                      : 'In Stock'
-                                    : lang === 'bn'
-                                    ? 'স্টক শেষ'
-                                    : 'Out of Stock'}
-                                </span>
-                              </button>
+                                <button
+                                  type="button"
+                                  data-testid={`vendor-stock-in-${item.id}`}
+                                  aria-pressed={item.inStock}
+                                  disabled={
+                                    Boolean(busyActions[`stock-in-${item.id}`]) ||
+                                    Boolean(busyActions[`stock-out-${item.id}`])
+                                  }
+                                  title="Available · খাবার আছে"
+                                  onClick={() => handleSetItemStock(item, true)}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-70 ${
+                                    item.inStock
+                                      ? 'bg-emerald-600 text-white shadow-xs'
+                                      : 'bg-white text-neutral-600 hover:bg-emerald-50 hover:text-emerald-700'
+                                  }`}
+                                >
+                                  {busyActions[`stock-in-${item.id}`] ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{lang === 'bn' ? 'খাবার আছে' : 'Available'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`vendor-stock-out-${item.id}`}
+                                  aria-pressed={!item.inStock}
+                                  disabled={
+                                    Boolean(busyActions[`stock-in-${item.id}`]) ||
+                                    Boolean(busyActions[`stock-out-${item.id}`])
+                                  }
+                                  title="Sold Out · খাবার শেষ"
+                                  onClick={() => handleSetItemStock(item, false)}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-70 ${
+                                    !item.inStock
+                                      ? 'bg-red-600 text-white shadow-xs'
+                                      : 'bg-white text-neutral-600 hover:bg-red-50 hover:text-red-700'
+                                  }`}
+                                >
+                                  {busyActions[`stock-out-${item.id}`] ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <X className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{lang === 'bn' ? 'খাবার শেষ' : 'Sold Out'}</span>
+                                </button>
+                              </div>
 
                               <button
                                 type="button"
+                                disabled={Boolean(busyActions[`avail-${item.id}`])}
                                 onClick={() => handleToggleItemAvailable(item)}
                                 title={
                                   lang === 'bn'
                                     ? 'মেনুতে দৃশ্যমানতা পরিবর্তন করুন'
                                     : 'Toggle availability on menu'
                                 }
-                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-60 ${
                                   item.isAvailable
                                     ? 'border-neutral-200 bg-white text-neutral-700 hover:border-[#E21B70]'
                                     : 'border-neutral-300 bg-neutral-100 text-neutral-500'
                                 }`}
                               >
-                                {item.isAvailable ? (
+                                {busyActions[`avail-${item.id}`] ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E21B70]" />
+                                ) : item.isAvailable ? (
                                   <Eye className="w-3.5 h-3.5 text-emerald-600" />
                                 ) : (
                                   <EyeOff className="w-3.5 h-3.5" />
@@ -4168,11 +4281,16 @@ export function VendorDashboard({
 
                               <button
                                 type="button"
+                                disabled={Boolean(busyActions[`del-item-${item.id}`])}
                                 onClick={() => handleDeleteItem(item.id)}
                                 aria-label={`Delete ${item.name}`}
-                                className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50"
+                                className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-60"
                               >
-                                <Trash2 className="w-4 h-4" />
+                                {busyActions[`del-item-${item.id}`] ? (
+                                  <Loader2 className="w-4 h-4 animate-spin text-red-600" />
+                                ) : (
+                                  <Trash2 className="w-4 h-4" />
+                                )}
                               </button>
                             </div>
                           </div>
@@ -4443,23 +4561,39 @@ export function VendorDashboard({
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={Boolean(busyActions[`coupon-toggle-${c.id}`])}
                                   onClick={() => handleToggleOfferCoupon(c)}
-                                  className={`px-2.5 py-1 rounded-lg font-semibold border ${
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold border disabled:opacity-60 ${
                                     c.isActive
                                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                       : 'bg-neutral-100 text-neutral-600 border-neutral-200'
                                   }`}
                                 >
-                                  {c.isActive ? (lang === 'bn' ? 'চালু' : 'Active') : lang === 'bn' ? 'বন্ধ' : 'Paused'}
+                                  {busyActions[`coupon-toggle-${c.id}`] && (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  )}
+                                  <span>
+                                    {c.isActive
+                                      ? lang === 'bn'
+                                        ? 'চালু'
+                                        : 'Active'
+                                      : lang === 'bn'
+                                      ? 'বন্ধ'
+                                      : 'Paused'}
+                                  </span>
                                 </button>
                                 {confirmDeleteOfferId === c.id ? (
                                   <div className="inline-flex items-center gap-1">
                                     <button
                                       type="button"
+                                      disabled={Boolean(busyActions[`coupon-del-${c.id}`])}
                                       onClick={() => handleDeleteOfferCoupon(c.id)}
-                                      className="px-2 py-1 rounded-lg bg-red-600 text-white font-bold"
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-red-600 text-white font-bold disabled:opacity-60"
                                     >
-                                      {lang === 'bn' ? 'নিশ্চিত' : 'Confirm'}
+                                      {busyActions[`coupon-del-${c.id}`] && (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      )}
+                                      <span>{lang === 'bn' ? 'নিশ্চিত' : 'Confirm'}</span>
                                     </button>
                                     <button
                                       type="button"
@@ -5004,22 +5138,31 @@ export function VendorDashboard({
                                           <>
                                             <button
                                               type="button"
+                                              disabled={Boolean(busyActions[`rider-avail-${r.id}`])}
                                               onClick={() => handleToggleOwnRiderAvailability(r)}
-                                              className={`px-2 py-1 rounded font-bold text-[10px] border ${
+                                              className={`inline-flex items-center gap-1 px-2 py-1 rounded font-bold text-[10px] border disabled:opacity-60 ${
                                                 r.isAvailable
                                                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                                   : 'bg-neutral-100 text-neutral-600 border-neutral-200'
                                               }`}
                                             >
-                                              {r.isAvailable ? 'Online' : 'Offline'}
+                                              {busyActions[`rider-avail-${r.id}`] && (
+                                                <Loader2 className="w-3 h-3 animate-spin" />
+                                              )}
+                                              <span>{r.isAvailable ? 'Online' : 'Offline'}</span>
                                             </button>
                                             <button
                                               type="button"
+                                              disabled={Boolean(busyActions[`rider-del-${r.id}`])}
                                               onClick={() => handleRemoveOwnRider(r)}
                                               aria-label={`Remove delivery man ${r.fullName}`}
-                                              className="p-1 rounded text-neutral-400 hover:text-red-600 hover:bg-red-50"
+                                              className="p-1 rounded text-neutral-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-60"
                                             >
-                                              <Trash2 className="w-3.5 h-3.5" />
+                                              {busyActions[`rider-del-${r.id}`] ? (
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin text-red-600" />
+                                              ) : (
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                              )}
                                             </button>
                                           </>
                                         ) : (
@@ -5147,17 +5290,31 @@ export function VendorDashboard({
                                   <div className="flex items-center gap-2">
                                     <button
                                       type="button"
+                                      disabled={
+                                        Boolean(busyActions[`app-${app.id}-hired`]) ||
+                                        Boolean(busyActions[`app-${app.id}-rejected`])
+                                      }
                                       onClick={() => handleApplicationStatus(app.id, 'hired')}
-                                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-60"
                                     >
-                                      {lang === 'bn' ? 'নিয়োগ দিন (Hire)' : 'Hire as Rider'}
+                                      {busyActions[`app-${app.id}-hired`] && (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      )}
+                                      <span>{lang === 'bn' ? 'নিয়োগ দিন (Hire)' : 'Hire as Rider'}</span>
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={
+                                        Boolean(busyActions[`app-${app.id}-hired`]) ||
+                                        Boolean(busyActions[`app-${app.id}-rejected`])
+                                      }
                                       onClick={() => handleApplicationStatus(app.id, 'rejected')}
-                                      className="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold"
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold disabled:opacity-60"
                                     >
-                                      {lang === 'bn' ? 'বাতিল' : 'Reject'}
+                                      {busyActions[`app-${app.id}-rejected`] && (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      )}
+                                      <span>{lang === 'bn' ? 'বাতিল' : 'Reject'}</span>
                                     </button>
                                   </div>
                                 )}
@@ -5209,24 +5366,35 @@ export function VendorDashboard({
                                 <div className="flex items-center gap-2">
                                   <button
                                     type="button"
+                                    disabled={Boolean(busyActions[`job-toggle-${job.id}`])}
                                     onClick={() => handleToggleJobActive(job)}
-                                    className="px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-semibold text-neutral-700 hover:border-[#E21B70]"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-semibold text-neutral-700 hover:border-[#E21B70] disabled:opacity-60"
                                   >
-                                    {job.isActive
-                                      ? lang === 'bn'
-                                        ? 'বিরতি দিন'
-                                        : 'Pause'
-                                      : lang === 'bn'
-                                      ? 'চালু করুন'
-                                      : 'Activate'}
+                                    {busyActions[`job-toggle-${job.id}`] && (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E21B70]" />
+                                    )}
+                                    <span>
+                                      {job.isActive
+                                        ? lang === 'bn'
+                                          ? 'বিরতি দিন'
+                                          : 'Pause'
+                                        : lang === 'bn'
+                                        ? 'চালু করুন'
+                                        : 'Activate'}
+                                    </span>
                                   </button>
                                   <button
                                     type="button"
+                                    disabled={Boolean(busyActions[`job-del-${job.id}`])}
                                     onClick={() => handleDeleteRiderJob(job.id)}
                                     aria-label={`Delete rider job ${job.title}`}
-                                    className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50"
+                                    className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-60"
                                   >
-                                    <Trash2 className="w-4 h-4" />
+                                    {busyActions[`job-del-${job.id}`] ? (
+                                      <Loader2 className="w-4 h-4 animate-spin text-red-600" />
+                                    ) : (
+                                      <Trash2 className="w-4 h-4" />
+                                    )}
                                   </button>
                                 </div>
                               </div>
@@ -5509,10 +5677,14 @@ export function VendorDashboard({
                                   </div>
                                   <button
                                     type="button"
+                                    disabled={Boolean(busyActions[`rider-avail-${r.id}`])}
                                     onClick={() => handleToggleOwnRiderAvailability(r)}
-                                    className="px-2 py-1 rounded-lg border border-neutral-200 bg-white text-[10px] font-bold text-neutral-600 hover:border-[#E21B70] shrink-0"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-neutral-200 bg-white text-[10px] font-bold text-neutral-600 hover:border-[#E21B70] shrink-0 disabled:opacity-60"
                                   >
-                                    {r.isAvailable ? 'Set Offline' : 'Set Online'}
+                                    {busyActions[`rider-avail-${r.id}`] && (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    )}
+                                    <span>{r.isAvailable ? 'Set Offline' : 'Set Online'}</span>
                                   </button>
                                 </div>
 
@@ -6640,18 +6812,47 @@ export function VendorDashboard({
                 </div>
 
                 {/* Quick Stock & Availability Switches */}
-                <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-neutral-50 border border-neutral-200">
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3138] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={editingItem.inStock}
-                      onChange={(e) =>
-                        setEditingItem({ ...editingItem, inStock: e.target.checked })
-                      }
-                    />
-                    <span>{lang === 'bn' ? 'স্টকে আছে (In Stock)' : 'In Stock'}</span>
-                  </label>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3138] cursor-pointer">
+                <div className="space-y-3 p-3 rounded-xl bg-neutral-50 border border-neutral-200">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#2E3138]">
+                      {lang === 'bn' ? 'খাবারের স্টক অবস্থা' : 'Food Stock Status'}
+                    </span>
+                    <div
+                      role="group"
+                      aria-label={lang === 'bn' ? 'খাবারের স্টক অবস্থা' : 'Food Stock Status'}
+                      className="inline-flex items-center gap-1.5"
+                    >
+                      <button
+                        type="button"
+                        data-testid="vendor-modal-stock-in"
+                        aria-pressed={editingItem.inStock}
+                        onClick={() => setEditingItem({ ...editingItem, inStock: true })}
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                          editingItem.inStock
+                            ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                            : 'bg-white border-neutral-200 text-neutral-600 hover:border-emerald-400 hover:text-emerald-700'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'খাবার আছে' : 'Available'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="vendor-modal-stock-out"
+                        aria-pressed={!editingItem.inStock}
+                        onClick={() => setEditingItem({ ...editingItem, inStock: false })}
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                          !editingItem.inStock
+                            ? 'bg-red-600 border-red-600 text-white shadow-xs'
+                            : 'bg-white border-neutral-200 text-neutral-600 hover:border-red-400 hover:text-red-700'
+                        }`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'খাবার শেষ' : 'Sold Out'}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3138] cursor-pointer pt-1 border-t border-neutral-200/80 w-full">
                     <input
                       type="checkbox"
                       checked={editingItem.isAvailable}

@@ -18,6 +18,7 @@ import {
   Globe,
   KeyRound,
   LayoutTemplate,
+  Loader2,
   LocateFixed,
   Mail,
   MapPin,
@@ -72,6 +73,7 @@ import {
   FOOD_CATEGORY_PRESET_OPTIONS,
   formatBdt,
   formatResolvedMapAddress,
+  getDishStockStatusMeta,
   getOrderEmailTemplatePreview,
   isOwnerRestaurant,
   isProtectedSuperAdminEmail,
@@ -385,6 +387,22 @@ export function AdminDashboard({
   const [sendingBroadcast, setSendingBroadcast] = useState(false);
   const [runningReseed, setRunningReseed] = useState(false);
   const [downloadingBackup, setDownloadingBackup] = useState(false);
+  const [clearingLogs, setClearingLogs] = useState(false);
+  const [confirmClearLogs, setConfirmClearLogs] = useState(false);
+  const [busyActions, setBusyActions] = useState<Record<string, boolean>>({});
+
+  const withBusy = useCallback(async (key: string, fn: () => Promise<void>) => {
+    setBusyActions((prev) => ({ ...prev, [key]: true }));
+    try {
+      await fn();
+    } finally {
+      setBusyActions((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  }, []);
 
   // Order Invoice Email (Gmail SMTP / Custom SMTP / Resend) State
   const [emailSettings, setEmailSettings] = useState<AdminEmailSettingsView | null>(null);
@@ -1312,6 +1330,41 @@ export function AdminDashboard({
     }
   };
 
+  const handleClearAuditLogs = async () => {
+    setErrorMsg(null);
+    setFeedback(null);
+    setClearingLogs(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; clearedCount: number; message: string }>(
+        '/api/admin/audit-logs',
+        { method: 'DELETE' }
+      );
+      setAuditLogs([]);
+      setConfirmClearLogs(false);
+      setBackendStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              tableCounts: {
+                ...prev.tableCounts,
+                auditLogs: 0,
+              },
+            }
+          : prev
+      );
+      setFeedback(
+        lang === 'bn'
+          ? `ডাটাবেস থেকে ${res.clearedCount}টি অডিট লগ সফলভাবে ক্লিয়ার করা হয়েছে।`
+          : res.message || `Cleared ${res.clearedCount} database audit logs.`
+      );
+      await loadAdmin();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to clear database logs');
+    } finally {
+      setClearingLogs(false);
+    }
+  };
+
   const openCreateProductModal = (preferredRestaurantId?: number) => {
     const defaultRestId = preferredRestaurantId || myRestaurants[0]?.id || restaurants[0]?.id || 1;
     setProductModal({
@@ -1796,31 +1849,61 @@ export function AdminDashboard({
     item: FoodItem,
     field: 'inStock' | 'isPopular' | 'isVisibleOnStorefront'
   ) => {
-    const currentVal = field === 'isVisibleOnStorefront' ? item.isVisibleOnStorefront !== false : item[field];
-    await apiFetch(`/api/admin/products/${item.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ [field]: !currentVal }),
+    const busyKey =
+      field === 'isVisibleOnStorefront'
+        ? `prod-vis-${item.id}`
+        : field === 'isPopular'
+        ? `prod-pop-${item.id}`
+        : `prod-stock-${item.id}`;
+    await withBusy(busyKey, async () => {
+      const currentVal =
+        field === 'isVisibleOnStorefront' ? item.isVisibleOnStorefront !== false : item[field];
+      await apiFetch(`/api/admin/products/${item.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ [field]: !currentVal }),
+      });
+      if (field === 'isVisibleOnStorefront') {
+        setFeedback(
+          !currentVal
+            ? lang === 'bn'
+              ? `"${item.nameBn}" ওয়েবসাইটে দেখানো হচ্ছে।`
+              : `"${item.name}" is now visible on the storefront.`
+            : lang === 'bn'
+            ? `"${item.nameBn}" ওয়েবসাইট থেকে লুকানো হয়েছে।`
+            : `"${item.name}" is now hidden from the storefront.`
+        );
+      }
+      await loadAdmin();
+      await onRestaurantsMutated();
     });
-    if (field === 'isVisibleOnStorefront') {
+  };
+
+  const handleSetProductStock = async (item: FoodItem, nextInStock: boolean) => {
+    if (item.inStock === nextInStock) return;
+    const busyKey = `prod-stock-${nextInStock ? 'in' : 'out'}-${item.id}`;
+    await withBusy(busyKey, async () => {
+      await apiFetch(`/api/admin/products/${item.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ inStock: nextInStock }),
+      });
+      const stockMeta = getDishStockStatusMeta(nextInStock, item.isAvailable, lang);
       setFeedback(
-        !currentVal
-          ? lang === 'bn'
-            ? `"${item.nameBn}" ওয়েবসাইটে দেখানো হচ্ছে।`
-            : `"${item.name}" is now visible on the storefront.`
-          : lang === 'bn'
-          ? `"${item.nameBn}" ওয়েবসাইট থেকে লুকানো হয়েছে।`
-          : `"${item.name}" is now hidden from the storefront.`
+        lang === 'bn'
+          ? `"${item.nameBn}" এখন "${stockMeta.labelBn}" হিসেবে সেট করা হয়েছে।`
+          : `"${item.name}" marked "${stockMeta.labelEn}".`
       );
-    }
-    await loadAdmin();
-    await onRestaurantsMutated();
+      await loadAdmin();
+      await onRestaurantsMutated();
+    });
   };
 
   const handleDeleteProduct = async (item: FoodItem) => {
-    await apiFetch(`/api/admin/products/${item.id}`, { method: 'DELETE' });
-    setFeedback(lang === 'bn' ? 'পণ্য মুছে ফেলা হয়েছে।' : `Deleted "${item.name}".`);
-    await loadAdmin();
-    await onRestaurantsMutated();
+    await withBusy(`prod-del-${item.id}`, async () => {
+      await apiFetch(`/api/admin/products/${item.id}`, { method: 'DELETE' });
+      setFeedback(lang === 'bn' ? 'পণ্য মুছে ফেলা হয়েছে।' : `Deleted "${item.name}".`);
+      await loadAdmin();
+      await onRestaurantsMutated();
+    });
   };
 
   const openCreateRestaurantModal = () => {
@@ -1959,13 +2042,23 @@ export function AdminDashboard({
       discountPct: number;
     }>
   ) => {
-    await apiFetch(`/api/admin/restaurants/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
+    const fieldKey =
+      patch.isSponsored !== undefined
+        ? `rest-${id}-sponsor`
+        : patch.isOpen !== undefined
+        ? `rest-${id}-open`
+        : patch.status !== undefined
+        ? `rest-${id}-status`
+        : `rest-${id}-update`;
+    await withBusy(fieldKey, async () => {
+      await apiFetch(`/api/admin/restaurants/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      setFeedback(lang === 'bn' ? 'রেস্টুরেন্ট তথ্য আপডেট হয়েছে।' : 'Restaurant configuration saved.');
+      await loadAdmin();
+      await onRestaurantsMutated();
     });
-    setFeedback(lang === 'bn' ? 'রেস্টুরেন্ট তথ্য আপডেট হয়েছে।' : 'Restaurant configuration saved.');
-    await loadAdmin();
-    await onRestaurantsMutated();
   };
 
   const handleOrderOverride = async (
@@ -2152,16 +2245,20 @@ export function AdminDashboard({
   };
 
   const handleToggleCoupon = async (c: Coupon) => {
-    await apiFetch(`/api/admin/coupons/${c.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ isActive: !c.isActive }),
+    await withBusy(`coupon-toggle-${c.id}`, async () => {
+      await apiFetch(`/api/admin/coupons/${c.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: !c.isActive }),
+      });
+      await loadAdmin();
     });
-    await loadAdmin();
   };
 
   const handleDeleteCoupon = async (id: number) => {
-    await apiFetch(`/api/admin/coupons/${id}`, { method: 'DELETE' });
-    await loadAdmin();
+    await withBusy(`coupon-del-${id}`, async () => {
+      await apiFetch(`/api/admin/coupons/${id}`, { method: 'DELETE' });
+      await loadAdmin();
+    });
   };
 
   const handleUpdateUser = async (
@@ -2184,16 +2281,18 @@ export function AdminDashboard({
       setErrorMsg(decision.reason || 'Role change is restricted.');
       return;
     }
-    try {
-      await apiFetch(`/api/admin/users/${u.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      });
-      setFeedback(`Updated user ${u.email}.`);
-      await loadAdmin();
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to update user');
-    }
+    await withBusy(`user-${u.id}-status`, async () => {
+      try {
+        await apiFetch(`/api/admin/users/${u.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        });
+        setFeedback(`Updated user ${u.email}.`);
+        await loadAdmin();
+      } catch (err: unknown) {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to update user');
+      }
+    });
   };
 
   const openCreateUserModal = () => {
@@ -3103,12 +3202,67 @@ export function AdminDashboard({
 
           {/* System Audit Logs */}
           <div className="lg:col-span-12 bg-white rounded-2xl border border-neutral-200 p-5 overflow-x-auto">
-            <h2 className="font-bold text-sm text-[#2E3138] mb-3 flex items-center gap-2">
-              <Activity className="w-4 h-4 text-[#E21B70]" />
-              <span>{lang === 'bn' ? 'সিস্টেম অডিট লগ' : 'Live System Audit Trail'}</span>
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <h2 className="font-bold text-sm text-[#2E3138] flex items-center gap-2">
+                <Activity className="w-4 h-4 text-[#E21B70]" />
+                <span>{lang === 'bn' ? 'সিস্টেম অডিট লগ' : 'Live System Audit Trail'}</span>
+                <span className="px-2 py-0.5 rounded-md bg-neutral-100 text-neutral-600 text-[11px] font-semibold tabular-nums">
+                  {auditLogs.length}
+                </span>
+              </h2>
+              {auditLogs.length > 0 && (
+                <div className="flex items-center gap-2">
+                  {confirmClearLogs ? (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="admin-clear-logs-confirm"
+                        disabled={clearingLogs}
+                        onClick={handleClearAuditLogs}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold disabled:opacity-60"
+                      >
+                        {clearingLogs ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {clearingLogs
+                            ? lang === 'bn'
+                              ? 'ক্লিয়ার হচ্ছে...'
+                              : 'Clearing...'
+                            : lang === 'bn'
+                            ? 'হ্যাঁ, সব লগ মুছুন'
+                            : 'Confirm Clear Logs'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={clearingLogs}
+                        onClick={() => setConfirmClearLogs(false)}
+                        className="px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-semibold text-neutral-600 hover:bg-neutral-50"
+                      >
+                        {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="admin-clear-logs-btn"
+                      onClick={() => setConfirmClearLogs(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'ডাটাবেস লগ ক্লিয়ার' : 'Clear Database Logs'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
             {auditLogs.length === 0 ? (
-              <p className="text-xs text-neutral-500">No admin mutations logged yet.</p>
+              <p className="text-xs text-neutral-500">
+                {lang === 'bn' ? 'ডাটাবেসে কোনো অডিট লগ নেই।' : 'No admin mutations logged yet.'}
+              </p>
             ) : (
               <table className="w-full text-xs text-left tabular-nums">
                 <thead>
@@ -4410,6 +4564,38 @@ export function AdminDashboard({
                     <Database className="w-3.5 h-3.5" />
                     <span>{downloadingBackup ? 'Exporting...' : 'Export JSON Backup'}</span>
                   </button>
+                  <button
+                    type="button"
+                    data-testid="admin-backend-clear-logs-btn"
+                    disabled={clearingLogs}
+                    onClick={() => {
+                      if (confirmClearLogs) {
+                        void handleClearAuditLogs();
+                      } else {
+                        setConfirmClearLogs(true);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600/90 hover:bg-red-600 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {clearingLogs ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {clearingLogs
+                        ? lang === 'bn'
+                          ? 'লগ ক্লিয়ার হচ্ছে...'
+                          : 'Clearing Logs...'
+                        : confirmClearLogs
+                        ? lang === 'bn'
+                          ? 'নিশ্চিত লগ ক্লিয়ার করুন'
+                          : 'Click Again to Confirm Clear'
+                        : lang === 'bn'
+                        ? 'ডাটাবেস লগ ক্লিয়ার করুন'
+                        : 'Clear Database Logs'}
+                    </span>
+                  </button>
                   <a
                     href="/api/export/project-zip"
                     download="foodora-bd-project.zip"
@@ -5279,38 +5465,48 @@ export function AdminDashboard({
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
+                      disabled={Boolean(busyActions[`prod-vis-${item.id}`])}
                       onClick={() => handleQuickProductToggle(item, 'isVisibleOnStorefront')}
                       aria-label={
                         shownOnSite ? `Hide ${item.name} from website` : `Show ${item.name} on website`
                       }
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 ${
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 disabled:opacity-60 ${
                         shownOnSite
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-red-50 hover:text-red-700 hover:border-red-200'
                           : 'border-red-200 bg-red-50 text-red-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200'
                       }`}
                     >
-                      {shownOnSite ? (
-                        <>
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>{lang === 'bn' ? 'দৃশ্যমান' : 'Shown'}</span>
-                        </>
+                      {busyActions[`prod-vis-${item.id}`] ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : shownOnSite ? (
+                        <Eye className="w-3.5 h-3.5" />
                       ) : (
-                        <>
-                          <EyeOff className="w-3.5 h-3.5" />
-                          <span>{lang === 'bn' ? 'লুকানো' : 'Hidden'}</span>
-                        </>
+                        <EyeOff className="w-3.5 h-3.5" />
                       )}
+                      <span>
+                        {shownOnSite
+                          ? lang === 'bn'
+                            ? 'দৃশ্যমান'
+                            : 'Shown'
+                          : lang === 'bn'
+                          ? 'লুকানো'
+                          : 'Hidden'}
+                      </span>
                     </button>
                     <button
                       type="button"
+                      disabled={Boolean(busyActions[`prod-pop-${item.id}`])}
                       onClick={() => handleQuickProductToggle(item, 'isPopular')}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border disabled:opacity-60 ${
                         item.isPopular
                           ? 'border-[#E21B70]/30 bg-[#FFF0F6] text-[#E21B70]'
                           : 'border-neutral-200 text-neutral-600'
                       }`}
                     >
-                      {item.isPopular ? 'Featured' : 'Feature'}
+                      {busyActions[`prod-pop-${item.id}`] && (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      )}
+                      <span>{item.isPopular ? 'Featured' : 'Feature'}</span>
                     </button>
                     <button
                       type="button"
@@ -5321,24 +5517,74 @@ export function AdminDashboard({
                       <Pencil className="w-3.5 h-3.5" />
                       <span>Edit</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleQuickProductToggle(item, 'inStock')}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border ${
-                        item.inStock
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          : 'border-amber-200 bg-amber-50 text-amber-700'
-                      }`}
+                    <div
+                      role="group"
+                      aria-label={
+                        lang === 'bn'
+                          ? `${item.nameBn} খাবারের অবস্থা`
+                          : `${item.name} stock status`
+                      }
+                      className="inline-flex items-center rounded-lg border border-neutral-200 bg-neutral-50 p-0.5 gap-1"
                     >
-                      {item.inStock ? 'In Stock' : 'Out'}
-                    </button>
+                      <button
+                        type="button"
+                        data-testid={`admin-stock-in-${item.id}`}
+                        aria-pressed={item.inStock}
+                        disabled={
+                          Boolean(busyActions[`prod-stock-in-${item.id}`]) ||
+                          Boolean(busyActions[`prod-stock-out-${item.id}`])
+                        }
+                        title="Available · খাবার আছে"
+                        onClick={() => handleSetProductStock(item, true)}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-70 ${
+                          item.inStock
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'bg-white text-neutral-600 hover:bg-emerald-50 hover:text-emerald-700'
+                        }`}
+                      >
+                        {busyActions[`prod-stock-in-${item.id}`] ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{lang === 'bn' ? 'খাবার আছে' : 'Available'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`admin-stock-out-${item.id}`}
+                        aria-pressed={!item.inStock}
+                        disabled={
+                          Boolean(busyActions[`prod-stock-in-${item.id}`]) ||
+                          Boolean(busyActions[`prod-stock-out-${item.id}`])
+                        }
+                        title="Sold Out · খাবার শেষ"
+                        onClick={() => handleSetProductStock(item, false)}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-70 ${
+                          !item.inStock
+                            ? 'bg-red-600 text-white shadow-xs'
+                            : 'bg-white text-neutral-600 hover:bg-red-50 hover:text-red-700'
+                        }`}
+                      >
+                        {busyActions[`prod-stock-out-${item.id}`] ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <X className="w-3.5 h-3.5" />
+                        )}
+                        <span>{lang === 'bn' ? 'খাবার শেষ' : 'Sold Out'}</span>
+                      </button>
+                    </div>
                     <button
                       type="button"
+                      disabled={Boolean(busyActions[`prod-del-${item.id}`])}
                       onClick={() => handleDeleteProduct(item)}
                       aria-label={`Delete product ${item.name}`}
-                      className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50"
+                      className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-60"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      {busyActions[`prod-del-${item.id}`] ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-red-600" />
+                      ) : (
+                        <Trash2 className="w-4 h-4" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -5577,43 +5823,59 @@ export function AdminDashboard({
 
                   <button
                     type="button"
+                    disabled={Boolean(busyActions[`rest-${rest.id}-sponsor`])}
                     onClick={() => handleUpdateRestaurant(rest.id, { isSponsored: !rest.isSponsored })}
-                    className={`px-2.5 py-1 rounded border font-semibold ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-semibold disabled:opacity-60 ${
                       rest.isSponsored
                         ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
                         : 'border-neutral-200 text-neutral-600'
                     }`}
                   >
-                    {rest.isSponsored ? 'Sponsored' : 'Sponsor'}
+                    {busyActions[`rest-${rest.id}-sponsor`] && (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    )}
+                    <span>{rest.isSponsored ? 'Sponsored' : 'Sponsor'}</span>
                   </button>
 
                   <button
                     type="button"
+                    disabled={Boolean(busyActions[`rest-${rest.id}-open`])}
                     onClick={() => handleUpdateRestaurant(rest.id, { isOpen: !rest.isOpen })}
-                    className={`px-2.5 py-1 rounded border font-semibold ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-semibold disabled:opacity-60 ${
                       rest.isOpen
                         ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                         : 'border-neutral-200 bg-neutral-100 text-neutral-600'
                     }`}
                   >
-                    {rest.isOpen ? 'Open' : 'Closed'}
+                    {busyActions[`rest-${rest.id}-open`] && (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    )}
+                    <span>{rest.isOpen ? 'Open' : 'Closed'}</span>
                   </button>
 
                   {rest.status !== 'approved' ? (
                     <button
                       type="button"
+                      disabled={Boolean(busyActions[`rest-${rest.id}-status`])}
                       onClick={() => handleUpdateRestaurant(rest.id, { status: 'approved' })}
-                      className="px-3 py-1 rounded bg-emerald-600 text-white font-semibold"
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded bg-emerald-600 text-white font-semibold disabled:opacity-60"
                     >
-                      {lang === 'bn' ? 'অনুমোদন দিন' : 'Approve'}
+                      {busyActions[`rest-${rest.id}-status`] && (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      )}
+                      <span>{lang === 'bn' ? 'অনুমোদন দিন' : 'Approve'}</span>
                     </button>
                   ) : (
                     <button
                       type="button"
+                      disabled={Boolean(busyActions[`rest-${rest.id}-status`])}
                       onClick={() => handleUpdateRestaurant(rest.id, { status: 'suspended' })}
-                      className="px-3 py-1 rounded border border-red-200 text-red-600 font-semibold"
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded border border-red-200 text-red-600 font-semibold disabled:opacity-60"
                     >
-                      {lang === 'bn' ? 'স্থগিত করুন' : 'Suspend'}
+                      {busyActions[`rest-${rest.id}-status`] && (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      )}
+                      <span>{lang === 'bn' ? 'স্থগিত করুন' : 'Suspend'}</span>
                     </button>
                   )}
 
@@ -6766,14 +7028,18 @@ export function AdminDashboard({
                   </button>
                   <button
                     type="button"
+                    disabled={Boolean(busyActions[`coupon-toggle-${c.id}`])}
                     onClick={() => handleToggleCoupon(c)}
-                    className={`px-2.5 py-1 rounded-lg font-semibold ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-semibold disabled:opacity-60 ${
                       c.isActive
                         ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
                     }`}
                   >
-                    {c.isActive ? 'Active' : 'Paused'}
+                    {busyActions[`coupon-toggle-${c.id}`] && (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    )}
+                    <span>{c.isActive ? 'Active' : 'Paused'}</span>
                   </button>
                   <button
                     type="button"
@@ -7372,17 +7638,25 @@ export function AdminDashboard({
                       </button>
                       <button
                         type="button"
-                        disabled={isPrimaryOwner || currentUser.uid === u.uid || rowLocked}
+                        disabled={
+                          isPrimaryOwner ||
+                          currentUser.uid === u.uid ||
+                          rowLocked ||
+                          Boolean(busyActions[`user-${u.id}-status`])
+                        }
                         onClick={() =>
                           handleUpdateUser(u, { status: u.status === 'suspended' ? 'active' : 'suspended' })
                         }
-                        className={`px-2.5 py-1 rounded border font-semibold disabled:opacity-40 ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-semibold disabled:opacity-40 ${
                           u.status === 'suspended'
                             ? 'border-emerald-200 text-emerald-700'
                             : 'border-red-200 text-red-600'
                         }`}
                       >
-                        {u.status === 'suspended' ? 'Activate' : 'Suspend'}
+                        {busyActions[`user-${u.id}-status`] && (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        )}
+                        <span>{u.status === 'suspended' ? 'Activate' : 'Suspend'}</span>
                       </button>
                       {deleteCheck.allowed && (
                         <button
@@ -8555,6 +8829,46 @@ export function AdminDashboard({
               )}
             </div>
 
+            <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#2E3138]">
+                {lang === 'bn' ? 'খাবারের স্টক অবস্থা' : 'Food Stock Status'}
+              </span>
+              <div
+                role="group"
+                aria-label={lang === 'bn' ? 'খাবারের স্টক অবস্থা' : 'Food Stock Status'}
+                className="inline-flex items-center gap-1.5"
+              >
+                <button
+                  type="button"
+                  data-testid="admin-modal-stock-in"
+                  aria-pressed={productModal.inStock}
+                  onClick={() => setProductModal({ ...productModal, inStock: true })}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                    productModal.inStock
+                      ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                      : 'bg-white border-neutral-200 text-neutral-600 hover:border-emerald-400 hover:text-emerald-700'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'খাবার আছে' : 'Available'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="admin-modal-stock-out"
+                  aria-pressed={!productModal.inStock}
+                  onClick={() => setProductModal({ ...productModal, inStock: false })}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                    !productModal.inStock
+                      ? 'bg-red-600 border-red-600 text-white shadow-xs'
+                      : 'bg-white border-neutral-200 text-neutral-600 hover:border-red-400 hover:text-red-700'
+                  }`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'খাবার শেষ' : 'Sold Out'}</span>
+                </button>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-neutral-700">
               <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#E21B70]">
                 <input
@@ -8569,14 +8883,6 @@ export function AdminDashboard({
                     ? 'ওয়েবসাইটে দেখান (Storefront Visible)'
                     : 'Show on Website (Customer Storefront)'}
                 </span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={productModal.inStock}
-                  onChange={(e) => setProductModal({ ...productModal, inStock: e.target.checked })}
-                />
-                <span>In Stock</span>
               </label>
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input

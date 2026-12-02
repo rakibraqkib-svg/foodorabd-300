@@ -128,6 +128,8 @@ import {
   doesRestaurantHaveActiveOffer,
   filterRankedRestaurantsByOffer,
   canActorManageRestaurantOffer,
+  evaluateRestaurantLocationAvailability,
+  summarizeCustomerLocationOffers,
 } from './marketplace-logic';
 import { DEFAULT_STOREFRONT_CONFIG, mergeStorefrontConfig } from './storefront-config';
 import { BANGLADESH_AREAS, BANGLADESH_SEARCH_PLACES, DHAKA_DELIVERY_ZONES } from './i18n';
@@ -2977,3 +2979,180 @@ test('formatMapRestaurantOfferBadge, filterRankedRestaurantsByOffer, and canActo
     true
   );
 });
+
+test('evaluateRestaurantLocationAvailability and summarizeCustomerLocationOffers show available stores and offers at customer location', () => {
+  const gulshanLat = 23.7949;
+  const gulshanLng = 90.4144;
+
+  const sampleRestaurants = [
+    {
+      id: 1,
+      name: "Sultan's Dine — Gulshan",
+      nameBn: 'সুলতানস ডাইন',
+      slug: 'sultans-dine',
+      area: 'Gulshan 2',
+      lat: 23.7962,
+      lng: 90.4158,
+      deliveryTimeMin: 25,
+      deliveryFee: 55,
+      discountPct: 0,
+      isOpen: true,
+      rating: '4.9',
+    },
+    {
+      id: 2,
+      name: 'Burger Xpress — Banani',
+      nameBn: 'বার্গার এক্সপ্রেস',
+      slug: 'burger-xpress',
+      area: 'Banani',
+      lat: 23.7924,
+      lng: 90.4079,
+      deliveryTimeMin: 25,
+      deliveryFee: 60,
+      discountPct: 15,
+      isOpen: true,
+      rating: '4.8',
+    },
+    {
+      id: 3,
+      name: 'Uttara Feast (Far)',
+      nameBn: 'উত্তরা ফিস্ট',
+      slug: 'uttara-feast',
+      area: 'Uttara',
+      lat: 23.8759,
+      lng: 90.3795,
+      deliveryTimeMin: 40,
+      deliveryFee: 80,
+      discountPct: 25,
+      isOpen: true,
+      rating: '4.7',
+    },
+    {
+      id: 4,
+      name: 'Closed Gulshan Grill',
+      nameBn: 'ক্লোজড গ্রিল',
+      slug: 'closed-grill',
+      area: 'Gulshan 2',
+      lat: 23.795,
+      lng: 90.414,
+      deliveryTimeMin: 20,
+      deliveryFee: 50,
+      discountPct: 20,
+      isOpen: false,
+      rating: '4.5',
+    },
+  ];
+
+  const sampleCoupons = [
+    {
+      id: 101,
+      code: 'SULTAN50',
+      title: '৳50 Off Kacchi',
+      type: 'fixed',
+      value: 50,
+      minOrder: 300,
+      maxDiscount: 50,
+      restaurantId: 1,
+      usageLimit: 100,
+      usedCount: 0,
+      isActive: true,
+    },
+    {
+      id: 102,
+      code: 'UTTARA25',
+      title: '25% Off Uttara',
+      type: 'percentage',
+      value: 25,
+      minOrder: 200,
+      maxDiscount: 150,
+      restaurantId: 3,
+      usageLimit: 100,
+      usedCount: 0,
+      isActive: true,
+    },
+  ];
+
+  // Delivery mode with 8 km default radius from Gulshan 2:
+  // #1 (0.2 km, open, coupon SULTAN50) -> available + offer
+  // #2 (0.7 km, open, 15% OFF) -> available + offer
+  // #3 (~9.7 km, open, 25% OFF) -> outside_zone
+  // #4 (0.04 km, closed, 20% OFF) -> closed
+  const summary = summarizeCustomerLocationOffers(
+    sampleRestaurants,
+    sampleCoupons,
+    gulshanLat,
+    gulshanLng,
+    { maxDeliveryRadiusKm: 8, fulfillmentTab: 'delivery', lang: 'en' }
+  );
+
+  assert.equal(summary.availableCount, 2);
+  assert.equal(summary.availableOfferCount, 2);
+  assert.equal(summary.outsideZoneCount, 1);
+  assert.equal(summary.closedCount, 1);
+  assert.deepEqual(
+    summary.availableOfferRestaurants.map((x) => x.restaurant.id),
+    [1, 2]
+  );
+  assert.equal(summary.evaluationsById[3].availabilityStatus, 'outside_zone');
+  assert.equal(summary.evaluationsById[4].availabilityStatus, 'closed');
+
+  // Custom restaurant delivery zone override restricts #1 when user is outside 1 km
+  const restricted = evaluateRestaurantLocationAvailability(
+    sampleRestaurants[0],
+    23.7518,
+    90.3712,
+    {
+      deliveryFinancialConfig: {
+        restaurantZoneOverrides: {
+          '1': {
+            lat: 23.7962,
+            lng: 90.4158,
+            radiusMeters: 1000,
+            isEnabled: true,
+            zoneName: 'Gulshan 1km',
+          },
+        },
+      } as any,
+    }
+  );
+  assert.equal(restricted.hasCustomRestaurantZone, true);
+  assert.equal(restricted.isWithinRestaurantZone, false);
+  assert.equal(restricted.availabilityStatus, 'outside_zone');
+
+  // Pickup mode makes #3 available regardless of delivery radius
+  const pickupSummary = summarizeCustomerLocationOffers(
+    sampleRestaurants,
+    sampleCoupons,
+    gulshanLat,
+    gulshanLng,
+    { maxDeliveryRadiusKm: 8, fulfillmentTab: 'pickup', lang: 'en' }
+  );
+  assert.equal(pickupSummary.availableCount, 3);
+  assert.equal(pickupSummary.outsideZoneCount, 0);
+});
+
+test('getDishStockStatusMeta returns consistent bilingual available and sold-out labels', async () => {
+  const { getDishStockStatusMeta } = await import('./marketplace-logic');
+
+  const bnAvailable = getDishStockStatusMeta(true, true, 'bn');
+  assert.equal(bnAvailable.status, 'available');
+  assert.equal(bnAvailable.isOrderable, true);
+  assert.equal(bnAvailable.label, 'খাবার আছে');
+  assert.equal(bnAvailable.labelEn, 'Available');
+  assert.equal(bnAvailable.labelBn, 'খাবার আছে');
+
+  const bnSoldOut = getDishStockStatusMeta(false, true, 'bn');
+  assert.equal(bnSoldOut.status, 'sold_out');
+  assert.equal(bnSoldOut.isOrderable, false);
+  assert.equal(bnSoldOut.label, 'খাবার শেষ');
+
+  const enHidden = getDishStockStatusMeta(true, false, 'en');
+  assert.equal(enHidden.status, 'sold_out');
+  assert.equal(enHidden.isOrderable, false);
+  assert.equal(enHidden.label, 'Sold Out');
+
+  const enAvailable = getDishStockStatusMeta(true, true, 'en');
+  assert.equal(enAvailable.status, 'available');
+  assert.equal(enAvailable.label, 'Available');
+});
+

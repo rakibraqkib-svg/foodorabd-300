@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { AlertCircle, ArrowLeft, Clock, Heart, MapPin, Plus, Search, Star, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, Clock, Heart, MapPin, Plus, Search, Star, X } from 'lucide-react';
 import {
   buildRestaurantUnavailableMessage,
   calculateCartItemUnitPrice,
   formatBdt,
   formatDurationEstimate,
+  getDishStockStatusMeta,
   type CartAddon,
   type CartItemInput,
 } from '../lib/marketplace-logic';
@@ -266,20 +267,38 @@ export function RestaurantDetailView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {filteredItems.map((food) => {
                 const effectivePrice = food.discountPrice || food.price;
-                const itemDisabled = !food.inStock || !food.isAvailable || storeUnavailable;
+                const stockMeta = getDishStockStatusMeta(food.inStock, food.isAvailable, lang);
+                const itemDisabled = !stockMeta.isOrderable || storeUnavailable;
                 return (
                   <div
                     key={food.id}
                     className={`flex justify-between gap-3 p-4 rounded-xl border border-neutral-200 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)] transition-all duration-200 ${
-                      itemDisabled ? 'opacity-60' : 'hover:-translate-y-0.5 hover:shadow-md'
+                      itemDisabled ? 'opacity-75 bg-neutral-50/70' : 'hover:-translate-y-0.5 hover:shadow-md'
                     }`}
                   >
                     <div className="flex-1 flex flex-col justify-between min-w-0">
                       <div>
-                        <p className="text-[11px] font-medium text-neutral-500 mb-0.5">
-                          {food.category}
-                          {food.isPopular ? ` · ${lang === 'bn' ? 'জনপ্রিয়' : 'Popular'}` : ''}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                          <p className="text-[11px] font-medium text-neutral-500">
+                            {food.category}
+                            {food.isPopular ? ` · ${lang === 'bn' ? 'জনপ্রিয়' : 'Popular'}` : ''}
+                          </p>
+                          <span
+                            data-testid={`dish-stock-badge-${food.id}`}
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              stockMeta.isOrderable
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
+                                : 'bg-red-50 text-red-700 border border-red-200/80'
+                            }`}
+                          >
+                            {stockMeta.isOrderable ? (
+                              <CheckCircle2 className="w-2.5 h-2.5" />
+                            ) : (
+                              <X className="w-2.5 h-2.5" />
+                            )}
+                            <span>{stockMeta.label}</span>
+                          </span>
+                        </div>
                         <h3 className="font-semibold text-[#2E3138] text-base leading-snug truncate">
                           {lang === 'bn' ? food.nameBn : food.name}
                         </h3>
@@ -304,7 +323,7 @@ export function RestaurantDetailView({
                           disabled={itemDisabled}
                           onClick={() => openFoodModal(food)}
                           aria-label={`Add ${food.name}`}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF0F6] text-[#E21B70] hover:bg-[#E21B70] hover:text-white disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF0F6] text-[#E21B70] hover:bg-[#E21B70] hover:text-white disabled:opacity-50 disabled:bg-neutral-100 disabled:text-neutral-500 transition-colors whitespace-nowrap shrink-0"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>
@@ -312,10 +331,8 @@ export function RestaurantDetailView({
                               ? lang === 'bn'
                                 ? 'বন্ধ'
                                 : 'Closed'
-                              : !food.inStock || !food.isAvailable
-                              ? lang === 'bn'
-                                ? 'স্টক নেই'
-                                : 'Sold out'
+                              : !stockMeta.isOrderable
+                              ? stockMeta.label
                               : lang === 'bn'
                               ? 'যোগ করুন'
                               : 'Add'}

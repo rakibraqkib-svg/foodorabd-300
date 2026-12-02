@@ -13,11 +13,13 @@ import {
 import {
   buildDhakaZoneMapOverlays,
   type DeliveryFinancialConfig,
+  evaluateRestaurantLocationAvailability,
   filterRankedRestaurantsByOffer,
   formatBdt,
   formatDurationEstimate,
   formatMapRestaurantOfferBadge,
   rankNearbyRestaurants,
+  type RestaurantLocationAvailability,
 } from '../lib/marketplace-logic';
 import type { Coupon, DhakaZoneCoverageItem, Lang, Restaurant } from '../types/marketplace';
 import { DhakaMapPicker, type NearbyRestaurantMapPin } from './DhakaMapPicker';
@@ -35,6 +37,9 @@ interface NearbyRestaurantsMapSectionProps {
     lng: number;
     displayName?: string;
   };
+  customerLocationActive?: boolean;
+  onToggleCustomerLocation?: () => void;
+  fulfillmentTab?: 'delivery' | 'pickup';
   onChangeArea: (area: {
     name: string;
     nameBn: string;
@@ -64,6 +69,9 @@ export function NearbyRestaurantsMapSection({
   coupons = [],
   onCopyCoupon,
   selectedArea,
+  customerLocationActive = true,
+  onToggleCustomerLocation,
+  fulfillmentTab = 'delivery',
   onChangeArea,
   onUseGps,
   locatingGps,
@@ -74,7 +82,8 @@ export function NearbyRestaurantsMapSection({
 }: NearbyRestaurantsMapSectionProps) {
   const [radiusKm, setRadiusKm] = useState<number | null>(5);
   const [onlyOpen, setOnlyOpen] = useState(false);
-  const [onlyOffers, setOnlyOffers] = useState(false);
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [onlyOffers, setOnlyOffers] = useState(true);
   const [selectedRestaurantId, setSelectedRestaurantId] = useState<number | null>(null);
   const [copiedLocalCode, setCopiedLocalCode] = useState<string | null>(null);
 
@@ -95,14 +104,45 @@ export function NearbyRestaurantsMapSection({
   );
 
   const baseItems = ranked.items.length > 0 ? ranked.items : ranked.nearestOutsideRadius;
+
+  const availabilityByRestId = useMemo(() => {
+    const map = new Map<number, RestaurantLocationAvailability>();
+    for (const entry of baseItems) {
+      map.set(
+        entry.restaurant.id,
+        evaluateRestaurantLocationAvailability(
+          entry.restaurant,
+          selectedArea.lat,
+          selectedArea.lng,
+          {
+            maxDeliveryRadiusKm: radiusKm ?? 8,
+            fulfillmentTab,
+            deliveryFinancialConfig,
+          }
+        )
+      );
+    }
+    return map;
+  }, [baseItems, selectedArea.lat, selectedArea.lng, radiusKm, fulfillmentTab, deliveryFinancialConfig]);
+
+  const totalAvailableInPool = useMemo(
+    () => baseItems.filter((entry) => availabilityByRestId.get(entry.restaurant.id)?.isAvailableAtLocation).length,
+    [baseItems, availabilityByRestId]
+  );
+
+  const availableFilteredItems = useMemo(() => {
+    if (!onlyAvailable) return baseItems;
+    return baseItems.filter((entry) => availabilityByRestId.get(entry.restaurant.id)?.isAvailableAtLocation);
+  }, [baseItems, onlyAvailable, availabilityByRestId]);
+
   const visibleItems = useMemo(
-    () => filterRankedRestaurantsByOffer(baseItems, onlyOffers, coupons),
-    [baseItems, onlyOffers, coupons]
+    () => filterRankedRestaurantsByOffer(availableFilteredItems, onlyOffers, coupons),
+    [availableFilteredItems, onlyOffers, coupons]
   );
   const showingExpandedFallback = ranked.items.length === 0 && ranked.nearestOutsideRadius.length > 0;
   const totalWithOffersInPool = useMemo(
-    () => filterRankedRestaurantsByOffer(baseItems, true, coupons).length,
-    [baseItems, coupons]
+    () => filterRankedRestaurantsByOffer(availableFilteredItems, true, coupons).length,
+    [availableFilteredItems, coupons]
   );
 
   const offerMetaByRestId = useMemo(() => {
@@ -169,6 +209,9 @@ export function NearbyRestaurantsMapSection({
   const selectedOffer = selectedRestaurantEntry
     ? offerMetaByRestId.get(selectedRestaurantEntry.restaurant.id)
     : null;
+  const selectedAvailability = selectedRestaurantEntry
+    ? availabilityByRestId.get(selectedRestaurantEntry.restaurant.id) || null
+    : null;
 
   return (
     <section
@@ -184,20 +227,75 @@ export function NearbyRestaurantsMapSection({
               <Navigation className="w-3 h-3" />
               <span>{lang === 'bn' ? 'লাইভ ম্যাপ ও অফার' : 'Live Map & Offers'}</span>
             </span>
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                customerLocationActive
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  customerLocationActive ? 'bg-emerald-500 animate-pulse' : 'bg-neutral-400'
+                }`}
+              />
+              {customerLocationActive
+                ? lang === 'bn'
+                  ? `লোকেশন চালু · ${totalAvailableInPool}টি রেস্টুরেন্ট পাওয়া যাচ্ছে`
+                  : `Location ON · ${totalAvailableInPool} Available Here`
+                : lang === 'bn'
+                ? 'লোকেশন বন্ধ'
+                : 'Location OFF'}
+            </span>
           </div>
           <h2 className="text-lg sm:text-xl font-extrabold text-[#2E3138] tracking-tight">
-            {lang === 'bn'
+            {onlyOffers
+              ? lang === 'bn'
+                ? 'ম্যাপে লাইভ অফার ও ডিসকাউন্ট'
+                : 'Live Restaurant Offers on Map'
+              : lang === 'bn'
               ? 'আপনার আশেপাশের রেস্টুরেন্ট ও অফার ম্যাপ'
               : 'Explore Nearby Restaurants & Offers on Map'}
           </h2>
           <p className="text-xs text-neutral-500">
-            {lang === 'bn'
-              ? 'ম্যাপের পিনেই চলমান অফার (% ছাড় ও প্রোমো কোড) দেখুন — পিনে ট্যাপ করেই অর্ডার করুন।'
-              : 'See live store discounts & promo codes right on the map pins — tap any pin to preview offers & order.'}
+            {onlyOffers
+              ? lang === 'bn'
+                ? 'ম্যাপে এখন শুধু অফারযুক্ত রেস্টুরেন্ট (যেমন: ১০%–১৫% ছাড় ও প্রোমো কোড) দেখানো হচ্ছে — পিনে ট্যাপ করেই অর্ডার করুন।'
+                : 'Showing only restaurants with active offers (e.g. 10%–15% OFF & promo codes) on the map — tap any pin to order.'
+              : lang === 'bn'
+              ? 'ম্যাপের পিনেই চলমান অফার (% ছাড় ও প্রোমো কোড) ও আপনার লোকেশনে কোনটি পাওয়া যাচ্ছে তা দেখুন।'
+              : 'See live store discounts, promo codes & which restaurants deliver to your active location right on the map.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onToggleCustomerLocation && (
+            <button
+              type="button"
+              data-testid="nearby-location-toggle-btn"
+              onClick={onToggleCustomerLocation}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                customerLocationActive
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                  : 'bg-white border-neutral-200 text-neutral-600 hover:border-[#E21B70]'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  customerLocationActive ? 'bg-emerald-600' : 'bg-neutral-400'
+                }`}
+              />
+              <span>
+                {customerLocationActive
+                  ? lang === 'bn'
+                    ? 'লোকেশন ON'
+                    : 'Location ON'
+                  : lang === 'bn'
+                  ? 'লোকেশন OFF'
+                  : 'Location OFF'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenLocationModal}
@@ -230,7 +328,7 @@ export function NearbyRestaurantsMapSection({
         </div>
       </div>
 
-      {/* Radius Filters, Open Now & Offers Only Toggles */}
+      {/* Radius Filters, Available Here, Open Now & Offers Only Toggles */}
       <div className="px-4 sm:px-6 py-2.5 border-b border-neutral-100 bg-neutral-50/70 flex flex-wrap items-center justify-between gap-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           {RADIUS_OPTIONS.map((opt) => {
@@ -253,6 +351,21 @@ export function NearbyRestaurantsMapSection({
           })}
           <button
             type="button"
+            data-testid="nearby-only-available-btn"
+            aria-pressed={onlyAvailable}
+            onClick={() => setOnlyAvailable((v) => !v)}
+            className={`px-3 py-1.5 rounded-lg font-bold border transition-colors ${
+              onlyAvailable
+                ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+            }`}
+          >
+            {lang === 'bn'
+              ? `এখানে পাওয়া যায় (${totalAvailableInPool})`
+              : `Available Here (${totalAvailableInPool})`}
+          </button>
+          <button
+            type="button"
             onClick={() => setOnlyOpen((v) => !v)}
             className={`px-3 py-1.5 rounded-lg font-bold border transition-colors ${
               onlyOpen
@@ -265,6 +378,7 @@ export function NearbyRestaurantsMapSection({
           <button
             type="button"
             data-testid="nearby-only-offers-btn"
+            aria-pressed={onlyOffers}
             onClick={() => setOnlyOffers((v) => !v)}
             className={`px-3 py-1.5 rounded-lg font-bold border inline-flex items-center gap-1.5 transition-colors ${
               onlyOffers
@@ -339,6 +453,29 @@ export function NearbyRestaurantsMapSection({
                     <span className="px-1.5 py-0.5 rounded bg-white border border-neutral-200 text-[10px] font-bold text-[#E21B70] tabular-nums">
                       {selectedRestaurantEntry.distanceKm.toFixed(1)} {lang === 'bn' ? 'কিমি' : 'km'}
                     </span>
+                    {selectedAvailability && (
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
+                          selectedAvailability.availabilityStatus === 'available'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : selectedAvailability.availabilityStatus === 'outside_zone'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-neutral-200 text-neutral-700'
+                        }`}
+                      >
+                        {selectedAvailability.availabilityStatus === 'available'
+                          ? lang === 'bn'
+                            ? '✓ পাওয়া যাচ্ছে'
+                            : '✓ Available here'
+                          : selectedAvailability.availabilityStatus === 'outside_zone'
+                          ? lang === 'bn'
+                            ? 'এরিয়ার বাইরে'
+                            : 'Outside zone'
+                          : lang === 'bn'
+                          ? 'এখন বন্ধ'
+                          : 'Closed'}
+                      </span>
+                    )}
                     {selectedOffer?.hasOffer && selectedOffer.badgeShortText && (
                       <span className="px-2 py-0.5 rounded bg-amber-400 text-[#1F2937] text-[10px] font-extrabold">
                         🏷️ {selectedOffer.badgeShortText}
@@ -434,6 +571,7 @@ export function NearbyRestaurantsMapSection({
                 const { restaurant } = entry;
                 const isSelected = selectedRestaurantEntry?.restaurant.id === restaurant.id;
                 const offer = offerMetaByRestId.get(restaurant.id);
+                const locAvail = availabilityByRestId.get(restaurant.id);
                 return (
                   <div
                     key={restaurant.id}
@@ -514,11 +652,23 @@ export function NearbyRestaurantsMapSection({
                       )}
 
                       <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <span className="text-[10px] font-semibold text-neutral-500">
-                          {restaurant.isOpen
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            locAvail?.availabilityStatus === 'available'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : locAvail?.availabilityStatus === 'outside_zone'
+                              ? 'bg-amber-50 text-amber-800'
+                              : 'bg-neutral-100 text-neutral-500'
+                          }`}
+                        >
+                          {locAvail?.availabilityStatus === 'available'
                             ? lang === 'bn'
-                              ? 'অর্ডারের জন্য খোলা'
-                              : 'Open for delivery'
+                              ? '✓ এই লোকেশনে চালু'
+                              : '✓ Available here'
+                            : locAvail?.availabilityStatus === 'outside_zone'
+                            ? lang === 'bn'
+                              ? 'ডেলিভারি এরিয়ার বাইরে'
+                              : 'Outside delivery zone'
                             : lang === 'bn'
                             ? 'এখন বন্ধ'
                             : 'Currently closed'}

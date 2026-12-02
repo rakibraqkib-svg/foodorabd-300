@@ -9737,6 +9737,26 @@ app.post(
   }
 );
 
+app.delete(
+  '/api/admin/audit-logs',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (_req: AuthRequest, res) => {
+    try {
+      const deleted = await db
+        .delete(auditLogs)
+        .returning({ id: auditLogs.id });
+      res.json({
+        ok: true,
+        clearedCount: deleted.length,
+        message: `Cleared ${deleted.length} database audit log(s).`,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to clear database audit logs' });
+    }
+  }
+);
+
 app.get(
   '/api/admin/backend/backup',
   requireAuth,
