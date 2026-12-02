@@ -7028,3 +7028,152 @@ export function getDishStockStatusMeta(
   };
 }
 
+export interface LocationRestaurantDirectoryEntry<
+  T extends Pick<
+    NearbyRestaurantCandidate,
+    | 'id'
+    | 'name'
+    | 'nameBn'
+    | 'slug'
+    | 'area'
+    | 'lat'
+    | 'lng'
+    | 'deliveryTimeMin'
+    | 'deliveryFee'
+    | 'discountPct'
+    | 'isOpen'
+    | 'rating'
+  >,
+  C extends OfferCouponSummaryLike,
+> {
+  restaurant: T;
+  locationEval: RestaurantLocationAvailability;
+  offerBadge: ReturnType<typeof formatMapRestaurantOfferBadge<C>>;
+}
+
+export interface LocationRestaurantAreaGroup<
+  T extends Pick<
+    NearbyRestaurantCandidate,
+    | 'id'
+    | 'name'
+    | 'nameBn'
+    | 'slug'
+    | 'area'
+    | 'lat'
+    | 'lng'
+    | 'deliveryTimeMin'
+    | 'deliveryFee'
+    | 'discountPct'
+    | 'isOpen'
+    | 'rating'
+  >,
+  C extends OfferCouponSummaryLike,
+> {
+  area: string;
+  count: number;
+  availableCount: number;
+  offerCount: number;
+  nearestDistanceKm: number;
+  lat: number;
+  lng: number;
+  entries: Array<LocationRestaurantDirectoryEntry<T, C>>;
+}
+
+export function summarizeRestaurantsByLocation<
+  T extends Pick<
+    NearbyRestaurantCandidate,
+    | 'id'
+    | 'name'
+    | 'nameBn'
+    | 'slug'
+    | 'area'
+    | 'lat'
+    | 'lng'
+    | 'deliveryTimeMin'
+    | 'deliveryFee'
+    | 'discountPct'
+    | 'isOpen'
+    | 'rating'
+  >,
+  C extends OfferCouponSummaryLike,
+>(
+  restaurants: ReadonlyArray<T>,
+  coupons: ReadonlyArray<C>,
+  userLat: number,
+  userLng: number,
+  options?: {
+    maxDeliveryRadiusKm?: number | null;
+    fulfillmentTab?: 'delivery' | 'pickup';
+    deliveryFinancialConfig?: DeliveryFinancialConfig | null;
+    lang?: 'bn' | 'en';
+  }
+): {
+  entries: Array<LocationRestaurantDirectoryEntry<T, C>>;
+  areas: Array<LocationRestaurantAreaGroup<T, C>>;
+  countsByArea: Record<string, number>;
+} {
+  const entries: Array<LocationRestaurantDirectoryEntry<T, C>> = restaurants.map((restaurant) => ({
+    restaurant,
+    locationEval: evaluateRestaurantLocationAvailability(restaurant, userLat, userLng, options),
+    offerBadge: formatMapRestaurantOfferBadge({
+      restaurantId: restaurant.id,
+      discountPct: restaurant.discountPct,
+      coupons,
+      lang: options?.lang || 'en',
+    }),
+  }));
+
+  entries.sort((a, b) => {
+    if (a.locationEval.isAvailableAtLocation !== b.locationEval.isAvailableAtLocation) {
+      return a.locationEval.isAvailableAtLocation ? -1 : 1;
+    }
+    if (Math.abs(a.locationEval.distanceKm - b.locationEval.distanceKm) > 0.15) {
+      return a.locationEval.distanceKm - b.locationEval.distanceKm;
+    }
+    return Number(b.restaurant.rating) - Number(a.restaurant.rating);
+  });
+
+  const groupMap = new Map<string, LocationRestaurantAreaGroup<T, C>>();
+  const countsByArea: Record<string, number> = {};
+
+  for (const entry of entries) {
+    const areaKey = (entry.restaurant.area || 'Dhaka').trim() || 'Dhaka';
+    const normKey = areaKey.toLowerCase();
+    countsByArea[normKey] = (countsByArea[normKey] || 0) + 1;
+
+    const existing = groupMap.get(normKey);
+    if (!existing) {
+      groupMap.set(normKey, {
+        area: areaKey,
+        count: 1,
+        availableCount: entry.locationEval.isAvailableAtLocation ? 1 : 0,
+        offerCount: entry.offerBadge.hasOffer ? 1 : 0,
+        nearestDistanceKm: entry.locationEval.distanceKm,
+        lat: Number(entry.restaurant.lat),
+        lng: Number(entry.restaurant.lng),
+        entries: [entry],
+      });
+    } else {
+      existing.count += 1;
+      if (entry.locationEval.isAvailableAtLocation) existing.availableCount += 1;
+      if (entry.offerBadge.hasOffer) existing.offerCount += 1;
+      if (entry.locationEval.distanceKm < existing.nearestDistanceKm) {
+        existing.nearestDistanceKm = entry.locationEval.distanceKm;
+        existing.lat = Number(entry.restaurant.lat);
+        existing.lng = Number(entry.restaurant.lng);
+      }
+      existing.entries.push(entry);
+    }
+  }
+
+  const areas = Array.from(groupMap.values()).sort((a, b) => {
+    if (Math.abs(a.nearestDistanceKm - b.nearestDistanceKm) > 0.25) {
+      return a.nearestDistanceKm - b.nearestDistanceKm;
+    }
+    return b.count - a.count;
+  });
+
+  return { entries, areas, countsByArea };
+}
+
+

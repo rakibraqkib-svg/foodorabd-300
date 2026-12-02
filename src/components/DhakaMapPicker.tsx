@@ -180,6 +180,7 @@ export interface NearbyRestaurantMapPin {
   offerBadge?: string | null;
   couponCode?: string | null;
   hasActiveRiderZone?: boolean;
+  showAreaLabel?: boolean;
 }
 
 class GoogleMapErrorBoundary extends React.Component<
@@ -1465,6 +1466,15 @@ function GoogleMapInner({
                 >
                   <span>{offerLabel ? '🏷️' : '🍽️'}</span>
                   <span className="max-w-[115px] truncate">{displayName}</span>
+                  {(isSel || rest.showAreaLabel) && rest.area && (
+                    <span
+                      className={`text-[10px] font-semibold max-w-[85px] truncate ${
+                        isSel ? 'text-white/90' : 'text-neutral-500'
+                      }`}
+                    >
+                      · {rest.area}
+                    </span>
+                  )}
                   {offerLabel ? (
                     <span
                       className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap ${
@@ -1746,11 +1756,16 @@ function buildLeafletRestaurantPinHtml(
   const tailHtml = offerLabel
     ? `<span style="padding:1px 6px;border-radius:9999px;background:#FBBF24;color:#111827;font-size:10px;font-weight:900;white-space:nowrap;">${escapeHtml(offerLabel)}</span>`
     : `<span style="color:${starColor};font-size:10px;">★${rest.rating.toFixed(1)}</span>`;
+  const areaHtml =
+    (selected || rest.showAreaLabel) && rest.area
+      ? `<span style="font-size:10px;font-weight:600;opacity:0.88;max-width:84px;overflow:hidden;text-overflow:ellipsis;">· ${escapeHtml(rest.area)}</span>`
+      : '';
   return `
     <div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
       <div style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:9999px;background:${bg};color:${color};border:2px solid ${border};font-size:11px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.25);">
         <span>${offerLabel ? '🏷️' : '🍽️'}</span>
         <span style="max-width:115px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(name)}</span>
+        ${areaHtml}
         ${tailHtml}
       </div>
       <span style="width:8px;height:8px;background:${border};transform:rotate(45deg);margin-top:-4px;"></span>

@@ -498,10 +498,14 @@ export function NearbyRestaurantsMapSection({
                       </button>
                     )}
                   </div>
-                  <p className="text-[11px] text-neutral-600 truncate">
-                    {selectedRestaurantEntry.restaurant.cuisine} · {selectedRestaurantEntry.restaurant.area} ·{' '}
-                    {formatDurationEstimate(selectedRestaurantEntry.estimatedMinutes, lang, 'compact')} ·{' '}
-                    {lang === 'bn' ? 'ডেলিভারি' : 'Delivery'} {formatBdt(selectedRestaurantEntry.estimatedDeliveryFee, lang)}
+                  <p className="text-[11px] text-neutral-600 truncate flex items-center gap-1 flex-wrap">
+                    <span className="inline-flex items-center gap-0.5 font-bold text-[#2E3138]">
+                      <MapPin className="w-3 h-3 text-[#E21B70] shrink-0" />
+                      {selectedRestaurantEntry.restaurant.area}
+                    </span>
+                    <span>· {selectedRestaurantEntry.restaurant.cuisine} ·</span>
+                    <span>{formatDurationEstimate(selectedRestaurantEntry.estimatedMinutes, lang, 'compact')} ·</span>
+                    <span>{lang === 'bn' ? 'ডেলিভারি' : 'Delivery'} {formatBdt(selectedRestaurantEntry.estimatedDeliveryFee, lang)}</span>
                   </p>
                 </div>
               </div>
@@ -613,8 +617,11 @@ export function NearbyRestaurantsMapSection({
                         </span>
                       </div>
 
-                      <p className="text-[11px] text-neutral-500 truncate">
-                        {restaurant.cuisine} · {restaurant.area}
+                      <p className="text-[11px] text-neutral-600 truncate flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-[#E21B70] shrink-0" />
+                        <span className="font-bold text-[#2E3138]">{restaurant.area}</span>
+                        <span className="text-neutral-400">·</span>
+                        <span>{restaurant.cuisine}</span>
                       </p>
 
                       <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-neutral-700 tabular-nums">

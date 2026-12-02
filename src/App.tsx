@@ -39,7 +39,7 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { AiHelpWidget } from './components/AiHelpWidget';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { CustomerDashboard } from './components/CustomerDashboard';
-import { DhakaMapPicker } from './components/DhakaMapPicker';
+import { DhakaMapPicker, type NearbyRestaurantMapPin } from './components/DhakaMapPicker';
 import { NearbyRestaurantsMapSection } from './components/NearbyRestaurantsMapSection';
 import { OrderTrackingView } from './components/OrderTrackingView';
 import { RestaurantDetailView } from './components/RestaurantDetailView';
@@ -71,6 +71,7 @@ import {
   getDishStockStatusMeta,
   shouldRestoreTrackedOrderShortcut,
   summarizeCustomerLocationOffers,
+  summarizeRestaurantsByLocation,
 } from './lib/marketplace-logic';
 import { mergeStorefrontConfig } from './lib/storefront-config';
 import type {
@@ -210,6 +211,7 @@ function MarketplaceApp() {
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [locationModalTab, setLocationModalTab] = useState<'map' | 'zones'>('map');
   const [locationZoneFilter, setLocationZoneFilter] = useState<string>('all');
+  const [locationModalSelectedRestId, setLocationModalSelectedRestId] = useState<number | null>(null);
   const [locationRouteOrigin, setLocationRouteOrigin] = useState<{
     name: string;
     nameBn: string;
@@ -1241,6 +1243,46 @@ function MarketplaceApp() {
         }
       ),
     [restaurants, coupons, selectedArea.lat, selectedArea.lng, fulfillmentTab, deliveryFinancialConfig, lang]
+  );
+
+  const locationDirectory = useMemo(
+    () =>
+      summarizeRestaurantsByLocation(
+        restaurants,
+        coupons,
+        selectedArea.lat,
+        selectedArea.lng,
+        {
+          maxDeliveryRadiusKm: 8,
+          fulfillmentTab,
+          deliveryFinancialConfig,
+          lang,
+        }
+      ),
+    [restaurants, coupons, selectedArea.lat, selectedArea.lng, fulfillmentTab, deliveryFinancialConfig, lang]
+  );
+
+  const locationModalPins = useMemo<NearbyRestaurantMapPin[]>(
+    () =>
+      locationDirectory.entries.map((entry) => ({
+        id: entry.restaurant.id,
+        name: entry.restaurant.name,
+        nameBn: entry.restaurant.nameBn,
+        slug: entry.restaurant.slug,
+        cuisine: entry.restaurant.cuisine,
+        area: entry.restaurant.area,
+        lat: Number(entry.restaurant.lat),
+        lng: Number(entry.restaurant.lng),
+        rating: Number(entry.restaurant.rating) || 4.5,
+        deliveryTimeMin: entry.locationEval.estimatedMinutes,
+        deliveryFee: entry.locationEval.estimatedDeliveryFee,
+        distanceKm: entry.locationEval.distanceKm,
+        isOpen: Boolean(entry.restaurant.isOpen),
+        discountPct: entry.restaurant.discountPct,
+        offerBadge: entry.offerBadge.badgeShortText || null,
+        couponCode: entry.offerBadge.couponCode || null,
+      })),
+    [locationDirectory.entries]
   );
 
   const filteredRestaurants = useMemo(() => {
@@ -3056,42 +3098,59 @@ function MarketplaceApp() {
                   </div>
                 </div>
 
-                {customerLocationActive && customerLocationSummary.availableOfferRestaurants.length > 0 && (
-                  <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
-                    {customerLocationSummary.availableOfferRestaurants.slice(0, 8).map((item) => (
-                      <button
-                        key={item.restaurant.id}
-                        type="button"
-                        data-testid={`location-offer-chip-${item.restaurant.id}`}
-                        onClick={() => openRestaurant(item.restaurant.slug)}
-                        className="shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-amber-200 hover:border-[#E21B70] shadow-2xs text-left transition-colors"
-                      >
-                        <img
-                          src={item.restaurant.logoUrl || item.restaurant.coverUrl}
-                          alt={item.restaurant.name}
-                          referrerPolicy="no-referrer"
-                          className="w-8 h-8 rounded-lg object-cover border border-neutral-100 shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-xs font-extrabold text-[#2E3138] truncate max-w-[155px]">
-                            {lang === 'bn' ? item.restaurant.nameBn : item.restaurant.name}
-                          </p>
-                          <div className="flex items-center gap-1.5 text-[10px] font-bold">
-                            <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#1F2937]">
-                              🏷️ {item.offerBadge.badgeShortText}
-                            </span>
-                            {item.offerBadge.topCoupon && (
-                              <span className="text-[#E21B70] font-mono-nums">
-                                {item.offerBadge.topCoupon.code}
+                {customerLocationActive && customerLocationSummary.availableRestaurants.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-bold text-neutral-600 flex items-center gap-1">
+                      <MapPin className="w-3 h-3 text-[#E21B70]" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'কোথায় কোন রেস্টুরেন্ট পাওয়া যাচ্ছে:'
+                          : 'Where available restaurants are located:'}
+                      </span>
+                    </p>
+                    <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+                      {customerLocationSummary.availableRestaurants.slice(0, 12).map((item) => (
+                        <button
+                          key={item.restaurant.id}
+                          type="button"
+                          data-testid={`location-offer-chip-${item.restaurant.id}`}
+                          onClick={() => openRestaurant(item.restaurant.slug)}
+                          className={`shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border hover:border-[#E21B70] shadow-2xs text-left transition-colors ${
+                            item.offerBadge.hasOffer ? 'border-amber-200' : 'border-emerald-200'
+                          }`}
+                        >
+                          <img
+                            src={item.restaurant.logoUrl || item.restaurant.coverUrl}
+                            alt={item.restaurant.name}
+                            referrerPolicy="no-referrer"
+                            className="w-8 h-8 rounded-lg object-cover border border-neutral-100 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-[#2E3138] truncate max-w-[165px]">
+                              {lang === 'bn' ? item.restaurant.nameBn : item.restaurant.name}
+                            </p>
+                            <div className="flex items-center gap-1.5 text-[10px] font-bold flex-wrap">
+                              <span className="inline-flex items-center gap-0.5 text-neutral-700">
+                                📍 {item.restaurant.area}
                               </span>
-                            )}
-                            <span className="text-emerald-700 tabular-nums">
-                              · {item.locationEval.distanceKm.toFixed(1)} {lang === 'bn' ? 'কিমি' : 'km'}
-                            </span>
+                              <span className="text-emerald-700 tabular-nums">
+                                · {item.locationEval.distanceKm.toFixed(1)} {lang === 'bn' ? 'কিমি' : 'km'}
+                              </span>
+                              {item.offerBadge.hasOffer && item.offerBadge.badgeShortText && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#1F2937]">
+                                  🏷️ {item.offerBadge.badgeShortText}
+                                </span>
+                              )}
+                              {item.offerBadge.topCoupon && (
+                                <span className="text-[#E21B70] font-mono-nums">
+                                  {item.offerBadge.topCoupon.code}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      </button>
-                    ))}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </section>
@@ -3707,8 +3766,12 @@ function MarketplaceApp() {
                 userName={user?.fullName}
                 interactive
                 enableInteractivePointRoute
+                fitMode="nearby"
                 showTraffic
                 showDirectionsSummary
+                nearbyRestaurants={locationModalPins}
+                selectedRestaurantId={locationModalSelectedRestId}
+                onSelectRestaurantPin={(id) => setLocationModalSelectedRestId(id)}
                 heightClass="h-[290px]"
                 onSelectLocation={(c) => {
                   const exactPreset = BANGLADESH_AREAS.find(
@@ -3741,6 +3804,7 @@ function MarketplaceApp() {
                   const isExactPreset =
                     Math.abs(a.lat - selectedArea.lat) < 0.005 &&
                     Math.abs(a.lng - selectedArea.lng) < 0.005;
+                  const areaRestCount = locationDirectory.countsByArea[a.name.toLowerCase()] || 0;
                   return (
                     <button
                       key={a.name}
@@ -3758,13 +3822,171 @@ function MarketplaceApp() {
                           : 'border-neutral-200 text-neutral-700 hover:border-[#E21B70]/40 hover:bg-[#FFF9FB]'
                       }`}
                     >
-                      <span className="block truncate">{lang === 'bn' ? a.nameBn : a.name}</span>
+                      <span className="flex items-center justify-between gap-1">
+                        <span className="truncate">{lang === 'bn' ? a.nameBn : a.name}</span>
+                        {areaRestCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-extrabold shrink-0 tabular-nums">
+                            {areaRestCount}
+                          </span>
+                        )}
+                      </span>
                       <span className="block text-[10px] text-neutral-400 font-normal truncate">
                         {a.zoneCode ? `${a.zoneCode} · ${a.division}` : a.division}
+                        {areaRestCount > 0
+                          ? lang === 'bn'
+                            ? ` · ${areaRestCount}টি রেস্টুরেন্ট`
+                            : ` · ${areaRestCount} restaurants`
+                          : ''}
                       </span>
                     </button>
                   );
                 })}
+              </div>
+            )}
+
+            {/* Where Each Restaurant Is Located (Interactive Directory inside Location Modal) */}
+            {locationDirectory.entries.length > 0 && (
+              <div
+                data-testid="location-modal-restaurants-list"
+                className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#2E3138]">
+                    <Store className="w-3.5 h-3.5 text-[#E21B70]" />
+                    <span>
+                      {lang === 'bn'
+                        ? `কোথায় কোন রেস্টুরেন্ট (${locationDirectory.entries.length})`
+                        : `Where Each Restaurant Is Located (${locationDirectory.entries.length})`}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-neutral-500">
+                    {lang === 'bn'
+                      ? 'এলাকা বা রেস্টুরেন্টে ট্যাপ করে ম্যাপে অবস্থান দেখুন'
+                      : 'Tap any area or restaurant to view its pin on the map'}
+                  </span>
+                </div>
+
+                {/* Area Quick-Jump Pills */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                  {locationDirectory.areas.map((grp) => {
+                    const isAreaNear =
+                      selectedArea.name.toLowerCase() === grp.area.toLowerCase();
+                    return (
+                      <button
+                        key={grp.area}
+                        type="button"
+                        data-testid={`location-area-chip-${grp.area.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                        onClick={() => {
+                          const preset = BANGLADESH_AREAS.find(
+                            (a) => a.name.toLowerCase() === grp.area.toLowerCase()
+                          );
+                          setSelectedArea({
+                            name: preset?.name || grp.area,
+                            nameBn: preset?.nameBn || grp.area,
+                            lat: preset?.lat ?? grp.lat,
+                            lng: preset?.lng ?? grp.lng,
+                            displayName: `${grp.area}, Bangladesh`,
+                          });
+                          if (grp.entries[0]) {
+                            setLocationModalSelectedRestId(grp.entries[0].restaurant.id);
+                          }
+                          setLocationModalTab('map');
+                        }}
+                        className={`shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors ${
+                          isAreaNear
+                            ? 'bg-[#E21B70] border-[#E21B70] text-white shadow-2xs'
+                            : 'bg-white border-neutral-200 text-[#2E3138] hover:border-[#E21B70]'
+                        }`}
+                      >
+                        📍 {grp.area} ({grp.count})
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Restaurant Location Cards */}
+                <div className="max-h-[168px] overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {locationDirectory.entries.map((entry) => {
+                    const isPinSelected = locationModalSelectedRestId === entry.restaurant.id;
+                    return (
+                      <div
+                        key={entry.restaurant.id}
+                        data-testid={`location-modal-rest-${entry.restaurant.id}`}
+                        className={`rounded-xl border p-2 flex items-center justify-between gap-2 transition-colors ${
+                          isPinSelected
+                            ? 'bg-[#FFF0F6] border-[#E21B70]'
+                            : 'bg-white border-neutral-200 hover:border-[#E21B70]/50'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLocationModalSelectedRestId(entry.restaurant.id);
+                            setLocationModalTab('map');
+                          }}
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <img
+                            src={entry.restaurant.logoUrl || entry.restaurant.coverUrl}
+                            alt={entry.restaurant.name}
+                            referrerPolicy="no-referrer"
+                            className="w-8 h-8 rounded-lg object-cover border border-neutral-100 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-[#2E3138] truncate">
+                              {lang === 'bn' ? entry.restaurant.nameBn : entry.restaurant.name}
+                            </p>
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold flex-wrap">
+                              <span className="text-[#E21B70] font-bold truncate max-w-[95px]">
+                                📍 {entry.restaurant.area}
+                              </span>
+                              <span className="text-neutral-500 tabular-nums">
+                                · {entry.locationEval.distanceKm.toFixed(1)} {lang === 'bn' ? 'কিমি' : 'km'}
+                              </span>
+                              <span
+                                className={
+                                  entry.locationEval.availabilityStatus === 'available'
+                                    ? 'text-emerald-700 font-bold'
+                                    : entry.locationEval.availabilityStatus === 'outside_zone'
+                                    ? 'text-amber-700 font-bold'
+                                    : 'text-neutral-500'
+                                }
+                              >
+                                {entry.locationEval.availabilityStatus === 'available'
+                                  ? lang === 'bn'
+                                    ? '· চালু'
+                                    : '· Open'
+                                  : entry.locationEval.availabilityStatus === 'outside_zone'
+                                  ? lang === 'bn'
+                                    ? '· দূরে'
+                                    : '· Far'
+                                  : lang === 'bn'
+                                  ? '· বন্ধ'
+                                  : '· Closed'}
+                              </span>
+                              {entry.offerBadge.hasOffer && entry.offerBadge.badgeShortText && (
+                                <span className="px-1 py-0.5 rounded bg-amber-300 text-[#1F2937] font-extrabold leading-none">
+                                  {entry.offerBadge.badgeShortText}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomerLocationActive(true);
+                            setLocationModalOpen(false);
+                            openRestaurant(entry.restaurant.slug);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-[10px] font-bold shrink-0 transition-colors"
+                        >
+                          {lang === 'bn' ? 'মেনু' : 'Menu'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

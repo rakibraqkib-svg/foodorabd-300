@@ -3156,3 +3156,93 @@ test('getDishStockStatusMeta returns consistent bilingual available and sold-out
   assert.equal(enAvailable.label, 'Available');
 });
 
+test('summarizeRestaurantsByLocation maps where each restaurant is located and groups counts by area', async () => {
+  const { summarizeRestaurantsByLocation } = await import('./marketplace-logic');
+
+  const sampleRestaurants = [
+    {
+      id: 1,
+      name: 'Kacchi Bhai',
+      nameBn: 'কাচ্চি ভাই',
+      slug: 'kacchi-bhai',
+      area: 'Gulshan 2',
+      lat: 23.7949,
+      lng: 90.4144,
+      deliveryTimeMin: 30,
+      deliveryFee: 45,
+      discountPct: 15,
+      isOpen: true,
+      rating: 4.8,
+    },
+    {
+      id: 2,
+      name: 'Takeout Banani',
+      nameBn: 'টেকআউট বনানী',
+      slug: 'takeout-banani',
+      area: 'Banani',
+      lat: 23.7937,
+      lng: 90.4066,
+      deliveryTimeMin: 28,
+      deliveryFee: 40,
+      discountPct: 0,
+      isOpen: true,
+      rating: 4.6,
+    },
+    {
+      id: 3,
+      name: 'Dhanmondi Kebab',
+      nameBn: 'ধানমন্ডি কাবাব',
+      slug: 'dhanmondi-kebab',
+      area: 'Dhanmondi',
+      lat: 23.7465,
+      lng: 90.376,
+      deliveryTimeMin: 45,
+      deliveryFee: 70,
+      discountPct: 10,
+      isOpen: true,
+      rating: 4.5,
+    },
+    {
+      id: 4,
+      name: "Sultan's Dine",
+      nameBn: 'সুলতানস ডাইন',
+      slug: 'sultans-dine',
+      area: 'Gulshan 2',
+      lat: 23.7955,
+      lng: 90.415,
+      deliveryTimeMin: 32,
+      deliveryFee: 50,
+      discountPct: 0,
+      isOpen: false,
+      rating: 4.9,
+    },
+  ];
+
+  const dir = summarizeRestaurantsByLocation(sampleRestaurants, [], 23.7949, 90.4144, {
+    maxDeliveryRadiusKm: 5,
+    lang: 'en',
+  });
+
+  // Available restaurants come before closed/outside_zone, sorted nearest-first
+  assert.equal(dir.entries.length, 4);
+  assert.equal(dir.entries[0].restaurant.name, 'Kacchi Bhai');
+  assert.equal(dir.entries[0].locationEval.isAvailableAtLocation, true);
+  assert.equal(dir.entries[1].restaurant.name, 'Takeout Banani');
+  assert.equal(dir.entries[1].locationEval.isAvailableAtLocation, true);
+
+  // Area counts track all restaurants per area
+  assert.equal(dir.countsByArea['gulshan 2'], 2);
+  assert.equal(dir.countsByArea['banani'], 1);
+  assert.equal(dir.countsByArea['dhanmondi'], 1);
+
+  const gulshanGroup = dir.areas.find((a) => a.area === 'Gulshan 2');
+  assert.ok(gulshanGroup);
+  assert.equal(gulshanGroup.count, 2);
+  assert.equal(gulshanGroup.availableCount, 1);
+  assert.equal(gulshanGroup.offerCount, 1);
+
+  // Nearest area is Gulshan 2
+  assert.equal(dir.areas[0].area, 'Gulshan 2');
+});
+
+
