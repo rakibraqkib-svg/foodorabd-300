@@ -33,6 +33,7 @@ import { BANGLADESH_AREAS, DHAKA_AREAS } from '../lib/i18n';
 import {
   computeMapRouteTelemetry,
   DELIVERY_VEHICLE_MODES,
+  formatCompactPinOfferTag,
   formatDirectionStepDistance,
   formatDurationEstimate,
   getDeliveryVehicleMeta,
@@ -234,6 +235,7 @@ interface DhakaMapPickerProps {
   nearbyRestaurants?: NearbyRestaurantMapPin[];
   selectedRestaurantId?: number | null;
   onSelectRestaurantPin?: (restaurantId: number) => void;
+  showPinLabels?: boolean;
   fitMode?: 'default' | 'dhaka_zones' | 'nearby';
   disableInteractiveOriginLine?: boolean;
   hideUserMarker?: boolean;
@@ -242,6 +244,8 @@ interface DhakaMapPickerProps {
   enableInteractivePointRoute?: boolean;
   onSwapInteractiveRoute?: () => void;
   onClearInteractiveRoute?: () => void;
+  onQuickGps?: () => void;
+  locatingGps?: boolean;
   showTraffic?: boolean;
   showDirectionsSummary?: boolean;
   showVehicleSelector?: boolean;
@@ -998,6 +1002,64 @@ function MapCenterSync({
   return null;
 }
 
+function GoogleNearbyBoundsSync({
+  enabled,
+  center,
+  nearbyRestaurants,
+  skipPanRef,
+}: {
+  enabled: boolean;
+  center: { lat: number; lng: number };
+  nearbyRestaurants?: NearbyRestaurantMapPin[];
+  skipPanRef: React.MutableRefObject<{ lat: number; lng: number } | null>;
+}) {
+  const map = useMap();
+  const coreLib = useMapsLibrary('core');
+  const fittedRef = useRef<string>('');
+  const nearbyCountTag = nearbyRestaurants && nearbyRestaurants.length > 0 ? 1 : 0;
+
+  useEffect(() => {
+    if (!enabled || !map || !coreLib) return;
+    if (
+      skipPanRef.current &&
+      Math.abs(skipPanRef.current.lat - center.lat) < 1e-6 &&
+      Math.abs(skipPanRef.current.lng - center.lng) < 1e-6
+    ) {
+      return;
+    }
+
+    const key = `nearby:${center.lat.toFixed(4)},${center.lng.toFixed(4)}:${nearbyCountTag}`;
+    if (fittedRef.current === key) return;
+
+    const LatLngBoundsCtor = (
+      coreLib as unknown as {
+        LatLngBounds?: new () => { extend: (pt: { lat: number; lng: number }) => void };
+      }
+    ).LatLngBounds;
+
+    const pts = (nearbyRestaurants || [])
+      .filter((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng))
+      .slice(0, 4);
+
+    if (LatLngBoundsCtor && pts.length > 0) {
+      const bounds = new LatLngBoundsCtor();
+      bounds.extend({ lat: center.lat, lng: center.lng });
+      pts.forEach((p) => bounds.extend({ lat: p.lat, lng: p.lng }));
+      (map as unknown as { fitBounds: (b: unknown, padding?: unknown) => void }).fitBounds(
+        bounds,
+        { top: 48, right: 40, bottom: 48, left: 40 }
+      );
+    } else {
+      map.panTo(center);
+      const z = map.getZoom?.() ?? 13;
+      if (z < 13) map.setZoom?.(14);
+    }
+    fittedRef.current = key;
+  }, [enabled, map, coreLib, center.lat, center.lng, nearbyCountTag, nearbyRestaurants, skipPanRef]);
+
+  return null;
+}
+
 function GoogleRiderZonesOverlay({
   riderZones,
   showRiderZones,
@@ -1152,6 +1214,86 @@ function GoogleRiderZonesOverlay({
   return null;
 }
 
+function GoogleMapPinButton({
+  children,
+  onSelect,
+  className,
+  testId,
+  slug,
+  ariaLabel,
+}: {
+  children: React.ReactNode;
+  onSelect: () => void;
+  className: string;
+  testId: string;
+  slug: string;
+  ariaLabel: string;
+}) {
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+
+  useEffect(() => {
+    const el = btnRef.current;
+    if (!el) return;
+    let pendingDown: { x: number; y: number } | null = null;
+
+    const handleWindowPointerUp = (ev: PointerEvent) => {
+      if (!pendingDown) return;
+      const dist = Math.hypot(ev.clientX - pendingDown.x, ev.clientY - pendingDown.y);
+      pendingDown = null;
+      window.removeEventListener('pointerup', handleWindowPointerUp, true);
+      window.removeEventListener('pointercancel', handleWindowCancel, true);
+      if (dist <= 6) {
+        onSelectRef.current();
+      }
+    };
+
+    const handleWindowCancel = () => {
+      pendingDown = null;
+      window.removeEventListener('pointerup', handleWindowPointerUp, true);
+      window.removeEventListener('pointercancel', handleWindowCancel, true);
+    };
+
+    const handlePointerDown = (ev: PointerEvent) => {
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      ev.stopPropagation();
+      pendingDown = { x: ev.clientX, y: ev.clientY };
+      window.addEventListener('pointerup', handleWindowPointerUp, true);
+      window.addEventListener('pointercancel', handleWindowCancel, true);
+    };
+
+    const stopBubble = (e: Event) => e.stopPropagation();
+    el.addEventListener('pointerdown', handlePointerDown);
+    el.addEventListener('mousedown', stopBubble);
+    el.addEventListener('touchstart', stopBubble, { passive: true });
+    return () => {
+      el.removeEventListener('pointerdown', handlePointerDown);
+      el.removeEventListener('mousedown', stopBubble);
+      el.removeEventListener('touchstart', stopBubble);
+      window.removeEventListener('pointerup', handleWindowPointerUp, true);
+      window.removeEventListener('pointercancel', handleWindowCancel, true);
+    };
+  }, []);
+
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      data-testid={testId}
+      data-restaurant-slug={slug}
+      aria-label={ariaLabel}
+      onClick={(ev) => {
+        ev.stopPropagation();
+        onSelect();
+      }}
+      className={className}
+    >
+      {children}
+    </button>
+  );
+}
+
 function GoogleMapInner({
   lang,
   center,
@@ -1179,9 +1321,13 @@ function GoogleMapInner({
   nearbyRestaurants,
   selectedRestaurantId,
   onSelectRestaurantPin,
+  showPinLabels = false,
   fitMode = 'default',
   hideUserMarker,
+  hidePositioningControls,
   interactive,
+  onQuickGps,
+  locatingGps,
   showTraffic,
   routeSummary,
   onRouteSummary,
@@ -1195,8 +1341,17 @@ function GoogleMapInner({
   const status = useApiLoadingStatus();
   const skipPanRef = useRef<{ lat: number; lng: number } | null>(null);
   const reverseSeqRef = useRef(0);
+  const lastPinClickRef = useRef<{ id: number; at: number } | null>(null);
   const [resolving, setResolving] = useState(false);
   const [routeMidpoint, setRouteMidpoint] = useState<{ lat: number; lng: number } | null>(null);
+  const triggerRestaurantPinSelect = (id: number) => {
+    const now = Date.now();
+    if (lastPinClickRef.current && lastPinClickRef.current.id === id && now - lastPinClickRef.current.at < 250) {
+      return;
+    }
+    lastPinClickRef.current = { id, at: now };
+    onSelectRestaurantPin?.(id);
+  };
   const pinAppearance = resolveMapPinAppearance({
     pinType,
     userName,
@@ -1322,9 +1477,13 @@ function GoogleMapInner({
         nearbyRestaurants={nearbyRestaurants}
         selectedRestaurantId={selectedRestaurantId}
         onSelectRestaurantPin={onSelectRestaurantPin}
+        showPinLabels={showPinLabels}
         fitMode={fitMode}
         hideUserMarker={hideUserMarker}
+        hidePositioningControls={hidePositioningControls}
         interactive={interactive}
+        onQuickGps={onQuickGps}
+        locatingGps={locatingGps}
         showTraffic={showTraffic}
         routeSummary={routeSummary}
         onRouteSummary={onRouteSummary}
@@ -1380,6 +1539,14 @@ function GoogleMapInner({
           skipPanRef={skipPanRef}
           disabled={fitMode === 'dhaka_zones' && Boolean(showRiderZones && riderZones && riderZones.length > 0)}
         />
+        {isGoogleMapsReady && (
+          <GoogleNearbyBoundsSync
+            enabled={fitMode === 'nearby'}
+            center={center}
+            nearbyRestaurants={nearbyRestaurants}
+            skipPanRef={skipPanRef}
+          />
+        )}
         {isGoogleMapsReady && <TrafficLayerOverlay enabled={trafficLayerOn} />}
         {isGoogleMapsReady && (
           <GoogleRiderZonesOverlay
@@ -1446,51 +1613,74 @@ function GoogleMapInner({
                   ? `${rest.discountPct}% ছাড়`
                   : `${rest.discountPct}% OFF`
                 : '');
+            const compactTag = formatCompactPinOfferTag(offerLabel, rest.discountPct, lang);
             const displayName = lang === 'bn' && rest.nameBn ? rest.nameBn : rest.name;
+            const showExpanded = isSel || showPinLabels;
+            const pinAriaLabel = `${displayName} (${rest.area})${offerLabel ? ` · ${offerLabel}` : ''}`;
             return (
               <AdvancedMarker
                 key={`grest-${rest.id}`}
                 position={{ lat: rest.lat, lng: rest.lng }}
-                title={`${rest.name} (${rest.area})${offerLabel ? ` · ${offerLabel}` : ''}`}
-                zIndex={isSel ? 95 : offerLabel ? 65 : 50}
-                onClick={() => onSelectRestaurantPin?.(rest.id)}
+                title={pinAriaLabel}
+                zIndex={isSel ? 95 : compactTag ? 65 : 50}
+                onClick={() => triggerRestaurantPinSelect(rest.id)}
               >
-                <div
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-lg border-2 cursor-pointer transition-transform ${
-                    isSel
-                      ? 'bg-[#E21B70] text-white border-white scale-110'
-                      : rest.isOpen
-                      ? 'bg-white text-[#2E3138] border-[#E21B70]'
-                      : 'bg-neutral-200 text-neutral-600 border-white'
-                  }`}
-                >
-                  <span>{offerLabel ? '🏷️' : '🍽️'}</span>
-                  <span className="max-w-[115px] truncate">{displayName}</span>
-                  {(isSel || rest.showAreaLabel) && rest.area && (
-                    <span
-                      className={`text-[10px] font-semibold max-w-[85px] truncate ${
-                        isSel ? 'text-white/90' : 'text-neutral-500'
-                      }`}
-                    >
-                      · {rest.area}
-                    </span>
-                  )}
-                  {offerLabel ? (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap ${
-                        isSel
-                          ? 'bg-amber-300 text-[#1F2937]'
-                          : 'bg-amber-400 text-[#1F2937]'
-                      }`}
-                    >
-                      {offerLabel}
-                    </span>
-                  ) : (
-                    <span className={isSel ? 'text-white/90' : 'text-amber-600'}>
-                      ★{rest.rating.toFixed(1)}
-                    </span>
-                  )}
-                </div>
+                {showExpanded ? (
+                  <GoogleMapPinButton
+                    testId={`map-restaurant-pin-${rest.id}`}
+                    slug={rest.slug}
+                    ariaLabel={pinAriaLabel}
+                    onSelect={() => triggerRestaurantPinSelect(rest.id)}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shadow-md border-2 cursor-pointer transition-transform ${
+                      isSel
+                        ? 'bg-[#E21B70] text-white border-white scale-105'
+                        : rest.isOpen
+                        ? 'bg-white text-[#2E3138] border-[#E21B70]'
+                        : 'bg-neutral-200 text-neutral-600 border-white'
+                    }`}
+                  >
+                    <span>{offerLabel ? '🏷️' : '🍽️'}</span>
+                    <span className="max-w-[95px] truncate">{displayName}</span>
+                    {offerLabel ? (
+                      <span className="px-1 py-0.5 rounded-full text-[9px] font-extrabold whitespace-nowrap bg-amber-300 text-[#1F2937]">
+                        {compactTag || offerLabel}
+                      </span>
+                    ) : (
+                      <span className={isSel ? 'text-white/90' : 'text-amber-600'}>
+                        ★{rest.rating.toFixed(1)}
+                      </span>
+                    )}
+                  </GoogleMapPinButton>
+                ) : compactTag ? (
+                  <GoogleMapPinButton
+                    testId={`map-restaurant-pin-${rest.id}`}
+                    slug={rest.slug}
+                    ariaLabel={pinAriaLabel}
+                    onSelect={() => triggerRestaurantPinSelect(rest.id)}
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold shadow-md border cursor-pointer hover:scale-110 transition-transform ${
+                      rest.isOpen
+                        ? 'bg-amber-400 text-[#1F2937] border-white'
+                        : 'bg-neutral-300 text-neutral-700 border-white'
+                    }`}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#E21B70] shrink-0" />
+                    <span className="whitespace-nowrap">{compactTag}</span>
+                  </GoogleMapPinButton>
+                ) : (
+                  <GoogleMapPinButton
+                    testId={`map-restaurant-pin-${rest.id}`}
+                    slug={rest.slug}
+                    ariaLabel={pinAriaLabel}
+                    onSelect={() => triggerRestaurantPinSelect(rest.id)}
+                    className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] shadow-md border-2 cursor-pointer hover:scale-110 transition-transform ${
+                      rest.isOpen
+                        ? 'bg-white text-[#E21B70] border-[#E21B70]'
+                        : 'bg-neutral-200 text-neutral-500 border-white'
+                    }`}
+                  >
+                    🍽️
+                  </GoogleMapPinButton>
+                )}
               </AdvancedMarker>
             );
           })}
@@ -1623,7 +1813,13 @@ function GoogleMapInner({
           }
         />
       )}
-      {interactive && (
+      {status === APILoadingStatus.LOADING && (
+        <div className="pointer-events-none absolute top-2.5 left-2.5 z-[410] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-neutral-200 shadow-xs text-[11px] font-semibold text-neutral-700">
+          <LocateFixed className="w-3.5 h-3.5 text-[#E21B70] animate-spin" />
+          <span>{lang === 'bn' ? 'ম্যাপ লোড হচ্ছে...' : 'Loading map...'}</span>
+        </div>
+      )}
+      {interactive && !hidePositioningControls && (
         <div className="absolute bottom-5 left-2.5 right-14 flex items-center justify-between gap-2 bg-white/95 backdrop-blur-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-neutral-700 shadow-xs">
           <span className="truncate">
             {editableZoneCode
@@ -1652,6 +1848,10 @@ function GoogleMapInner({
             <button
               type="button"
               onClick={() => {
+                if (onQuickGps) {
+                  onQuickGps();
+                  return;
+                }
                 if (navigator.geolocation) {
                   navigator.geolocation.getCurrentPosition(
                     (pos) => emitLocation(pos.coords.latitude, pos.coords.longitude, false),
@@ -1661,11 +1861,35 @@ function GoogleMapInner({
               }}
               className="inline-flex items-center gap-1 text-[#E21B70] font-bold hover:underline whitespace-nowrap shrink-0"
             >
-              <LocateFixed className="w-3.5 h-3.5" />
+              <LocateFixed className={`w-3.5 h-3.5 ${locatingGps ? 'animate-spin' : ''}`} />
               <span>GPS</span>
             </button>
           )}
         </div>
+      )}
+      {interactive && hidePositioningControls && !editableZoneCode && (
+        <button
+          type="button"
+          data-testid="map-floating-locate-btn"
+          disabled={locatingGps}
+          onClick={() => {
+            if (onQuickGps) {
+              onQuickGps();
+              return;
+            }
+            if (navigator.geolocation) {
+              navigator.geolocation.getCurrentPosition(
+                (pos) => emitLocation(pos.coords.latitude, pos.coords.longitude, false),
+                () => emitLocation(23.7949, 90.4144, false)
+              );
+            }
+          }}
+          className="absolute bottom-6 left-2.5 z-[420] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 hover:bg-[#FFF0F6] border border-neutral-200 hover:border-[#E21B70] text-[#E21B70] text-xs font-extrabold shadow-md transition-colors disabled:opacity-60"
+          title={lang === 'bn' ? 'আমার অবস্থান দেখুন' : 'Locate Me'}
+        >
+          <LocateFixed className={`w-3.5 h-3.5 ${locatingGps ? 'animate-spin' : ''}`} />
+          <span>{lang === 'bn' ? 'আমার অবস্থান' : 'Locate Me'}</span>
+        </button>
       )}
     </div>
   );
@@ -1739,13 +1963,10 @@ function buildLeafletZoneBadgeHtml(
 function buildLeafletRestaurantPinHtml(
   rest: NearbyRestaurantMapPin,
   lang: Lang,
-  selected: boolean
+  selected: boolean,
+  showPinLabels = false
 ): string {
   const name = lang === 'bn' && rest.nameBn ? rest.nameBn : rest.name;
-  const bg = selected ? '#E21B70' : rest.isOpen ? '#FFFFFF' : '#E5E7EB';
-  const color = selected ? '#FFFFFF' : rest.isOpen ? '#2E3138' : '#6B7280';
-  const border = selected ? '#FFFFFF' : rest.isOpen ? '#E21B70' : '#9CA3AF';
-  const starColor = selected ? '#FDE68A' : '#D97706';
   const offerLabel =
     rest.offerBadge ||
     (rest.discountPct && rest.discountPct > 0
@@ -1753,22 +1974,44 @@ function buildLeafletRestaurantPinHtml(
         ? `${rest.discountPct}% ছাড়`
         : `${rest.discountPct}% OFF`
       : '');
+  const compactTag = formatCompactPinOfferTag(offerLabel, rest.discountPct, lang);
+
+  if (!selected && !showPinLabels) {
+    if (compactTag) {
+      const bg = rest.isOpen ? '#FBBF24' : '#D1D5DB';
+      const color = rest.isOpen ? '#111827' : '#374151';
+      return `
+        <div data-testid="map-restaurant-pin-${rest.id}" data-restaurant-slug="${escapeHtml(rest.slug)}" style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
+          <div style="display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:9999px;background:${bg};color:${color};border:1.5px solid #ffffff;font-size:10px;font-weight:900;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.24);">
+            <span style="width:6px;height:6px;border-radius:9999px;background:#E21B70;display:inline-block;"></span>
+            <span>${escapeHtml(compactTag)}</span>
+          </div>
+          <span style="width:6px;height:6px;background:${bg};transform:rotate(45deg);margin-top:-3px;"></span>
+        </div>
+      `;
+    }
+    const dotBg = rest.isOpen ? '#FFFFFF' : '#E5E7EB';
+    const dotBorder = rest.isOpen ? '#E21B70' : '#9CA3AF';
+    return `
+      <div data-testid="map-restaurant-pin-${rest.id}" data-restaurant-slug="${escapeHtml(rest.slug)}" style="transform:translate(-50%,-50%);width:24px;height:24px;border-radius:9999px;background:${dotBg};border:2px solid ${dotBorder};display:flex;align-items:center;justify-content:center;font-size:11px;box-shadow:0 2px 6px rgba(0,0,0,0.22);cursor:pointer;">🍽️</div>
+    `;
+  }
+
+  const bg = selected ? '#E21B70' : rest.isOpen ? '#FFFFFF' : '#E5E7EB';
+  const color = selected ? '#FFFFFF' : rest.isOpen ? '#2E3138' : '#6B7280';
+  const border = selected ? '#FFFFFF' : rest.isOpen ? '#E21B70' : '#9CA3AF';
+  const starColor = selected ? '#FDE68A' : '#D97706';
   const tailHtml = offerLabel
-    ? `<span style="padding:1px 6px;border-radius:9999px;background:#FBBF24;color:#111827;font-size:10px;font-weight:900;white-space:nowrap;">${escapeHtml(offerLabel)}</span>`
-    : `<span style="color:${starColor};font-size:10px;">★${rest.rating.toFixed(1)}</span>`;
-  const areaHtml =
-    (selected || rest.showAreaLabel) && rest.area
-      ? `<span style="font-size:10px;font-weight:600;opacity:0.88;max-width:84px;overflow:hidden;text-overflow:ellipsis;">· ${escapeHtml(rest.area)}</span>`
-      : '';
+    ? `<span style="padding:1px 5px;border-radius:9999px;background:#FDE047;color:#111827;font-size:9px;font-weight:900;white-space:nowrap;">${escapeHtml(compactTag || offerLabel)}</span>`
+    : `<span style="color:${starColor};font-size:9px;">★${rest.rating.toFixed(1)}</span>`;
   return `
-    <div style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
-      <div style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:9999px;background:${bg};color:${color};border:2px solid ${border};font-size:11px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.25);">
+    <div data-testid="map-restaurant-pin-${rest.id}" data-restaurant-slug="${escapeHtml(rest.slug)}" style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
+      <div style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:9999px;background:${bg};color:${color};border:2px solid ${border};font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.25);">
         <span>${offerLabel ? '🏷️' : '🍽️'}</span>
-        <span style="max-width:115px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(name)}</span>
-        ${areaHtml}
+        <span style="max-width:95px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(name)}</span>
         ${tailHtml}
       </div>
-      <span style="width:8px;height:8px;background:${border};transform:rotate(45deg);margin-top:-4px;"></span>
+      <span style="width:7px;height:7px;background:${border};transform:rotate(45deg);margin-top:-4px;"></span>
     </div>
   `;
 }
@@ -1800,9 +2043,13 @@ function FallbackDhakaMap({
   nearbyRestaurants,
   selectedRestaurantId,
   onSelectRestaurantPin,
+  showPinLabels = false,
   fitMode = 'default',
   hideUserMarker,
+  hidePositioningControls,
   interactive,
+  onQuickGps,
+  locatingGps,
   routeSummary,
   onRouteSummary,
   heightClass,
@@ -2176,7 +2423,7 @@ function FallbackDhakaMap({
           (rest.discountPct && rest.discountPct > 0 ? `${rest.discountPct}% OFF` : '');
         const restIcon = L.divIcon({
           className: 'foodora-osm-restaurant-pin !bg-transparent !border-0',
-          html: buildLeafletRestaurantPinHtml(rest, lang, isSel),
+          html: buildLeafletRestaurantPinHtml(rest, lang, isSel, showPinLabels),
           iconSize: [0, 0],
           iconAnchor: [0, 0],
         });
@@ -2283,7 +2530,8 @@ function FallbackDhakaMap({
         fittedKeyRef.current = zonesKey;
       }
     } else if (fitMode === 'nearby') {
-      const nearbyKey = `nearby:${center.lat.toFixed(4)},${center.lng.toFixed(4)}`;
+      const hasPinsTag = (nearbyRestaurants || []).length > 0 ? 1 : 0;
+      const nearbyKey = `nearby:${center.lat.toFixed(4)},${center.lng.toFixed(4)}:${hasPinsTag}`;
       if (fittedKeyRef.current !== nearbyKey) {
         const pts: Array<[number, number]> = [[center.lat, center.lng]];
         (nearbyRestaurants || []).slice(0, 4).forEach((r) => pts.push([r.lat, r.lng]));
@@ -2344,6 +2592,7 @@ function FallbackDhakaMap({
     editableZoneCode,
     nearbyRestaurants,
     selectedRestaurantId,
+    showPinLabels,
     fitMode,
     hideUserMarker,
     lang,
@@ -2379,7 +2628,7 @@ function FallbackDhakaMap({
         />
       )}
 
-      {interactive && !editableZoneCode && (
+      {interactive && !editableZoneCode && !hidePositioningControls && (
         <div className="absolute top-2 left-12 right-36 z-[400] hidden sm:flex items-center gap-1 overflow-x-auto no-scrollbar pointer-events-auto">
           {pinButtons.map((area) => {
             const isClose =
@@ -2405,54 +2654,88 @@ function FallbackDhakaMap({
         </div>
       )}
 
-      <div className="absolute bottom-2 left-2 right-2 z-[400] flex items-center justify-between gap-2 bg-white/95 backdrop-blur-xs border border-neutral-200 rounded-lg px-3 py-1.5 text-xs text-neutral-600 shadow-xs">
-        <span className="truncate">
-          {editableZoneCode ? (
-            <span className="font-semibold text-[#E21B70]">
-              {lang === 'bn'
-                ? `${formatEditableZoneDisplay(editableZoneCode, riderZones, lang)} সম্পাদনা: ম্যাপে ক্লিক বা পিন টানুন`
-                : `Editing ${formatEditableZoneDisplay(editableZoneCode, riderZones, lang)}: Click map or drag pink pin`}
-            </span>
-          ) : resolving ? (
-            <span className="font-medium text-[#E21B70]">
-              {lang === 'bn' ? 'ঠিকানা নির্ধারণ হচ্ছে...' : 'Resolving street address...'}
-            </span>
-          ) : (
-            <span className="font-mono-nums">
-              {interactive
-                ? lang === 'bn'
-                  ? 'ম্যাপে ক্লিক বা পিন টানুন · '
-                  : 'Tap map or drag pin · '
-                : ''}
-              {center.lat.toFixed(4)}, {center.lng.toFixed(4)}
-              {typeof displayDistanceKm === 'number' && typeof displayEtaMinutes === 'number'
-                ? ` · ${displayDistanceKm.toFixed(1)} ${lang === 'bn' ? 'কিমি' : 'km'} · ~${formatDurationEstimate(displayEtaMinutes, lang)}`
-                : ''}
-              {riderPoint ? ` · Rider ${riderPoint.lat.toFixed(4)}, ${riderPoint.lng.toFixed(4)}` : ''}
-            </span>
+      {!hidePositioningControls && (
+        <div className="absolute bottom-2 left-2 right-2 z-[400] flex items-center justify-between gap-2 bg-white/95 backdrop-blur-xs border border-neutral-200 rounded-lg px-3 py-1.5 text-xs text-neutral-600 shadow-xs">
+          <span className="truncate">
+            {editableZoneCode ? (
+              <span className="font-semibold text-[#E21B70]">
+                {lang === 'bn'
+                  ? `${formatEditableZoneDisplay(editableZoneCode, riderZones, lang)} সম্পাদনা: ম্যাপে ক্লিক বা পিন টানুন`
+                  : `Editing ${formatEditableZoneDisplay(editableZoneCode, riderZones, lang)}: Click map or drag pink pin`}
+              </span>
+            ) : resolving ? (
+              <span className="font-medium text-[#E21B70]">
+                {lang === 'bn' ? 'ঠিকানা নির্ধারণ হচ্ছে...' : 'Resolving street address...'}
+              </span>
+            ) : (
+              <span className="font-mono-nums">
+                {interactive
+                  ? lang === 'bn'
+                    ? 'ম্যাপে ক্লিক বা পিন টানুন · '
+                    : 'Tap map or drag pin · '
+                  : ''}
+                {center.lat.toFixed(4)}, {center.lng.toFixed(4)}
+                {typeof displayDistanceKm === 'number' && typeof displayEtaMinutes === 'number'
+                  ? ` · ${displayDistanceKm.toFixed(1)} ${lang === 'bn' ? 'কিমি' : 'km'} · ~${formatDurationEstimate(displayEtaMinutes, lang)}`
+                  : ''}
+                {riderPoint ? ` · Rider ${riderPoint.lat.toFixed(4)}, ${riderPoint.lng.toFixed(4)}` : ''}
+              </span>
+            )}
+          </span>
+          {interactive && !editableZoneCode && (
+            <button
+              type="button"
+              onClick={(ev) => {
+                ev.stopPropagation();
+                if (onQuickGps) {
+                  onQuickGps();
+                  return;
+                }
+                if (navigator.geolocation) {
+                  navigator.geolocation.getCurrentPosition(
+                    (pos) => emitOsmLocation(pos.coords.latitude, pos.coords.longitude),
+                    () => emitOsmLocation(23.7949, 90.4144, 'Gulshan 2')
+                  );
+                } else {
+                  emitOsmLocation(23.7949, 90.4144, 'Gulshan 2');
+                }
+              }}
+              className="inline-flex items-center gap-1 text-[#E21B70] font-bold hover:underline whitespace-nowrap shrink-0"
+            >
+              <LocateFixed className={`w-3.5 h-3.5 ${locatingGps ? 'animate-spin' : ''}`} />
+              <span>GPS</span>
+            </button>
           )}
-        </span>
-        {interactive && !editableZoneCode && (
-          <button
-            type="button"
-            onClick={(ev) => {
-              ev.stopPropagation();
-              if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(
-                  (pos) => emitOsmLocation(pos.coords.latitude, pos.coords.longitude),
-                  () => emitOsmLocation(23.7949, 90.4144, 'Gulshan 2')
-                );
-              } else {
-                emitOsmLocation(23.7949, 90.4144, 'Gulshan 2');
-              }
-            }}
-            className="inline-flex items-center gap-1 text-[#E21B70] font-bold hover:underline whitespace-nowrap shrink-0"
-          >
-            <LocateFixed className="w-3.5 h-3.5" />
-            <span>GPS</span>
-          </button>
-        )}
-      </div>
+        </div>
+      )}
+
+      {interactive && hidePositioningControls && !editableZoneCode && (
+        <button
+          type="button"
+          data-testid="map-floating-locate-btn"
+          disabled={locatingGps}
+          onClick={(ev) => {
+            ev.stopPropagation();
+            if (onQuickGps) {
+              onQuickGps();
+              return;
+            }
+            if (navigator.geolocation) {
+              navigator.geolocation.getCurrentPosition(
+                (pos) => emitOsmLocation(pos.coords.latitude, pos.coords.longitude),
+                () => emitOsmLocation(23.7949, 90.4144, 'Gulshan 2')
+              );
+            } else {
+              emitOsmLocation(23.7949, 90.4144, 'Gulshan 2');
+            }
+          }}
+          className="absolute bottom-3 left-2.5 z-[420] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 hover:bg-[#FFF0F6] border border-neutral-200 hover:border-[#E21B70] text-[#E21B70] text-xs font-extrabold shadow-md transition-colors disabled:opacity-60"
+          title={lang === 'bn' ? 'আমার অবস্থান দেখুন' : 'Locate Me'}
+        >
+          <LocateFixed className={`w-3.5 h-3.5 ${locatingGps ? 'animate-spin' : ''}`} />
+          <span>{lang === 'bn' ? 'আমার অবস্থান' : 'Locate Me'}</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -2732,9 +3015,13 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
         nearbyRestaurants={props.nearbyRestaurants}
         selectedRestaurantId={props.selectedRestaurantId}
         onSelectRestaurantPin={props.onSelectRestaurantPin}
+        showPinLabels={props.showPinLabels}
         fitMode={props.fitMode}
         hideUserMarker={props.hideUserMarker}
+        hidePositioningControls={props.hidePositioningControls}
         interactive={props.interactive}
+        onQuickGps={props.onQuickGps}
+        locatingGps={props.locatingGps}
         showTraffic={trafficEnabled}
         routeSummary={routeSummary}
         onRouteSummary={handleRouteSummaryUpdate}
@@ -2777,9 +3064,13 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
             nearbyRestaurants={props.nearbyRestaurants}
             selectedRestaurantId={props.selectedRestaurantId}
             onSelectRestaurantPin={props.onSelectRestaurantPin}
+            showPinLabels={props.showPinLabels}
             fitMode={props.fitMode}
             hideUserMarker={props.hideUserMarker}
+            hidePositioningControls={props.hidePositioningControls}
             interactive={props.interactive}
+            onQuickGps={props.onQuickGps}
+            locatingGps={props.locatingGps}
             showTraffic={trafficEnabled}
             routeSummary={routeSummary}
             onRouteSummary={handleRouteSummaryUpdate}

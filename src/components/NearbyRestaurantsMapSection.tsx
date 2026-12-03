@@ -19,6 +19,7 @@ import {
   formatDurationEstimate,
   formatMapRestaurantOfferBadge,
   rankNearbyRestaurants,
+  resolveRestaurantSlugById,
   type RestaurantLocationAvailability,
 } from '../lib/marketplace-logic';
 import type { Coupon, DhakaZoneCoverageItem, Lang, Restaurant } from '../types/marketplace';
@@ -84,6 +85,7 @@ export function NearbyRestaurantsMapSection({
   const [onlyOpen, setOnlyOpen] = useState(false);
   const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [onlyOffers, setOnlyOffers] = useState(true);
+  const [showAllPinLabels, setShowAllPinLabels] = useState(false);
   const [selectedRestaurantId, setSelectedRestaurantId] = useState<number | null>(null);
   const [copiedLocalCode, setCopiedLocalCode] = useState<string | null>(null);
 
@@ -260,11 +262,11 @@ export function NearbyRestaurantsMapSection({
           <p className="text-xs text-neutral-500">
             {onlyOffers
               ? lang === 'bn'
-                ? 'ম্যাপে এখন শুধু অফারযুক্ত রেস্টুরেন্ট (যেমন: ১০%–১৫% ছাড় ও প্রোমো কোড) দেখানো হচ্ছে — পিনে ট্যাপ করেই অর্ডার করুন।'
-                : 'Showing only restaurants with active offers (e.g. 10%–15% OFF & promo codes) on the map — tap any pin to order.'
+                ? 'ম্যাপে এখন শুধু অফারযুক্ত রেস্টুরেন্ট (যেমন: ১০%–১৫% ছাড় ও প্রোমো কোড) দেখানো হচ্ছে — যেকোনো পিনে ক্লিক করলেই সরাসরি রেস্টুরেন্ট ও খাবার খুলে যাবে।'
+                : 'Showing restaurants with active offers (e.g. 10%–15% OFF & promo codes) — click any pin to open its menu & dishes directly.'
               : lang === 'bn'
-              ? 'ম্যাপের পিনেই চলমান অফার (% ছাড় ও প্রোমো কোড) ও আপনার লোকেশনে কোনটি পাওয়া যাচ্ছে তা দেখুন।'
-              : 'See live store discounts, promo codes & which restaurants deliver to your active location right on the map.'}
+              ? 'ম্যাপের যেকোনো পিন বা রেস্টুরেন্টে ক্লিক করলেই সরাসরি তার মেনু, খাবার ও অফার খুলে যাবে।'
+              : 'Click any restaurant pin or card on the map to jump straight to its menu, dishes & offers.'}
           </p>
         </div>
 
@@ -318,11 +320,11 @@ export function NearbyRestaurantsMapSection({
             <span>
               {locatingGps
                 ? lang === 'bn'
-                  ? 'খোঁজা হচ্ছে...'
+                  ? 'অবস্থান খুঁজছে...'
                   : 'Locating...'
                 : lang === 'bn'
-                ? 'আমার কাছে (GPS)'
-                : 'Near Me (GPS)'}
+                ? 'আমার অবস্থান (Locate Me)'
+                : 'Locate Me (GPS)'}
             </span>
           </button>
         </div>
@@ -392,12 +394,36 @@ export function NearbyRestaurantsMapSection({
               {totalWithOffersInPool > 0 ? ` (${totalWithOffersInPool})` : ''}
             </span>
           </button>
+          <button
+            type="button"
+            data-testid="nearby-pin-labels-btn"
+            aria-pressed={showAllPinLabels}
+            onClick={() => setShowAllPinLabels((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-lg font-bold border transition-colors ${
+              showAllPinLabels
+                ? 'bg-[#2E3138] border-[#2E3138] text-white'
+                : 'bg-white border-neutral-200 text-neutral-600 hover:border-[#E21B70]'
+            }`}
+            title={
+              lang === 'bn'
+                ? 'ম্যাপে সব রেস্টুরেন্টের নাম দেখান বা লুকান'
+                : 'Show or hide restaurant names on map pins'
+            }
+          >
+            {showAllPinLabels
+              ? lang === 'bn'
+                ? 'পিনের নাম: চালু'
+                : 'Pin Names: ON'
+              : lang === 'bn'
+              ? 'পিনের নাম: কম'
+              : 'Pin Names: Compact'}
+          </button>
         </div>
 
         <p className="text-[11px] font-semibold text-neutral-500">
           {lang === 'bn'
-            ? 'ম্যাপে রেস্টুরেন্ট পিনে ক্লিক করে অফার, মেনু ও ডেলিভারি সময় দেখুন'
-            : 'Tap any restaurant pin to preview live offers, delivery time & order'}
+            ? 'পিনে ক্লিক করলেই সরাসরি রেস্টুরেন্ট ও মেনু আইটেম ওপেন হবে — রাস্তা পরিষ্কার রাখতে পিন ছোট রাখা হয়েছে'
+            : 'Click any pin to open that restaurant & its dishes directly — pins stay compact so map roads stay clear'}
         </p>
       </div>
 
@@ -417,8 +443,21 @@ export function NearbyRestaurantsMapSection({
             showRiderZones={false}
             nearbyRestaurants={mapPins}
             selectedRestaurantId={selectedRestaurantEntry?.restaurant.id ?? null}
-            onSelectRestaurantPin={(id) => setSelectedRestaurantId(id)}
-            heightClass="h-[340px] sm:h-[420px]"
+            onSelectRestaurantPin={(id) => {
+              setSelectedRestaurantId(id);
+              const slug =
+                resolveRestaurantSlugById(
+                  visibleItems.map((entry) => entry.restaurant),
+                  id
+                ) || resolveRestaurantSlugById(restaurants, id);
+              if (slug) {
+                onOpenRestaurant(slug);
+              }
+            }}
+            showPinLabels={showAllPinLabels}
+            onQuickGps={onUseGps}
+            locatingGps={locatingGps}
+            heightClass="h-[310px] sm:h-[370px]"
             onSelectLocation={(coords) => {
               onChangeArea({
                 name: coords.areaName || `Pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`,
@@ -580,7 +619,10 @@ export function NearbyRestaurantsMapSection({
                   <div
                     key={restaurant.id}
                     data-testid={`nearby-restaurant-card-${restaurant.id}`}
-                    onClick={() => setSelectedRestaurantId(restaurant.id)}
+                    onClick={() => {
+                      setSelectedRestaurantId(restaurant.id);
+                      onOpenRestaurant(restaurant.slug);
+                    }}
                     className={`rounded-xl border p-3 transition-all cursor-pointer flex items-center gap-3 ${
                       isSelected
                         ? 'border-[#E21B70] bg-[#FFF5F9] shadow-xs'

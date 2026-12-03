@@ -12,6 +12,7 @@ import {
   Filter,
   Heart,
   KeyRound,
+  Loader2,
   LocateFixed,
   Lock,
   LogIn,
@@ -69,6 +70,9 @@ import {
   formatDurationEstimate,
   formatMapRestaurantOfferBadge,
   getDishStockStatusMeta,
+  matchCanonicalAreaFromHints,
+  resolveNearestAreaFromList,
+  resolveRestaurantSlugById,
   shouldRestoreTrackedOrderShortcut,
   summarizeCustomerLocationOffers,
   summarizeRestaurantsByLocation,
@@ -963,48 +967,119 @@ function MarketplaceApp() {
     };
   }, [selectedArea.lat, selectedArea.lng]);
 
-  const handleUseCurrentGps = () => {
+  const handleUseCurrentGps = (scrollToMap = false) => {
+    const focusTopMap = () => {
+      if (!scrollToMap) return;
+      if (view.type !== 'home') {
+        setView({ type: 'home' });
+      }
+      window.setTimeout(() => {
+        document
+          .getElementById('nearby-restaurants-map')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    };
+
     if (!navigator.geolocation) {
-      showToast(lang === 'bn' ? 'জিপিএস সমর্থিত নয়' : 'Geolocation unavailable');
+      focusTopMap();
+      showToast(lang === 'bn' ? 'জিপিএস সমর্থিত নয় — ম্যাপে এলাকা ট্যাপ করুন' : 'Geolocation unavailable — tap the map to choose area');
       return;
     }
+
+    const applyDetectedCoords = async (lat: number, lng: number) => {
+      const nearest = resolveNearestAreaFromList(lat, lng, BANGLADESH_AREAS);
+      const fallbackName =
+        nearest.area && nearest.distanceKm <= 8 ? nearest.area.name : 'Gulshan 2';
+      const fallbackNameBn =
+        nearest.area && nearest.distanceKm <= 8 ? nearest.area.nameBn : 'গুলশান ২';
+      let areaName = fallbackName;
+      let areaNameBn = fallbackNameBn;
+      let displayName = `${fallbackName}, Bangladesh`;
+
+      try {
+        const res = await apiFetch<{ areaName: string; displayName: string }>(
+          `/api/free/reverse-geocode?lat=${lat}&lng=${lng}&lang=${lang}`
+        );
+        const canonical = matchCanonicalAreaFromHints(
+          [res.areaName, res.displayName],
+          lat,
+          lng,
+          BANGLADESH_AREAS
+        );
+        const presetMatch = BANGLADESH_AREAS.find(
+          (a) => a.name.toLowerCase() === (canonical || res.areaName || '').toLowerCase()
+        );
+        areaName = presetMatch?.name || canonical || res.areaName || fallbackName;
+        areaNameBn = presetMatch?.nameBn || res.areaName || areaName;
+        displayName = res.displayName || `${areaName}, Bangladesh`;
+      } catch {
+        // Keep nearest canonical area fallback when reverse-geocode fails
+      }
+
+      const nextArea = {
+        name: areaName,
+        nameBn: areaNameBn,
+        lat,
+        lng,
+        displayName,
+      };
+      setSelectedArea(nextArea);
+      setCustomerLocationActive(true);
+      saveRecentAddress({
+        shortName: nextArea.name,
+        shortNameBn: nextArea.nameBn,
+        displayName,
+        lat,
+        lng,
+      });
+      focusTopMap();
+      showToast(
+        lang === 'bn' ? `অবস্থান সেট হয়েছে: ${areaNameBn}` : `Location set: ${areaName}`
+      );
+    };
+
     setLocatingGps(true);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         try {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          const res = await apiFetch<{ areaName: string; displayName: string }>(
-            `/api/free/reverse-geocode?lat=${lat}&lng=${lng}&lang=${lang}`
-          );
-          const nextArea = {
-            name: res.areaName || 'Bangladesh',
-            nameBn: res.areaName || 'বাংলাদেশ',
-            lat,
-            lng,
-            displayName: res.displayName,
-          };
-          setSelectedArea(nextArea);
-          setCustomerLocationActive(true);
-          saveRecentAddress({
-            shortName: nextArea.name,
-            shortNameBn: nextArea.nameBn,
-            displayName: res.displayName || nextArea.name,
-            lat,
-            lng,
-          });
-          showToast(
-            lang === 'bn' ? `অবস্থান সেট হয়েছে: ${res.areaName}` : `Location set: ${res.areaName}`
-          );
+          await applyDetectedCoords(pos.coords.latitude, pos.coords.longitude);
         } finally {
           setLocatingGps(false);
         }
       },
-      () => {
+      (err) => {
+        if (err && err.code !== 1) {
+          // Retry once with fast Wi-Fi/network positioning on timeout or unavailable fix
+          navigator.geolocation.getCurrentPosition(
+            async (pos) => {
+              try {
+                await applyDetectedCoords(pos.coords.latitude, pos.coords.longitude);
+              } finally {
+                setLocatingGps(false);
+              }
+            },
+            () => {
+              setLocatingGps(false);
+              focusTopMap();
+              showToast(
+                lang === 'bn'
+                  ? 'জিপিএস পাওয়া যায়নি — ম্যাপে ট্যাপ করে অবস্থান দিন'
+                  : 'Could not lock GPS — tap map or search to set area'
+              );
+            },
+            { enableHighAccuracy: false, timeout: 5000, maximumAge: 300000 }
+          );
+          return;
+        }
         setLocatingGps(false);
-        showToast(lang === 'bn' ? 'লোকেশন পারমিশন পাওয়া যায়নি' : 'Location permission denied');
+        focusTopMap();
+        showToast(
+          lang === 'bn'
+            ? 'লোকেশন পারমিশন বন্ধ আছে — ম্যাপে পিন বসিয়ে এলাকা দিন'
+            : 'Location permission blocked — tap any point on the map to locate'
+        );
       },
-      { timeout: 5000 }
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
     );
   };
 
@@ -1552,6 +1627,30 @@ function MarketplaceApp() {
                   : lang === 'bn'
                   ? 'লোকেশন OFF'
                   : 'Location OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="header-locate-me-btn"
+              disabled={locatingGps}
+              onClick={() => handleUseCurrentGps(true)}
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-[11px] font-bold shadow-xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+              title={lang === 'bn' ? 'আমার বর্তমান অবস্থান ম্যাপে দেখুন' : 'Locate me & jump to live map'}
+            >
+              {locatingGps ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {locatingGps
+                  ? lang === 'bn'
+                    ? 'খুঁজছে...'
+                    : 'Locating...'
+                  : lang === 'bn'
+                  ? 'আমার অবস্থান'
+                  : 'Locate Me'}
               </span>
             </button>
           </div>
@@ -2441,6 +2540,20 @@ function MarketplaceApp() {
                   </button>
                   <button
                     type="button"
+                    data-testid="mobile-locate-me-btn"
+                    disabled={locatingGps}
+                    onClick={() => handleUseCurrentGps(true)}
+                    className="px-2.5 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-60"
+                  >
+                    {locatingGps ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <LocateFixed className="w-3.5 h-3.5" />
+                    )}
+                    <span>{lang === 'bn' ? 'GPS' : 'Locate'}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setMobileFiltersOpen((v) => !v)}
                     className="px-3 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                   >
@@ -2522,7 +2635,221 @@ function MarketplaceApp() {
                 )}
               </div>
 
-              {/* Order Food Now — Direct Product Catalog at Top of Homepage (SEO + 1-Click Order) */}
+              {/* First Section: Locate Me & Live Nearby Restaurants Map */}
+              <NearbyRestaurantsMapSection
+                lang={lang}
+                mapsApiKey={mapsApiKey}
+                restaurants={restaurants}
+                coupons={coupons}
+                onCopyCoupon={(code) => {
+                  setCopiedCode(code);
+                  showToast(lang === 'bn' ? `কুপন ${code} কপি হয়েছে` : `Coupon ${code} copied`);
+                }}
+                selectedArea={selectedArea}
+                customerLocationActive={customerLocationActive}
+                onToggleCustomerLocation={() => setCustomerLocationActive((v) => !v)}
+                fulfillmentTab={fulfillmentTab}
+                onChangeArea={(nextArea) => {
+                  setSelectedArea(nextArea);
+                  setCustomerLocationActive(true);
+                }}
+                onUseGps={() => handleUseCurrentGps(false)}
+                locatingGps={locatingGps}
+                onOpenLocationModal={() => {
+                  setLocationRouteOrigin({
+                    name: selectedArea.name,
+                    nameBn: selectedArea.nameBn,
+                    lat: selectedArea.lat,
+                    lng: selectedArea.lng,
+                  });
+                  setLocationModalTab('map');
+                  setLocationModalOpen(true);
+                }}
+                onOpenRestaurant={openRestaurant}
+                dhakaZoneCoverage={dhakaZoneCoverage}
+                deliveryFinancialConfig={deliveryFinancialConfig}
+              />
+
+              {/* Customer Location ON: Available Restaurants & Active Location Offers Strip */}
+              <section
+                data-testid="customer-location-offers-bar"
+                className="rounded-2xl border border-neutral-200 bg-gradient-to-r from-[#ECFDF5] via-white to-[#FFF7FA] p-4 sm:p-5 space-y-3 shadow-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-extrabold ${
+                          customerLocationActive
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-neutral-200 text-neutral-700'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            customerLocationActive ? 'bg-white animate-pulse' : 'bg-neutral-500'
+                          }`}
+                        />
+                        {customerLocationActive
+                          ? lang === 'bn'
+                            ? `লোকেশন চালু: ${selectedArea.nameBn}`
+                            : `Location ON: ${selectedArea.name}`
+                          : lang === 'bn'
+                          ? 'কাস্টমার লোকেশন বন্ধ আছে'
+                          : 'Customer Location OFF'}
+                      </span>
+                      {customerLocationActive && (
+                        <span className="px-2.5 py-0.5 rounded-md bg-white border border-emerald-200 text-emerald-800 text-[11px] font-bold tabular-nums">
+                          {lang === 'bn'
+                            ? `${customerLocationSummary.availableCount}টি রেস্টুরেন্ট পাওয়া যাচ্ছে`
+                            : `${customerLocationSummary.availableCount} Restaurants Available Here`}
+                        </span>
+                      )}
+                      {customerLocationActive && (
+                        <span className="px-2.5 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-extrabold tabular-nums">
+                          🏷️{' '}
+                          {lang === 'bn'
+                            ? `${customerLocationSummary.availableOfferCount}টি অফার চালু`
+                            : `${customerLocationSummary.availableOfferCount} Active Offers Here`}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-neutral-600">
+                      {customerLocationActive
+                        ? lang === 'bn'
+                          ? `${selectedArea.nameBn} এলাকায় কোন কোন রেস্টুরেন্ট ডেলিভারি দিচ্ছে এবং কোথায় অফার চলছে তা নিচে দেওয়া হলো।`
+                          : `Showing which restaurants deliver to ${selectedArea.name} and their live discounts or promo codes.`
+                        : lang === 'bn'
+                        ? 'আপনার এলাকার চালু রেস্টুরেন্ট ও লাইভ অফার দেখতে লোকেশন চালু করুন।'
+                        : 'Turn on Customer Location to see which restaurants are available here and their active offers.'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {customerLocationActive ? (
+                      <>
+                        <button
+                          type="button"
+                          data-testid="location-filter-available-btn"
+                          aria-pressed={onlyAvailableHere}
+                          onClick={() => setOnlyAvailableHere((v) => !v)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                            onlyAvailableHere
+                              ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                              : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+                          }`}
+                        >
+                          {lang === 'bn'
+                            ? `শুধু চালু (${customerLocationSummary.availableCount})`
+                            : `Available Only (${customerLocationSummary.availableCount})`}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="location-filter-offers-btn"
+                          aria-pressed={onlyDiscount && onlyAvailableHere}
+                          onClick={() => {
+                            if (onlyDiscount && onlyAvailableHere) {
+                              setOnlyDiscount(false);
+                              setOnlyAvailableHere(false);
+                            } else {
+                              setOnlyAvailableHere(true);
+                              setOnlyDiscount(true);
+                            }
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                            onlyDiscount && onlyAvailableHere
+                              ? 'bg-amber-400 border-amber-500 text-[#1F2937] shadow-xs'
+                              : 'bg-white border-amber-300 text-amber-900 hover:bg-amber-50'
+                          }`}
+                        >
+                          {lang === 'bn'
+                            ? `লোকেশন অফার (${customerLocationSummary.availableOfferCount})`
+                            : `Offers Here (${customerLocationSummary.availableOfferCount})`}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleUseCurrentGps(false)}
+                          disabled={locatingGps}
+                          className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 hover:border-[#E21B70] text-xs font-bold text-[#2E3138] inline-flex items-center gap-1"
+                        >
+                          <LocateFixed className={`w-3.5 h-3.5 text-[#E21B70] ${locatingGps ? 'animate-spin' : ''}`} />
+                          <span>{lang === 'bn' ? 'GPS আপডেট' : 'Use GPS'}</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="turn-on-location-btn"
+                        onClick={() => setCustomerLocationActive(true)}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs"
+                      >
+                        <MapPin className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'bn' ? 'কাস্টমার লোকেশন চালু করুন' : 'Turn On Customer Location'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {customerLocationActive && customerLocationSummary.availableRestaurants.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-bold text-neutral-600 flex items-center gap-1">
+                      <MapPin className="w-3 h-3 text-[#E21B70]" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'কোথায় কোন রেস্টুরেন্ট পাওয়া যাচ্ছে:'
+                          : 'Where available restaurants are located:'}
+                      </span>
+                    </p>
+                    <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+                      {customerLocationSummary.availableRestaurants.slice(0, 12).map((item) => (
+                        <button
+                          key={item.restaurant.id}
+                          type="button"
+                          data-testid={`location-offer-chip-${item.restaurant.id}`}
+                          onClick={() => openRestaurant(item.restaurant.slug)}
+                          className={`shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border hover:border-[#E21B70] shadow-2xs text-left transition-colors ${
+                            item.offerBadge.hasOffer ? 'border-amber-200' : 'border-emerald-200'
+                          }`}
+                        >
+                          <img
+                            src={item.restaurant.logoUrl || item.restaurant.coverUrl}
+                            alt={item.restaurant.name}
+                            referrerPolicy="no-referrer"
+                            className="w-8 h-8 rounded-lg object-cover border border-neutral-100 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-[#2E3138] truncate max-w-[165px]">
+                              {lang === 'bn' ? item.restaurant.nameBn : item.restaurant.name}
+                            </p>
+                            <div className="flex items-center gap-1.5 text-[10px] font-bold flex-wrap">
+                              <span className="inline-flex items-center gap-0.5 text-neutral-700">
+                                📍 {item.restaurant.area}
+                              </span>
+                              <span className="text-emerald-700 tabular-nums">
+                                · {item.locationEval.distanceKm.toFixed(1)} {lang === 'bn' ? 'কিমি' : 'km'}
+                              </span>
+                              {item.offerBadge.hasOffer && item.offerBadge.badgeShortText && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#1F2937]">
+                                  🏷️ {item.offerBadge.badgeShortText}
+                                </span>
+                              )}
+                              {item.offerBadge.topCoupon && (
+                                <span className="text-[#E21B70] font-mono-nums">
+                                  {item.offerBadge.topCoupon.code}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Order Food Now — Direct Product Catalog */}
               <section
                 aria-labelledby="homepage-products-heading"
                 data-testid="homepage-products-section"
@@ -2940,220 +3267,6 @@ function MarketplaceApp() {
                   </div>
                 </section>
               )}
-
-              {/* Foodpanda-Style Nearby Restaurants & Dhaka Rider Zone Discovery Map */}
-              <NearbyRestaurantsMapSection
-                lang={lang}
-                mapsApiKey={mapsApiKey}
-                restaurants={restaurants}
-                coupons={coupons}
-                onCopyCoupon={(code) => {
-                  setCopiedCode(code);
-                  showToast(lang === 'bn' ? `কুপন ${code} কপি হয়েছে` : `Coupon ${code} copied`);
-                }}
-                selectedArea={selectedArea}
-                customerLocationActive={customerLocationActive}
-                onToggleCustomerLocation={() => setCustomerLocationActive((v) => !v)}
-                fulfillmentTab={fulfillmentTab}
-                onChangeArea={(nextArea) => {
-                  setSelectedArea(nextArea);
-                  setCustomerLocationActive(true);
-                }}
-                onUseGps={handleUseCurrentGps}
-                locatingGps={locatingGps}
-                onOpenLocationModal={() => {
-                  setLocationRouteOrigin({
-                    name: selectedArea.name,
-                    nameBn: selectedArea.nameBn,
-                    lat: selectedArea.lat,
-                    lng: selectedArea.lng,
-                  });
-                  setLocationModalTab('map');
-                  setLocationModalOpen(true);
-                }}
-                onOpenRestaurant={openRestaurant}
-                dhakaZoneCoverage={dhakaZoneCoverage}
-                deliveryFinancialConfig={deliveryFinancialConfig}
-              />
-
-              {/* Customer Location ON: Available Restaurants & Active Location Offers Strip */}
-              <section
-                data-testid="customer-location-offers-bar"
-                className="rounded-2xl border border-neutral-200 bg-gradient-to-r from-[#ECFDF5] via-white to-[#FFF7FA] p-4 sm:p-5 space-y-3 shadow-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-extrabold ${
-                          customerLocationActive
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-neutral-200 text-neutral-700'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            customerLocationActive ? 'bg-white animate-pulse' : 'bg-neutral-500'
-                          }`}
-                        />
-                        {customerLocationActive
-                          ? lang === 'bn'
-                            ? `লোকেশন চালু: ${selectedArea.nameBn}`
-                            : `Location ON: ${selectedArea.name}`
-                          : lang === 'bn'
-                          ? 'কাস্টমার লোকেশন বন্ধ আছে'
-                          : 'Customer Location OFF'}
-                      </span>
-                      {customerLocationActive && (
-                        <span className="px-2.5 py-0.5 rounded-md bg-white border border-emerald-200 text-emerald-800 text-[11px] font-bold tabular-nums">
-                          {lang === 'bn'
-                            ? `${customerLocationSummary.availableCount}টি রেস্টুরেন্ট পাওয়া যাচ্ছে`
-                            : `${customerLocationSummary.availableCount} Restaurants Available Here`}
-                        </span>
-                      )}
-                      {customerLocationActive && (
-                        <span className="px-2.5 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-extrabold tabular-nums">
-                          🏷️{' '}
-                          {lang === 'bn'
-                            ? `${customerLocationSummary.availableOfferCount}টি অফার চালু`
-                            : `${customerLocationSummary.availableOfferCount} Active Offers Here`}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-neutral-600">
-                      {customerLocationActive
-                        ? lang === 'bn'
-                          ? `${selectedArea.nameBn} এলাকায় কোন কোন রেস্টুরেন্ট ডেলিভারি দিচ্ছে এবং কোথায় অফার চলছে তা নিচে দেওয়া হলো।`
-                          : `Showing which restaurants deliver to ${selectedArea.name} and their live discounts or promo codes.`
-                        : lang === 'bn'
-                        ? 'আপনার এলাকার চালু রেস্টুরেন্ট ও লাইভ অফার দেখতে লোকেশন চালু করুন।'
-                        : 'Turn on Customer Location to see which restaurants are available here and their active offers.'}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {customerLocationActive ? (
-                      <>
-                        <button
-                          type="button"
-                          data-testid="location-filter-available-btn"
-                          aria-pressed={onlyAvailableHere}
-                          onClick={() => setOnlyAvailableHere((v) => !v)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-                            onlyAvailableHere
-                              ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
-                              : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50'
-                          }`}
-                        >
-                          {lang === 'bn'
-                            ? `শুধু চালু (${customerLocationSummary.availableCount})`
-                            : `Available Only (${customerLocationSummary.availableCount})`}
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="location-filter-offers-btn"
-                          aria-pressed={onlyDiscount && onlyAvailableHere}
-                          onClick={() => {
-                            if (onlyDiscount && onlyAvailableHere) {
-                              setOnlyDiscount(false);
-                              setOnlyAvailableHere(false);
-                            } else {
-                              setOnlyAvailableHere(true);
-                              setOnlyDiscount(true);
-                            }
-                          }}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-                            onlyDiscount && onlyAvailableHere
-                              ? 'bg-amber-400 border-amber-500 text-[#1F2937] shadow-xs'
-                              : 'bg-white border-amber-300 text-amber-900 hover:bg-amber-50'
-                          }`}
-                        >
-                          {lang === 'bn'
-                            ? `লোকেশন অফার (${customerLocationSummary.availableOfferCount})`
-                            : `Offers Here (${customerLocationSummary.availableOfferCount})`}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleUseCurrentGps}
-                          disabled={locatingGps}
-                          className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 hover:border-[#E21B70] text-xs font-bold text-[#2E3138] inline-flex items-center gap-1"
-                        >
-                          <LocateFixed className={`w-3.5 h-3.5 text-[#E21B70] ${locatingGps ? 'animate-spin' : ''}`} />
-                          <span>{lang === 'bn' ? 'GPS আপডেট' : 'Use GPS'}</span>
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        data-testid="turn-on-location-btn"
-                        onClick={() => setCustomerLocationActive(true)}
-                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs"
-                      >
-                        <MapPin className="w-3.5 h-3.5" />
-                        <span>
-                          {lang === 'bn' ? 'কাস্টমার লোকেশন চালু করুন' : 'Turn On Customer Location'}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {customerLocationActive && customerLocationSummary.availableRestaurants.length > 0 && (
-                  <div className="space-y-1.5">
-                    <p className="text-[11px] font-bold text-neutral-600 flex items-center gap-1">
-                      <MapPin className="w-3 h-3 text-[#E21B70]" />
-                      <span>
-                        {lang === 'bn'
-                          ? 'কোথায় কোন রেস্টুরেন্ট পাওয়া যাচ্ছে:'
-                          : 'Where available restaurants are located:'}
-                      </span>
-                    </p>
-                    <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
-                      {customerLocationSummary.availableRestaurants.slice(0, 12).map((item) => (
-                        <button
-                          key={item.restaurant.id}
-                          type="button"
-                          data-testid={`location-offer-chip-${item.restaurant.id}`}
-                          onClick={() => openRestaurant(item.restaurant.slug)}
-                          className={`shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border hover:border-[#E21B70] shadow-2xs text-left transition-colors ${
-                            item.offerBadge.hasOffer ? 'border-amber-200' : 'border-emerald-200'
-                          }`}
-                        >
-                          <img
-                            src={item.restaurant.logoUrl || item.restaurant.coverUrl}
-                            alt={item.restaurant.name}
-                            referrerPolicy="no-referrer"
-                            className="w-8 h-8 rounded-lg object-cover border border-neutral-100 shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-xs font-extrabold text-[#2E3138] truncate max-w-[165px]">
-                              {lang === 'bn' ? item.restaurant.nameBn : item.restaurant.name}
-                            </p>
-                            <div className="flex items-center gap-1.5 text-[10px] font-bold flex-wrap">
-                              <span className="inline-flex items-center gap-0.5 text-neutral-700">
-                                📍 {item.restaurant.area}
-                              </span>
-                              <span className="text-emerald-700 tabular-nums">
-                                · {item.locationEval.distanceKm.toFixed(1)} {lang === 'bn' ? 'কিমি' : 'km'}
-                              </span>
-                              {item.offerBadge.hasOffer && item.offerBadge.badgeShortText && (
-                                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-[#1F2937]">
-                                  🏷️ {item.offerBadge.badgeShortText}
-                                </span>
-                              )}
-                              {item.offerBadge.topCoupon && (
-                                <span className="text-[#E21B70] font-mono-nums">
-                                  {item.offerBadge.topCoupon.code}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </section>
 
               {/* All Restaurants Grid — Clean Foodpanda Unboxed Typography Below Photo */}
               <section className="space-y-4">
@@ -3652,7 +3765,7 @@ function MarketplaceApp() {
               autoFocus
               showGpsButton
               locatingGps={locatingGps}
-              onUseGps={handleUseCurrentGps}
+              onUseGps={() => handleUseCurrentGps(false)}
               currentCoords={{ lat: selectedArea.lat, lng: selectedArea.lng }}
               onSelectAddress={(picked) => {
                 setSelectedArea({
@@ -3771,7 +3884,15 @@ function MarketplaceApp() {
                 showDirectionsSummary
                 nearbyRestaurants={locationModalPins}
                 selectedRestaurantId={locationModalSelectedRestId}
-                onSelectRestaurantPin={(id) => setLocationModalSelectedRestId(id)}
+                onSelectRestaurantPin={(id) => {
+                  setLocationModalSelectedRestId(id);
+                  const slug = resolveRestaurantSlugById(restaurants, id);
+                  if (slug) {
+                    setCustomerLocationActive(true);
+                    setLocationModalOpen(false);
+                    openRestaurant(slug);
+                  }
+                }}
                 heightClass="h-[290px]"
                 onSelectLocation={(c) => {
                   const exactPreset = BANGLADESH_AREAS.find(

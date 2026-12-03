@@ -7176,4 +7176,30 @@ export function summarizeRestaurantsByLocation<
   return { entries, areas, countsByArea };
 }
 
+export function formatCompactPinOfferTag(
+  offerBadge?: string | null,
+  discountPct?: number | null,
+  lang: 'en' | 'bn' = 'en'
+): string {
+  const pct = Math.max(0, Math.min(90, Math.round(Number(discountPct) || 0)));
+  if (pct > 0) {
+    return lang === 'bn' ? `${toBengaliDigits(pct)}%` : `${pct}%`;
+  }
+  const raw = String(offerBadge || '').trim();
+  if (!raw) return '';
+  const pctMatch = raw.match(/([0-9০-৯]+%)/);
+  if (pctMatch) return pctMatch[1];
+  const takaMatch = raw.match(/(৳\s*[0-9০-৯]+)/);
+  if (takaMatch) return takaMatch[1].replace(/\s+/g, '');
+  if (/free|ফ্রি/i.test(raw)) return lang === 'bn' ? 'ফ্রি' : 'FREE';
+  return raw.length > 8 ? `${raw.slice(0, 7)}…` : raw;
+}
 
+export function resolveRestaurantSlugById<T extends { id: number; slug: string }>(
+  restaurants: readonly T[],
+  restaurantId: number | null | undefined
+): string | null {
+  if (!restaurantId || !Number.isFinite(restaurantId)) return null;
+  const match = restaurants.find((r) => r.id === restaurantId);
+  return match?.slug || null;
+}

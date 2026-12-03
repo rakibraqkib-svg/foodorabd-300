@@ -3245,4 +3245,25 @@ test('summarizeRestaurantsByLocation maps where each restaurant is located and g
   assert.equal(dir.areas[0].area, 'Gulshan 2');
 });
 
+test('formatCompactPinOfferTag produces ultra-compact map pin tags so restaurant labels never obscure the map', async () => {
+  const { formatCompactPinOfferTag } = await import('./marketplace-logic');
 
+  assert.equal(formatCompactPinOfferTag('15% OFF', 15, 'en'), '15%');
+  assert.equal(formatCompactPinOfferTag('১৫% ছাড়', 15, 'bn'), '১৫%');
+  assert.equal(formatCompactPinOfferTag('৳100 OFF', 0, 'en'), '৳100');
+  assert.equal(formatCompactPinOfferTag('FREE DEL', 0, 'en'), 'FREE');
+  assert.equal(formatCompactPinOfferTag('ফ্রি ডেলিভারি', 0, 'bn'), 'ফ্রি');
+  assert.equal(formatCompactPinOfferTag(null, 0, 'en'), '');
+});
+
+test('resolveRestaurantSlugById resolves clicked map pin to restaurant slug safely', async () => {
+  const { resolveRestaurantSlugById } = await import('./marketplace-logic');
+  const list = [
+    { id: 101, slug: 'kacchi-bhai-gulshan' },
+    { id: 205, slug: 'chillox-banani' },
+  ];
+  assert.equal(resolveRestaurantSlugById(list, 101), 'kacchi-bhai-gulshan');
+  assert.equal(resolveRestaurantSlugById(list, 205), 'chillox-banani');
+  assert.equal(resolveRestaurantSlugById(list, 999), null);
+  assert.equal(resolveRestaurantSlugById(list, null), null);
+});
