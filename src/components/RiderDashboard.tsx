@@ -925,8 +925,8 @@ export function RiderDashboard({
               </p>
               <h1 className="text-2xl font-bold text-[#2E3138] mt-1">
                 {lang === 'bn'
-                  ? 'Foodora BD রাইডার নেটওয়ার্কে আবেদন করুন'
-                  : 'Join Foodora BD Delivery Fleet — Choose Your Dhaka Zone'}
+                  ? 'Foodron BD রাইডার নেটওয়ার্কে আবেদন করুন'
+                  : 'Join Foodron BD Delivery Fleet — Choose Your Dhaka Zone'}
               </h1>
               <p className="text-xs text-neutral-500 mt-1">
                 {lang === 'bn'
@@ -1969,7 +1969,7 @@ export function RiderDashboard({
                             </div>
                             <div className="rounded-lg bg-purple-50 border border-purple-200 px-2 py-1 text-purple-900">
                               <span className="block text-[10px] opacity-80">
-                                {sheetBn ? 'Foodora কমিশন' : 'Foodora Fee'}
+                                {sheetBn ? 'Foodron কমিশন' : 'Foodron Fee'}
                               </span>
                               <span className="font-bold">{formatBdt(offerFoodoraCommission, lang)}</span>
                             </div>
@@ -2515,7 +2515,7 @@ export function RiderDashboard({
                                           <strong>{formatBdt(offerRiderEarning, lang)}</strong>
                                         </div>
                                         <div className="rounded bg-purple-50 border border-purple-200 px-2 py-1 text-purple-900">
-                                          {sheetBn ? 'Foodora কমিশন:' : 'Foodora owed:'}{' '}
+                                          {sheetBn ? 'Foodron কমিশন:' : 'Foodron owed:'}{' '}
                                           <strong>{formatBdt(offerFoodoraCommission, lang)}</strong>
                                         </div>
                                       </div>
@@ -2752,7 +2752,7 @@ export function RiderDashboard({
                       <p className="text-xs text-neutral-500 py-2">
                         {lang === 'bn'
                           ? 'এই মুহূর্তে কোনো নতুন ডেলিভারি অপেক্ষায় নেই।'
-                          : 'No unassigned Foodora Rider orders waiting right now.'}
+                          : 'No unassigned Foodron Rider orders waiting right now.'}
                       </p>
                     ) : (
                       <div className="space-y-2.5">
@@ -3062,13 +3062,13 @@ export function RiderDashboard({
                       <span>
                         {lang === 'bn'
                           ? 'রাইডার ক্যাশ ও কমিশন ওয়ালেট'
-                          : 'Rider Cash & Foodora Commission Wallet'}
+                          : 'Rider Cash & Foodron Commission Wallet'}
                       </span>
                     </h2>
                     <p className="text-xs text-neutral-500 mt-0.5">
                       {lang === 'bn'
-                        ? 'কাস্টমারের কাছ থেকে ডেলিভারি চার্জ নগদ সংগ্রহ করুন; Foodora প্ল্যাটফর্ম কমিশন স্বচ্ছভাবে এখানে ট্র্যাক করা হয়।'
-                        : 'Collect delivery charge directly in cash from customers; Foodora commission owed is transparently tracked here.'}
+                        ? 'কাস্টমারের কাছ থেকে ডেলিভারি চার্জ নগদ সংগ্রহ করুন; Foodron প্ল্যাটফর্ম কমিশন স্বচ্ছভাবে এখানে ট্র্যাক করা হয়।'
+                        : 'Collect delivery charge directly in cash from customers; Foodron commission owed is transparently tracked here.'}
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-purple-50 border border-purple-200 text-[11px] font-semibold text-purple-900 tabular-nums">
@@ -3096,7 +3096,7 @@ export function RiderDashboard({
                   </div>
                   <div className="rounded-xl border border-purple-200 bg-purple-50 p-3">
                     <p className="text-[11px] font-semibold text-purple-800">
-                      {lang === 'bn' ? 'Foodora কমিশন' : 'Commission Owed'}
+                      {lang === 'bn' ? 'Foodron কমিশন' : 'Commission Owed'}
                     </p>
                     <p className="text-lg font-bold text-purple-950 mt-0.5 font-mono">
                       {formatBdt(walletSummary.totalCommissionOwed, lang)}
@@ -3104,7 +3104,7 @@ export function RiderDashboard({
                   </div>
                   <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3">
                     <p className="text-[11px] font-semibold text-neutral-600">
-                      {lang === 'bn' ? 'জমা দেওয়া কমিশন' : 'Settled w/ Foodora'}
+                      {lang === 'bn' ? 'জমা দেওয়া কমিশন' : 'Settled w/ Foodron'}
                     </p>
                     <p className="text-lg font-bold text-[#2E3138] mt-0.5 font-mono">
                       {formatBdt(walletSummary.totalCommissionSettled, lang)}
@@ -3124,7 +3124,7 @@ export function RiderDashboard({
                   <p className="font-semibold text-[#2E3138]">
                     {lang === 'bn'
                       ? 'কোনো অটোমেটেড পেআউট নেই — সরাসরি অ্যাডমিনের সাথে কমিশন সেটেল করুন'
-                      : 'No automated payouts for cash collected directly from customers — settle owed Foodora commission with Admin manually'}
+                      : 'No automated payouts for cash collected directly from customers — settle owed Foodron commission with Admin manually'}
                   </p>
                   <p className="text-[11px] text-neutral-500 mt-0.5">
                     {settlementRules.settlementInstructions}
@@ -3485,7 +3485,7 @@ export function RiderDashboard({
                       </span>
                       <span className="font-bold text-[#2E3138] text-right">
                         {rider.restaurantName ||
-                          (lang === 'bn' ? 'Foodora BD নিজস্ব ফ্লিট' : 'Foodora BD Platform Fleet')}
+                          (lang === 'bn' ? 'Foodron BD নিজস্ব ফ্লিট' : 'Foodron BD Platform Fleet')}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">

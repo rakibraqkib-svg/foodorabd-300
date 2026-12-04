@@ -2526,8 +2526,8 @@ export function VendorDashboard({
             </p>
             <h2 className="text-2xl font-bold text-[#2E3138] mt-1">
               {lang === 'bn'
-                ? 'Foodora BD-তে আপনার রেস্টুরেন্ট যুক্ত করুন'
-                : 'Launch Your Restaurant on Foodora BD'}
+                ? 'Foodron BD-তে আপনার রেস্টুরেন্ট যুক্ত করুন'
+                : 'Launch Your Restaurant on Foodron BD'}
             </h2>
             <p className="text-xs text-neutral-500 mt-1">
               {lang === 'bn'
@@ -2786,7 +2786,7 @@ export function VendorDashboard({
                       onChange={(e) => setDeliveryMode(e.target.value as DeliveryMode)}
                       className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
                     >
-                      <option value="platform">Foodora BD Riders (Platform Fleet)</option>
+                      <option value="platform">Foodron BD Riders (Platform Fleet)</option>
                       <option value="third_party">Pathao Courier Integration</option>
                       <option value="restaurant">Restaurant Own Fleet</option>
                     </select>
@@ -5816,7 +5816,7 @@ export function VendorDashboard({
                       placeholder={
                         lang === 'bn'
                           ? 'অ্যাডমিনকে মেসেজ লিখুন...'
-                          : 'Write a message to Foodora BD Admin...'
+                          : 'Write a message to Foodron BD Admin...'
                       }
                       className="flex-1 px-3.5 py-2 text-xs sm:text-sm border border-neutral-200 rounded-xl focus:outline-none focus:border-[#E21B70]"
                     />
@@ -6658,7 +6658,7 @@ export function VendorDashboard({
                         onChange={(e) => setEditMode(e.target.value as DeliveryMode)}
                         className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
                       >
-                        <option value="platform">Foodora Own Rider</option>
+                        <option value="platform">Foodron Own Rider</option>
                         <option value="third_party">Pathao Courier</option>
                         <option value="restaurant">Restaurant Own Fleet</option>
                       </select>
@@ -7377,7 +7377,7 @@ export function VendorDashboard({
                       onChange={(e) => setBranchDeliveryMode(e.target.value as DeliveryMode)}
                       className="w-full px-2.5 py-2 text-xs border border-neutral-200 rounded-lg bg-white"
                     >
-                      <option value="platform">Foodora Rider</option>
+                      <option value="platform">Foodron Rider</option>
                       <option value="third_party">Pathao Courier</option>
                       <option value="restaurant">Own Fleet</option>
                     </select>

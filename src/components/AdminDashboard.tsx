@@ -356,7 +356,7 @@ export function AdminDashboard({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Global Platform Settings Form
-  const [platformName, setPlatformName] = useState('Foodora BD');
+  const [platformName, setPlatformName] = useState('Foodron BD');
   const [defaultCommissionPct, setDefaultCommissionPct] = useState('15.00');
   const [defaultDeliveryFee, setDefaultDeliveryFee] = useState('49');
   const [serviceFee, setServiceFee] = useState('10');
@@ -3613,8 +3613,8 @@ export function AdminDashboard({
                 <div className="rounded-xl bg-blue-50/70 border border-blue-200 p-2.5 text-[11px] text-blue-900 leading-relaxed">
                   <strong>{lang === 'bn' ? 'Resend API গাইড:' : 'Resend API Guide:'}</strong>{' '}
                   {lang === 'bn'
-                    ? 'কাস্টম ডোমেইন ভেরিফাই না থাকলে From Address হিসেবে Foodora BD <onboarding@resend.dev> রাখুন (ফ্রি প্ল্যানে শুধু আপনার Resend অ্যাকাউন্ট ইমেইলে টেস্ট যাবে, সব কাস্টমারের কাছে পাঠাতে একটি ডোমেইন ভেরিফাই করুন)।'
-                    : 'Use Foodora BD <onboarding@resend.dev> if no custom domain is verified yet (note: Resend sandbox only sends to your own Resend account email until you verify a domain).'}
+                    ? 'কাস্টম ডোমেইন ভেরিফাই না থাকলে From Address হিসেবে Foodron BD <onboarding@resend.dev> রাখুন (ফ্রি প্ল্যানে শুধু আপনার Resend অ্যাকাউন্ট ইমেইলে টেস্ট যাবে, সব কাস্টমারের কাছে পাঠাতে একটি ডোমেইন ভেরিফাই করুন)।'
+                    : 'Use Foodron BD <onboarding@resend.dev> if no custom domain is verified yet (note: Resend sandbox only sends to your own Resend account email until you verify a domain).'}
                 </div>
               )}
 
@@ -3640,8 +3640,12 @@ export function AdminDashboard({
                             setEmailFromAddress('');
                           }
                         } else if (opt.id === 'resend') {
-                          if (!emailFromAddress || emailFromAddress.toLowerCase().includes('@foodora.bd')) {
-                            setEmailFromAddress('Foodora BD <onboarding@resend.dev>');
+                          if (
+                            !emailFromAddress ||
+                            emailFromAddress.toLowerCase().includes('@foodora.bd') ||
+                            emailFromAddress.toLowerCase().includes('@foodronbd.com')
+                          ) {
+                            setEmailFromAddress('Foodron BD <onboarding@resend.dev>');
                           }
                         }
                       }}
@@ -3675,7 +3679,7 @@ export function AdminDashboard({
                       <input
                         value={emailFromAddress}
                         onChange={(e) => setEmailFromAddress(e.target.value)}
-                        placeholder="Foodora BD <onboarding@resend.dev>"
+                        placeholder="Foodron BD <onboarding@resend.dev>"
                         className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
                       />
                     </div>
@@ -3744,7 +3748,7 @@ export function AdminDashboard({
                       <input
                         value={emailFromAddress}
                         onChange={(e) => setEmailFromAddress(e.target.value)}
-                        placeholder={`Foodora BD <${emailSmtpUser || 'orders@foodora.bd'}>`}
+                        placeholder={`Foodron BD <${emailSmtpUser || 'orders@foodronbd.com'}>`}
                         className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
                       />
                     </div>
@@ -4187,14 +4191,14 @@ export function AdminDashboard({
                     <Cpu className="w-4 h-4 text-[#E21B70]" />
                     <span>
                       {lang === 'bn'
-                        ? 'AI হেল্প API ইন্টিগ্রেশন (Foodora AI, OpenRouter, Gemini, ChatGPT ও কাস্টম)'
-                        : 'AI Help API Integrations (Foodora Own AI, OpenRouter, Gemini, ChatGPT & Custom)'}
+                        ? 'AI হেল্প API ইন্টিগ্রেশন (Foodron AI, OpenRouter, Gemini, ChatGPT ও কাস্টম)'
+                        : 'AI Help API Integrations (Foodron Own AI, OpenRouter, Gemini, ChatGPT & Custom)'}
                     </span>
                   </h3>
                   <p className="text-xs text-neutral-500 mt-0.5">
                     {lang === 'bn'
-                      ? 'বিল্ট-ইন Foodora Own AI ছাড়াও OpenRouter (Gemma 4), Gemini, ChatGPT, Groq বা কাস্টম AI API যোগ করুন।'
-                      : 'Keep built-in Foodora Own AI or connect OpenRouter (Gemma 4), Google Gemini, ChatGPT (OpenAI), Groq, DeepSeek, Claude, or custom OpenAI-compatible APIs.'}
+                      ? 'বিল্ট-ইন Foodron Own AI ছাড়াও OpenRouter (Gemma 4), Gemini, ChatGPT, Groq বা কাস্টম AI API যোগ করুন।'
+                      : 'Keep built-in Foodron Own AI or connect OpenRouter (Gemma 4), Google Gemini, ChatGPT (OpenAI), Groq, DeepSeek, Claude, or custom OpenAI-compatible APIs.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -4399,7 +4403,7 @@ export function AdminDashboard({
                           </p>
                           <p className="text-[11px] text-neutral-500 mt-0.5">
                             {provider.providerType === 'foodora'
-                              ? provider.apiKeyPreview || 'Built-in Foodora AI Ready'
+                              ? provider.apiKeyPreview || 'Built-in Foodron AI Ready'
                               : provider.providerType === 'pollinations'
                               ? 'Free Keyless AI Ready'
                               : provider.providerType === 'gemini'
@@ -4658,17 +4662,17 @@ export function AdminDashboard({
                 <div className="flex items-center gap-3">
                   <img
                     src="/foodora-icon.svg"
-                    alt="Foodora BD Icon"
+                    alt="Foodron BD Icon"
                     className="w-11 h-11 rounded-xl shadow-xs border border-neutral-200 bg-white"
                   />
                   <div className="text-xs">
-                    <p className="font-bold text-[#2E3138]">Foodora BD Brand Icon</p>
+                    <p className="font-bold text-[#2E3138]">Foodron BD Brand Icon</p>
                     <p className="text-neutral-500">Official SVG icon (`/foodora-icon.svg`)</p>
                   </div>
                 </div>
                 <a
                   href="/foodora-icon.svg"
-                  download="foodora-bd-icon.svg"
+                  download="foodron-bd-icon.svg"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold shrink-0"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -5099,7 +5103,7 @@ export function AdminDashboard({
                       onChange={(e) =>
                         setStorefrontForm({ ...storefrontForm, supportEmail: e.target.value })
                       }
-                      placeholder="support@foodorabd.com"
+                      placeholder="support@foodronbd.com"
                       className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
                     />
                   </div>
@@ -5255,7 +5259,7 @@ export function AdminDashboard({
                           const sitemapUrl = `${
                             typeof window !== 'undefined'
                               ? window.location.origin
-                              : 'https://foodorabd-3-nine.vercel.app'
+                              : 'https://foodron.vercel.app'
                           }/sitemap.xml`;
                           navigator.clipboard?.writeText(sitemapUrl);
                           setCopiedSitemap(true);
@@ -5280,7 +5284,7 @@ export function AdminDashboard({
                   <p className="text-[11px] text-emerald-700 truncate">
                     {typeof window !== 'undefined'
                       ? window.location.origin
-                      : 'https://foodorabd-3-nine.vercel.app'}
+                      : 'https://foodron.vercel.app'}
                     /
                   </p>
                   <p className="text-sm font-semibold text-[#1a0dab] truncate">
@@ -6329,8 +6333,8 @@ export function AdminDashboard({
                 </h2>
                 <p className="text-xs text-neutral-500 mt-0.5">
                   {lang === 'bn'
-                    ? 'গ্রাহক অনলাইনে খাবারের দাম দেবে এবং রাইডার হাতে ডেলিভারি চার্জ নেবে। Foodora কমিশন রাইডার ওয়ালেটে বকেয়া থাকবে।'
-                    : 'Customers pay food price online; riders collect delivery charge in cash and owe Foodora commission in their wallet.'}
+                    ? 'গ্রাহক অনলাইনে খাবারের দাম দেবে এবং রাইডার হাতে ডেলিভারি চার্জ নেবে। Foodron কমিশন রাইডার ওয়ালেটে বকেয়া থাকবে।'
+                    : 'Customers pay food price online; riders collect delivery charge in cash and owe Foodron commission in their wallet.'}
                 </p>
               </div>
               <button
@@ -6505,12 +6509,12 @@ export function AdminDashboard({
                 </div>
               </div>
 
-              {/* Rider Earning vs Foodora Commission Split */}
+              {/* Rider Earning vs Foodron Commission Split */}
               <div className="rounded-xl border border-neutral-200 p-4 space-y-3 text-xs">
                 <h3 className="font-bold text-[#2E3138]">
                   {lang === 'bn'
-                    ? 'রাইডার আয় ও Foodora কমিশন'
-                    : 'Rider Earning & Foodora Commission'}
+                    ? 'রাইডার আয় ও Foodron কমিশন'
+                    : 'Rider Earning & Foodron Commission'}
                 </h3>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
@@ -6576,7 +6580,7 @@ export function AdminDashboard({
                         <strong className="text-emerald-700">
                           ৳{sampleSplit.riderEarningAmount}
                         </strong>{' '}
-                        · Owed to Foodora:{' '}
+                        · Owed to Foodron:{' '}
                         <strong className="text-[#E21B70]">
                           ৳{sampleSplit.foodoraDeliveryCommission}
                         </strong>
@@ -9186,7 +9190,7 @@ export function AdminDashboard({
                   }
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
                 >
-                  <option value="platform">Foodora Platform Fleet</option>
+                  <option value="platform">Foodron Platform Fleet</option>
                   <option value="restaurant">Own Restaurant Rider</option>
                   <option value="third_party">3rd Party Courier</option>
                 </select>
@@ -9675,7 +9679,7 @@ export function AdminDashboard({
                 </h3>
                 <p className="text-[11px] text-neutral-500 mt-0.5">
                   {aiProviderModal.providerType === 'foodora'
-                    ? 'Foodora Own AI runs natively with bilingual Foodora BD support and optional Gemini enhancement.'
+                    ? 'Foodron Own AI runs natively with bilingual Foodron BD support and optional Gemini enhancement.'
                     : aiProviderModal.providerType === 'pollinations'
                     ? 'Pollinations Free AI works out-of-the-box without requiring any API key.'
                     : aiProviderModal.providerType === 'gemini'
@@ -9758,7 +9762,7 @@ export function AdminDashboard({
                   }}
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white disabled:bg-neutral-100"
                 >
-                  <option value="foodora">Foodora Own AI (Built-in)</option>
+                  <option value="foodora">Foodron Own AI (Built-in)</option>
                   <option value="pollinations">Pollinations Free AI (No Key Needed)</option>
                   <option value="openrouter">OpenRouter (Gemma 4 / Reasoning)</option>
                   <option value="nvidia">NVIDIA NIM AI (integrate.api.nvidia.com)</option>

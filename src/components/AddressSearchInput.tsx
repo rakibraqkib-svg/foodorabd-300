@@ -4,6 +4,7 @@ import { apiFetch } from '../lib/api';
 import { BANGLADESH_AREAS, BANGLADESH_SEARCH_PLACES } from '../lib/i18n';
 import {
   type AddressSuggestionOption,
+  classifyGoogleMapsErrorMessage,
   expandAddressSearchQueries,
   findLocalAddressSuggestions,
   matchCanonicalAreaFromHints,
@@ -86,15 +87,24 @@ async function fetchGooglePlaceSuggestions(
   lang: Lang
 ): Promise<AddressSuggestionOption[]> {
   try {
+    if (
+      typeof window !== 'undefined' &&
+      (window as unknown as { __foodoraGmpBlocked?: boolean }).__foodoraGmpBlocked
+    ) {
+      return [];
+    }
+
     const gMaps = (window as unknown as {
       google?: {
         maps?: {
           places?: {
+            AutocompleteSessionToken?: new () => unknown;
             AutocompleteSuggestion?: {
               fetchAutocompleteSuggestions?: (req: {
                 input: string;
                 includedRegionCodes?: string[];
                 language?: string;
+                sessionToken?: unknown;
               }) => Promise<{
                 suggestions?: Array<{
                   placePrediction?: {
@@ -123,6 +133,11 @@ async function fetchGooglePlaceSuggestions(
     const fetcher = gMaps?.places?.AutocompleteSuggestion?.fetchAutocompleteSuggestions;
     if (!fetcher) return [];
 
+    const sessionToken =
+      typeof gMaps?.places?.AutocompleteSessionToken === 'function'
+        ? new gMaps.places.AutocompleteSessionToken()
+        : undefined;
+
     const variants = expandAddressSearchQueries(query);
     const expandedQuery = variants[variants.length - 1] || query;
 
@@ -130,12 +145,13 @@ async function fetchGooglePlaceSuggestions(
       input: expandedQuery,
       includedRegionCodes: ['bd'],
       language: lang,
+      ...(sessionToken ? { sessionToken } : {}),
     });
 
     const preds = (resp?.suggestions || [])
       .map((s) => s.placePrediction)
       .filter((p): p is NonNullable<typeof p> => Boolean(p && typeof p.toPlace === 'function'))
-      .slice(0, 6);
+      .slice(0, 2);
     if (preds.length === 0) return [];
 
     const resolved = await Promise.all(
@@ -172,14 +188,30 @@ async function fetchGooglePlaceSuggestions(
             lng,
             source: 'map',
           };
-        } catch {
+        } catch (err) {
+          const kind = classifyGoogleMapsErrorMessage(
+            err instanceof Error ? err.message : String(err || '')
+          );
+          if (kind && typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent(kind === 'quota' ? 'gmp-quota-exceeded' : 'gm_authFailure')
+            );
+          }
           return null;
         }
       })
     );
 
     return resolved.filter((x): x is AddressSuggestionOption => Boolean(x));
-  } catch {
+  } catch (err) {
+    const kind = classifyGoogleMapsErrorMessage(
+      err instanceof Error ? err.message : String(err || '')
+    );
+    if (kind && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(kind === 'quota' ? 'gmp-quota-exceeded' : 'gm_authFailure')
+      );
+    }
     return [];
   }
 }

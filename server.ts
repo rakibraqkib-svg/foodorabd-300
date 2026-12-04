@@ -370,7 +370,7 @@ async function recordRiderDeliveryWalletIdempotent(
           commissionOwedDelta: foodoraCommission,
           commissionSettledDelta: 0,
           referenceId: `COM-${order.orderNumber}`,
-          note: `Foodora delivery commission owed on ${order.orderNumber}`,
+          note: `Foodron delivery commission owed on ${order.orderNumber}`,
         })
         .onConflictDoNothing({ target: riderWalletLedger.idempotencyKey });
     }
@@ -1267,9 +1267,9 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     if (emailTransport.configured) {
       const otpDispatch = await sendTransactionalEmail({
         to: emailLower,
-        subject: 'Foodora BD Password Reset Code',
-        html: `<p>Your Foodora BD password reset code is <strong>${otp}</strong>. It expires in 15 minutes.</p>`,
-        text: `Your Foodora BD password reset code is ${otp}. It expires in 15 minutes.`,
+        subject: 'Foodron BD Password Reset Code',
+        html: `<p>Your Foodron BD password reset code is <strong>${otp}</strong>. It expires in 15 minutes.</p>`,
+        text: `Your Foodron BD password reset code is ${otp}. It expires in 15 minutes.`,
       });
       if (otpDispatch.ok) {
         return res.json({
@@ -1845,7 +1845,7 @@ app.get('/api/orders/:id', optionalAuth, async (req: AuthRequest, res) => {
         ...detail,
         order: {
           ...detail.order,
-          customerName: 'Foodora Customer',
+          customerName: 'Foodron Customer',
           customerPhone: '',
           customerEmail: '',
           trackingToken: '',
@@ -2760,7 +2760,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
               note:
                 financials.cashDueToRider === 0
                   ? 'Free delivery coupon applied (৳0 cash due to rider)'
-                  : `Pay cash to rider on delivery (Rider ৳${financials.riderEarningAmount} + Foodora commission ৳${financials.foodoraDeliveryCommission})`,
+                  : `Pay cash to rider on delivery (Rider ৳${financials.riderEarningAmount} + Foodron commission ৳${financials.foodoraDeliveryCommission})`,
             },
           ])
           .onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
@@ -5410,7 +5410,7 @@ app.post(
           riderName: nextRiderName,
           status: nextStatus,
           deliveryMode: nextRiderUid ? 'platform' : order.deliveryMode,
-          deliveryProvider: nextRiderUid ? 'Foodora Rider' : order.deliveryProvider,
+          deliveryProvider: nextRiderUid ? 'Foodron Rider' : order.deliveryProvider,
           updatedAt: new Date(),
         })
         .where(eq(orders.id, order.id))
@@ -5919,14 +5919,14 @@ app.patch(
           recipientUid: riderUid,
           roleTarget: 'rider',
           title: `Hired by ${rest?.name || 'Restaurant'}!`,
-          message: `You are now an approved rider for ${rest?.name || 'Foodora BD'}. Open Rider Portal to start deliveries.`,
+          message: `You are now an approved rider for ${rest?.name || 'Foodron BD'}. Open Rider Portal to start deliveries.`,
           type: 'system',
         });
 
         broadcastNotificationEvent({
           recipientUid: riderUid,
           roleTarget: 'rider',
-          title: `Rider Application Hired · ${rest?.name || 'Foodora BD'}`,
+          title: `Rider Application Hired · ${rest?.name || 'Foodron BD'}`,
           message: `You have been hired as a delivery rider!`,
           type: 'system',
         });
@@ -9075,7 +9075,7 @@ app.post(
       );
 
       if (summaryBefore.outstandingCommission <= 0) {
-        return res.status(400).json({ error: 'This rider has no outstanding Foodora commission owed.' });
+        return res.status(400).json({ error: 'This rider has no outstanding Foodron commission owed.' });
       }
       if (parsed.data.amount > summaryBefore.outstandingCommission) {
         return res.status(400).json({
@@ -9111,14 +9111,14 @@ app.post(
         recipientUid: riderUid,
         roleTarget: 'rider',
         title: `Commission Settled · ৳${parsed.data.amount}`,
-        message: `Admin recorded your Foodora commission settlement of ৳${parsed.data.amount} (${ref}).`,
+        message: `Admin recorded your Foodron commission settlement of ৳${parsed.data.amount} (${ref}).`,
         type: 'system',
       });
       broadcastNotificationEvent({
         recipientUid: riderUid,
         roleTarget: 'rider',
         title: `Commission Settled · ৳${parsed.data.amount}`,
-        message: `Admin recorded your Foodora commission settlement of ৳${parsed.data.amount} (${ref}).`,
+        message: `Admin recorded your Foodron commission settlement of ৳${parsed.data.amount} (${ref}).`,
         type: 'system',
       });
 
@@ -9813,7 +9813,7 @@ app.get(
       const payload = {
         exportedAt: new Date().toISOString(),
         exportedBy: req.user!.email,
-        platform: 'Foodora BD',
+        platform: 'Foodron BD',
         tables: {
           users: allUsers,
           restaurants: allRestaurants,
@@ -10121,8 +10121,8 @@ async function runSingleOpenRouterRequest(options: {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${options.apiKey}`,
-        'HTTP-Referer': options.refererOrigin || 'https://foodorabd-3-nine.vercel.app',
-        'X-Title': 'Foodora BD',
+        'HTTP-Referer': options.refererOrigin || 'https://foodron.vercel.app',
+        'X-Title': 'Foodron BD',
       },
       body: JSON.stringify(options.payload),
     });
@@ -10618,7 +10618,7 @@ app.post(
             if ((resp.text || '').trim()) {
               return res.json({
                 ok: true,
-                message: 'Foodora Own AI connected cleanly (Gemini 4 + Built-in Knowledge Engine).',
+                message: 'Foodron Own AI connected cleanly (Gemini 4 + Built-in Knowledge Engine).',
                 model: row.model,
               });
             }
@@ -10628,7 +10628,7 @@ app.post(
         }
         return res.json({
           ok: true,
-          message: 'Foodora Own AI built-in bilingual assistant is online and ready.',
+          message: 'Foodron Own AI built-in bilingual assistant is online and ready.',
           model: row.model,
         });
       }
@@ -10721,7 +10721,7 @@ app.delete(
     if (!code) return res.status(400).json({ error: 'Invalid provider code' });
     if (code === 'gemini' || code === 'foodora') {
       return res.status(400).json({
-        error: 'Built-in Foodora AI and Google Gemini providers cannot be deleted. Disable instead.',
+        error: 'Built-in Foodron AI and Google Gemini providers cannot be deleted. Disable instead.',
       });
     }
 
@@ -10862,12 +10862,12 @@ app.post('/api/ai/help', optionalAuth, async (req: AuthRequest, res) => {
           });
           return res.json({
             reply: geminiOut.reply,
-            model: 'foodora-own-ai',
+            model: 'foodron-own-ai',
             providerCode: chosenProvider?.code || 'foodora',
-            providerName: chosenProvider?.name || 'Foodora Own AI',
+            providerName: chosenProvider?.name || 'Foodron Own AI',
           });
         } catch {
-          // Fall back cleanly to built-in Foodora knowledge assistant
+          // Fall back cleanly to built-in Foodron knowledge assistant
         }
       }
 
@@ -10884,9 +10884,9 @@ app.post('/api/ai/help', optionalAuth, async (req: AuthRequest, res) => {
       });
       return res.json({
         reply: fallbackReply,
-        model: chosenProvider?.model || 'foodora-bd-assistant',
+        model: chosenProvider?.model || 'foodron-bd-assistant',
         providerCode: chosenProvider?.code || 'foodora',
-        providerName: chosenProvider?.name || 'Foodora Own AI',
+        providerName: chosenProvider?.name || 'Foodron Own AI',
       });
     }
 
@@ -10933,7 +10933,7 @@ app.post('/api/ai/help', optionalAuth, async (req: AuthRequest, res) => {
 
       if (!apiKey) {
         return res.status(503).json({
-          error: `${chosenProvider.name} requires an API key in Super Admin > Backend Control. Switch to Foodora Own AI or Pollinations Free AI to chat instantly.`,
+          error: `${chosenProvider.name} requires an API key in Super Admin > Backend Control. Switch to Foodron Own AI or Pollinations Free AI to chat instantly.`,
           suggestedFallback: 'foodora',
         });
       }
@@ -10964,7 +10964,7 @@ app.post('/api/ai/help', optionalAuth, async (req: AuthRequest, res) => {
     if (!envFlags.hasGeminiKey) {
       return res.status(503).json({
         error:
-          'Google Gemini requires GEMINI_API_KEY in Settings > Secrets, or switch AI Engine to Foodora Own AI / Pollinations Free AI.',
+          'Google Gemini requires GEMINI_API_KEY in Settings > Secrets, or switch AI Engine to Foodron Own AI / Pollinations Free AI.',
         suggestedFallback: 'foodora',
       });
     }
@@ -11042,7 +11042,7 @@ async function startServer() {
   initRealtimeWebSocketServer(httpServer);
 
   httpServer.listen(port, '0.0.0.0', () => {
-    console.log(`Foodora BD server (HTTP + WS) listening on http://0.0.0.0:${port}`);
+    console.log(`Foodron BD server (HTTP + WS) listening on http://0.0.0.0:${port}`);
   });
 }
 

@@ -1,7 +1,7 @@
 import type { StorefrontConfig } from '../types/marketplace';
 
 export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
-  brandPrefix: 'foodora',
+  brandPrefix: 'foodron',
   brandSuffix: 'bd',
   accentColor: '#E21B70',
   showTopPartnerBar: true,
@@ -39,12 +39,12 @@ export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
   footerDescBn: 'বাংলাদেশের আধুনিক মাল্টি-ভেন্ডর ফুড ডেলিভারি মার্কেটপ্লেস।',
   footerZonesLine1: 'Gulshan 1 & 2 · Banani · Dhanmondi',
   footerZonesLine2: 'Uttara · Mirpur · Bashundhara R/A · Motijheel',
-  footerCopyright: '© 2026 Foodora BD',
+  footerCopyright: '© 2026 Foodron BD',
   maintenanceMode: false,
   maintenanceMessage:
     'Scheduled kitchen & courier maintenance is in progress. Ordering will resume shortly.',
-  seoTitleEn: 'Foodora BD | Order Food Online in Dhaka — Biriyani, Burgers & Fast Delivery',
-  seoTitleBn: 'ফুডোরা বিডি | ঢাকায় অনলাইনে খাবার অর্ডার করুন — দ্রুত ডেলিভারি',
+  seoTitleEn: 'Foodron BD | Order Food Online in Dhaka — Biriyani, Burgers & Fast Delivery',
+  seoTitleBn: 'ফুডরন বিডি | ঢাকায় অনলাইনে খাবার অর্ডার করুন — দ্রুত ডেলিভারি',
   seoDescriptionEn:
     'Order food online from top Dhaka restaurants & cloud kitchens. Fast delivery across Gulshan, Banani, Dhanmondi, Uttara & Mirpur with bKash, Nagad & SSLCommerz.',
   seoDescriptionBn:
@@ -54,7 +54,7 @@ export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
   googleSiteVerification: '',
   messengerUrl: 'https://www.facebook.com/messages/t/mdrakib.roni.1',
   whatsappNumber: '+8801712345678',
-  supportEmail: 'support@foodorabd.com',
+  supportEmail: 'support@foodronbd.com',
 };
 
 export function mergeStorefrontConfig(
@@ -73,7 +73,28 @@ export function mergeStorefrontConfig(
       if (key === 'googleSiteVerification' || key === 'featuredActiveOrderId') {
         (merged as Record<string, unknown>)[key] = val.trim();
       } else {
-        (merged as Record<string, unknown>)[key] = val.trim() ? val : DEFAULT_STOREFRONT_CONFIG[key];
+        const trimmed = val.trim();
+        if (!trimmed) {
+          (merged as Record<string, unknown>)[key] = DEFAULT_STOREFRONT_CONFIG[key];
+        } else if (key === 'brandPrefix' && trimmed.toLowerCase() === 'foodora') {
+          merged.brandPrefix = DEFAULT_STOREFRONT_CONFIG.brandPrefix;
+        } else if (key === 'footerCopyright' && trimmed === '© 2026 Foodora BD') {
+          merged.footerCopyright = DEFAULT_STOREFRONT_CONFIG.footerCopyright;
+        } else if (
+          key === 'seoTitleEn' &&
+          trimmed === 'Foodora BD | Order Food Online in Dhaka — Biriyani, Burgers & Fast Delivery'
+        ) {
+          merged.seoTitleEn = DEFAULT_STOREFRONT_CONFIG.seoTitleEn;
+        } else if (
+          key === 'seoTitleBn' &&
+          trimmed === 'ফুডোরা বিডি | ঢাকায় অনলাইনে খাবার অর্ডার করুন — দ্রুত ডেলিভারি'
+        ) {
+          merged.seoTitleBn = DEFAULT_STOREFRONT_CONFIG.seoTitleBn;
+        } else if (key === 'supportEmail' && trimmed.toLowerCase() === 'support@foodorabd.com') {
+          merged.supportEmail = DEFAULT_STOREFRONT_CONFIG.supportEmail;
+        } else {
+          (merged as Record<string, unknown>)[key] = val;
+        }
       }
     }
   }

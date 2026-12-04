@@ -343,6 +343,23 @@ test('mergeStorefrontConfig preserves defaults and applies partial admin overrid
   assert.equal(custom.heroTitleEn, 'Eid Special Dhaka Delivery');
   assert.equal(custom.brandPrefix, DEFAULT_STOREFRONT_CONFIG.brandPrefix);
   assert.equal(custom.showDailyDeals, true);
+
+  // Legacy Foodora BD DB rows upgrade cleanly to Foodron BD while custom brand names stay untouched
+  const upgradedLegacy = mergeStorefrontConfig({
+    brandPrefix: 'foodora',
+    brandSuffix: 'bd',
+    footerCopyright: '© 2026 Foodora BD',
+    supportEmail: 'support@foodorabd.com',
+  });
+  assert.equal(upgradedLegacy.brandPrefix, 'foodron');
+  assert.equal(upgradedLegacy.footerCopyright, '© 2026 Foodron BD');
+  assert.equal(upgradedLegacy.supportEmail, 'support@foodronbd.com');
+
+  const customBrand = mergeStorefrontConfig({
+    brandPrefix: 'dhakaeats',
+    brandSuffix: 'bd',
+  });
+  assert.equal(customBrand.brandPrefix, 'dhakaeats');
 });
 
 test('calculateLiveRiderEta and advanceRiderAlongRoute track rider movement accurately', () => {
@@ -690,7 +707,7 @@ test('buildOrderTrackingEmailPayload formats itemized invoice, tracking URL, esc
     items: [{ name: 'Beef Shatkora', quantity: 2, unitPrice: 360, lineTotal: 720 }],
   });
 
-  assert.equal(payload.subject, 'Foodora BD · Rider Is On The Way (FD-2026-9900 / INV-FD-2026-9900)');
+  assert.equal(payload.subject, 'Foodron BD · Rider Is On The Way (FD-2026-9900 / INV-FD-2026-9900)');
   assert.equal(payload.trackingUrl, 'https://foodorabd1.vercel.app/?order=99&token=sec_tok_99');
   assert.ok(payload.html.includes('INV-FD-2026-9900'));
   assert.ok(payload.html.includes('Nadia &lt;Rahman&gt;'));
@@ -1220,7 +1237,7 @@ test('ORDER_EMAIL_TEMPLATE_PRESETS and getOrderEmailTemplatePreview generate bil
     assert.ok(preview.html.includes('INV-FD-BD-84210'));
     assert.ok(preview.html.includes(preset.badgeColor));
     assert.ok(preview.trackingUrl.includes('order=99999'));
-    assert.ok(preview.text.includes('Foodora BD'));
+    assert.ok(preview.text.includes('Foodron BD'));
   }
 
   const paidEmail = buildOrderTrackingEmailPayload({
@@ -1503,7 +1520,7 @@ test('DEFAULT_AI_PROVIDERS, Foodora Own AI, and OpenRouter views preserve built-
   assert.equal(foodoraPub.isConfigured, true);
   const foodoraAdmin = toAdminAiProviderView(foodoraRow, { hasGeminiKey: true });
   assert.equal(foodoraAdmin.hasApiKey, true);
-  assert.equal(foodoraAdmin.apiKeyPreview, 'Foodora Own AI + Gemini');
+  assert.equal(foodoraAdmin.apiKeyPreview, 'Foodron Own AI + Gemini');
 
   const openRouterEnvRow = {
     ...DEFAULT_AI_PROVIDERS[1],
@@ -3266,4 +3283,58 @@ test('resolveRestaurantSlugById resolves clicked map pin to restaurant slug safe
   assert.equal(resolveRestaurantSlugById(list, 205), 'chillox-banani');
   assert.equal(resolveRestaurantSlugById(list, 999), null);
   assert.equal(resolveRestaurantSlugById(list, null), null);
+});
+
+test('classifyGoogleMapsErrorMessage and isGoogleMapsCooldownActive handle OverQuotaMapError safely', async () => {
+  const {
+    classifyGoogleMapsErrorMessage,
+    hashMapKeyFingerprint,
+    isGoogleMapsCooldownActive,
+  } = await import('./marketplace-logic');
+
+  assert.equal(
+    classifyGoogleMapsErrorMessage(
+      'Google Maps JavaScript API error: OverQuotaMapError https://developers.google.com/maps/documentation/javascript/error-messages#over-quota-map-error'
+    ),
+    'quota'
+  );
+  assert.equal(classifyGoogleMapsErrorMessage('computeRoutes failed: 429 RESOURCE_EXHAUSTED'), 'quota');
+  assert.equal(classifyGoogleMapsErrorMessage('Google Maps JavaScript API error: RefererNotAllowedMapError'), 'auth');
+  assert.equal(classifyGoogleMapsErrorMessage('No places found for empty query'), null);
+
+  const hashA = hashMapKeyFingerprint('AIzaSyExampleKeyA');
+  const hashB = hashMapKeyFingerprint('AIzaSyExampleKeyB');
+  assert.ok(hashA.length > 0 && hashA !== hashB);
+  assert.equal(hashA.includes('AIza'), false);
+
+  const now = 1_700_000_000_000;
+  assert.equal(
+    isGoogleMapsCooldownActive({
+      blockedUntil: now + 60_000,
+      storedKeyHash: hashA,
+      currentKeyHash: hashA,
+      now,
+    }),
+    true
+  );
+  // Automatically resets if the owner replaces the API key
+  assert.equal(
+    isGoogleMapsCooldownActive({
+      blockedUntil: now + 60_000,
+      storedKeyHash: hashA,
+      currentKeyHash: hashB,
+      now,
+    }),
+    false
+  );
+  // Expires cleanly once past deadline
+  assert.equal(
+    isGoogleMapsCooldownActive({
+      blockedUntil: now - 1000,
+      storedKeyHash: hashA,
+      currentKeyHash: hashA,
+      now,
+    }),
+    false
+  );
 });

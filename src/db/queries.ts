@@ -315,7 +315,12 @@ export async function getOrderById(orderId: number) {
 export async function getPlatformSettingsRow() {
   try {
     const rows = await withDbRetry(() => db.select().from(platformSettings).limit(1));
-    return rows[0] ?? null;
+    const row = rows[0] ?? null;
+    if (!row) return null;
+    if (row.platformName === 'Foodora BD') {
+      return { ...row, platformName: 'Foodron BD' };
+    }
+    return row;
   } catch (error) {
     console.error('Failed to fetch platform settings:', error);
     return null;

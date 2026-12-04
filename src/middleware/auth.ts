@@ -99,7 +99,9 @@ export async function getOrCreateUser(
       const current = existingByEmail[0];
       const nextRole = isPrimaryAdmin ? 'super_admin' : current.role;
       const nextName =
-        fullName && fullName.trim() && current.fullName.startsWith('Foodora')
+        fullName &&
+        fullName.trim() &&
+        (current.fullName.startsWith('Foodora') || current.fullName.startsWith('Foodron'))
           ? fullName.trim()
           : current.fullName;
       if (nextRole !== current.role || nextName !== current.fullName) {
@@ -119,7 +121,7 @@ export async function getOrCreateUser(
       .values({
         uid,
         email: emailLower,
-        fullName: fullName || emailLower.split('@')[0] || 'Foodora User',
+        fullName: fullName || emailLower.split('@')[0] || 'Foodron User',
         role: assignedRole,
       })
       .onConflictDoUpdate({

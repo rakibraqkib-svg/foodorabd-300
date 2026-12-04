@@ -155,7 +155,11 @@ function MarketplaceApp() {
   const [deliveryFinancialConfig, setDeliveryFinancialConfig] =
     useState<DeliveryFinancialConfig | null>(null);
   const [dhakaZoneCoverage, setDhakaZoneCoverage] = useState<DhakaZoneCoverageItem[]>([]);
-  const [gmpQuotaBanner, setGmpQuotaBanner] = useState(false);
+  const [gmpQuotaBanner, setGmpQuotaBanner] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      (window as unknown as { __foodoraGmpBlockKind?: string }).__foodoraGmpBlockKind === 'quota'
+  );
 
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [storefrontProducts, setStorefrontProducts] = useState<StorefrontProduct[]>([]);
@@ -573,8 +577,8 @@ function MarketplaceApp() {
 
       const pageTitle = activeRestaurant
         ? lang === 'bn'
-          ? `${activeRestaurant.nameBn} — মেনু ও অনলাইন অর্ডার | Foodora BD`
-          : `${activeRestaurant.name} — Menu & Online Food Order | Foodora BD`
+          ? `${activeRestaurant.nameBn} — মেনু ও অনলাইন অর্ডার | Foodron BD`
+          : `${activeRestaurant.name} — Menu & Online Food Order | Foodron BD`
         : lang === 'bn'
         ? sc.seoTitleBn
         : sc.seoTitleEn;
@@ -647,10 +651,10 @@ function MarketplaceApp() {
             mainEntity: [
               {
                 '@type': 'Question',
-                name: 'How does food delivery work on Foodora BD?',
+                name: 'How does food delivery work on Foodron BD?',
                 acceptedAnswer: {
                   '@type': 'Answer',
-                  text: 'Add dishes from Dhaka or any Bangladesh restaurant to your cart, where Pathao Food, Foodora Express Rider, Steadfast, or RedX delivery is automatically calculated, then pay via bKash, Nagad, SSLCommerz, or Cash on Delivery.',
+                  text: 'Add dishes from Dhaka or any Bangladesh restaurant to your cart, where Pathao Food, Foodron Express Rider, Steadfast, or RedX delivery is automatically calculated, then pay via bKash, Nagad, SSLCommerz, or Cash on Delivery.',
                 },
               },
               {
@@ -658,7 +662,7 @@ function MarketplaceApp() {
                 name: 'Which cities in Bangladesh are covered for online food orders?',
                 acceptedAnswer: {
                   '@type': 'Answer',
-                  text: 'Foodora BD covers Gulshan, Banani, Dhanmondi, Uttara, Mirpur, Chattogram, Sylhet, Rajshahi, Khulna, and nationwide delivery areas across Bangladesh.',
+                  text: 'Foodron BD covers Gulshan, Banani, Dhanmondi, Uttara, Mirpur, Chattogram, Sylhet, Rajshahi, Khulna, and nationwide delivery areas across Bangladesh.',
                 },
               },
             ],
@@ -1559,7 +1563,7 @@ function MarketplaceApp() {
             >
               <img
                 src="/foodora-icon.svg"
-                alt="Foodora BD Icon"
+                alt="Foodron BD Icon"
                 className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl shadow-xs shrink-0 group-hover:scale-105 transition-transform object-cover"
               />
               <span
@@ -2420,7 +2424,7 @@ function MarketplaceApp() {
                   <div className="space-y-1.5">
                     {[
                       { id: 'all' as const, label: lang === 'bn' ? 'সব রাইডার' : 'All Fleets' },
-                      { id: 'platform' as const, label: 'Foodora Rider' },
+                      { id: 'platform' as const, label: 'Foodron Rider' },
                       { id: 'third_party' as const, label: 'Pathao Courier' },
                     ].map((opt) => (
                       <label key={opt.id} className="flex items-center gap-2 text-xs text-neutral-700 cursor-pointer hover:text-[#2E3138]">
@@ -2483,7 +2487,7 @@ function MarketplaceApp() {
                           </span>
                         </p>
                         <p className="text-[11px] text-neutral-600 truncate">
-                          {bannerOrder.restaurantName || 'Foodora Partner'}
+                          {bannerOrder.restaurantName || 'Foodron Partner'}
                           {bannerOrder.estimatedMinutes
                             ? ` · ${
                                 lang === 'bn'
@@ -3408,7 +3412,7 @@ function MarketplaceApp() {
                                     : formatBdt(rest.deliveryFee, lang)}
                                 </span>
                                 <span className="text-neutral-400 font-normal">
-                                  · {rest.deliveryMode === 'third_party' ? 'Pathao' : 'Foodora Rider'}
+                                  · {rest.deliveryMode === 'third_party' ? 'Pathao' : 'Foodron Rider'}
                                 </span>
                               </p>
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -3518,7 +3522,7 @@ function MarketplaceApp() {
               <div className="inline-flex items-center gap-2">
                 <img
                   src="/foodora-icon.svg"
-                  alt="Foodora BD Icon"
+                  alt="Foodron BD Icon"
                   className="w-7 h-7 rounded-lg shrink-0 object-cover"
                 />
                 <p style={{ color: sc.accentColor }} className="text-base sm:text-lg font-extrabold tracking-tight">
@@ -3609,8 +3613,8 @@ function MarketplaceApp() {
                 href={buildWhatsAppSupportUrl(
                   sc.whatsappNumber,
                   lang === 'bn'
-                    ? 'আসসালামু আলাইকুম, Foodora BD WhatsApp সাপোর্টে সাহায্য প্রয়োজন।'
-                    : 'Hello Foodora BD Support, I need assistance.'
+                    ? 'আসসালামু আলাইকুম, Foodron BD WhatsApp সাপোর্টে সাহায্য প্রয়োজন।'
+                    : 'Hello Foodron BD Support, I need assistance.'
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -3620,7 +3624,7 @@ function MarketplaceApp() {
                 <span>WhatsApp: {sc.whatsappNumber || '+8801712345678'}</span>
               </a>
               <p className="text-[11px] text-neutral-500 pt-1">
-                bKash · Nagad · SSLCommerz · COD · Foodora &amp; Pathao
+                bKash · Nagad · SSLCommerz · COD · Foodron &amp; Pathao
               </p>
             </div>
           </div>
@@ -5143,7 +5147,7 @@ function MarketplaceApp() {
                     {lastTrackedOrder.orderNumber || `Order #${lastTrackedOrder.orderId}`}
                   </p>
                   <p className="text-[11px] text-emerald-700 truncate">
-                    {lastTrackedOrder.restaurantName || 'Active Foodora Order'}
+                    {lastTrackedOrder.restaurantName || 'Active Foodron Order'}
                   </p>
                 </div>
                 <button

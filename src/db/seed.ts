@@ -59,7 +59,7 @@ async function runSeedIfEmpty(): Promise<void> {
 
   // 1. Platform Settings
   await db.insert(platformSettings).values({
-    platformName: 'Foodora BD',
+    platformName: 'Foodron BD',
     defaultCommissionPct: '15.00',
     defaultDeliveryFee: 49,
     serviceFee: 10,
@@ -100,7 +100,7 @@ async function runSeedIfEmpty(): Promise<void> {
       {
         uid: 'demo-admin-uid',
         email: 'admin@foodora.bd',
-        fullName: 'Foodora BD Platform Admin',
+        fullName: 'Foodron BD Platform Admin',
         phone: '+8801711000000',
         role: 'super_admin',
       },
@@ -989,7 +989,7 @@ async function runSeedIfEmpty(): Promise<void> {
           deliveryLat: 23.7949,
           deliveryLng: 90.4144,
           deliveryMode: 'platform',
-          deliveryProvider: 'Foodora Express Rider',
+          deliveryProvider: 'Foodron Express Rider',
           consignmentId: 'FDR-FD-BD-10041',
           paymentMethod: 'bkash',
           paymentStatus: 'paid',
@@ -1033,7 +1033,7 @@ async function runSeedIfEmpty(): Promise<void> {
           deliveryLat: 23.7937,
           deliveryLng: 90.4066,
           deliveryMode: 'platform',
-          deliveryProvider: 'Foodora Express Rider',
+          deliveryProvider: 'Foodron Express Rider',
           consignmentId: 'FDR-FD-BD-10042',
           paymentMethod: 'cod',
           paymentStatus: 'pending',

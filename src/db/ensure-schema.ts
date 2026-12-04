@@ -112,7 +112,7 @@ async function createMissingTables(existingSet: Set<string>): Promise<void> {
         id SERIAL PRIMARY KEY,
         uid TEXT NOT NULL UNIQUE,
         email TEXT NOT NULL,
-        full_name TEXT NOT NULL DEFAULT 'Foodora Customer',
+        full_name TEXT NOT NULL DEFAULT 'Foodron Customer',
         phone TEXT DEFAULT '',
         avatar_url TEXT DEFAULT '',
         role TEXT NOT NULL DEFAULT 'customer',
@@ -296,7 +296,7 @@ async function createMissingTables(existingSet: Set<string>): Promise<void> {
         delivery_lng DOUBLE PRECISION NOT NULL DEFAULT 90.4078,
         delivery_instructions TEXT DEFAULT '',
         delivery_mode TEXT NOT NULL DEFAULT 'platform',
-        delivery_provider TEXT NOT NULL DEFAULT 'Foodora Rider',
+        delivery_provider TEXT NOT NULL DEFAULT 'Foodron Rider',
         consignment_id TEXT DEFAULT '',
         payment_method TEXT NOT NULL DEFAULT 'cod',
         payment_status TEXT NOT NULL DEFAULT 'pending',
@@ -468,7 +468,7 @@ async function createMissingTables(existingSet: Set<string>): Promise<void> {
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS platform_settings (
         id SERIAL PRIMARY KEY,
-        platform_name TEXT NOT NULL DEFAULT 'Foodora BD',
+        platform_name TEXT NOT NULL DEFAULT 'Foodron BD',
         default_commission_pct NUMERIC(5, 2) NOT NULL DEFAULT '15.00',
         default_delivery_fee INTEGER NOT NULL DEFAULT 49,
         service_fee INTEGER NOT NULL DEFAULT 10,

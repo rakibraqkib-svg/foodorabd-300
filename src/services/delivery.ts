@@ -53,7 +53,7 @@ export interface DeliveryProvider {
 }
 
 export class FoodoraOwnRiderProvider implements DeliveryProvider {
-  name = 'Foodora Express Rider';
+  name = 'Foodron Express Rider';
   serviceCode: BangladeshDeliveryServiceCode = 'foodora_express';
   mode: DeliveryMode = 'platform';
 

@@ -14,7 +14,7 @@ export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uid: text('uid').notNull().unique(),
   email: text('email').notNull(),
-  fullName: text('full_name').notNull().default('Foodora Customer'),
+  fullName: text('full_name').notNull().default('Foodron Customer'),
   phone: text('phone').default(''),
   avatarUrl: text('avatar_url').default(''),
   role: text('role').notNull().default('customer'), // customer | restaurant_owner | rider | admin | super_admin
@@ -179,7 +179,7 @@ export const orders = pgTable('orders', {
   deliveryLng: doublePrecision('delivery_lng').notNull().default(90.4078),
   deliveryInstructions: text('delivery_instructions').default(''),
   deliveryMode: text('delivery_mode').notNull().default('platform'), // platform | restaurant | third_party
-  deliveryProvider: text('delivery_provider').notNull().default('Foodora Rider'),
+  deliveryProvider: text('delivery_provider').notNull().default('Foodron Rider'),
   consignmentId: text('consignment_id').default(''),
   paymentMethod: text('payment_method').notNull().default('cod'), // bkash | nagad | sslcommerz | cod
   paymentStatus: text('payment_status').notNull().default('pending'), // pending | paid | failed | refunded
@@ -341,7 +341,7 @@ export const notifications = pgTable('notifications', {
 
 export const platformSettings = pgTable('platform_settings', {
   id: serial('id').primaryKey(),
-  platformName: text('platform_name').notNull().default('Foodora BD'),
+  platformName: text('platform_name').notNull().default('Foodron BD'),
   defaultCommissionPct: numeric('default_commission_pct', { precision: 5, scale: 2 })
     .notNull()
     .default('15.00'),

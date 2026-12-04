@@ -219,10 +219,10 @@ async function resolveEffectiveConfig(): Promise<ResolvedEmailConfig> {
     const smtpUser = (stored.smtpUser || '').trim();
     const defaultFrom =
       stored.provider === 'resend'
-        ? 'Foodora BD <onboarding@resend.dev>'
+        ? 'Foodron BD <onboarding@resend.dev>'
         : smtpUser
-        ? `Foodora BD <${smtpUser}>`
-        : 'Foodora BD <orders@foodora.bd>';
+        ? `Foodron BD <${smtpUser}>`
+        : 'Foodron BD <orders@foodronbd.com>';
     const fromAddress = (stored.fromAddress || defaultFrom).trim();
 
     if (
@@ -263,7 +263,7 @@ async function resolveEffectiveConfig(): Promise<ResolvedEmailConfig> {
       smtpSecure: envSmtpSecure,
       smtpUser: envSmtpUser,
       smtpPass: envSmtpPass,
-      fromAddress: (process.env.SMTP_FROM || `Foodora BD <${envSmtpUser}>`).trim(),
+      fromAddress: (process.env.SMTP_FROM || `Foodron BD <${envSmtpUser}>`).trim(),
       resendKey: envResendKey,
       source: 'env',
     };
@@ -277,7 +277,7 @@ async function resolveEffectiveConfig(): Promise<ResolvedEmailConfig> {
       smtpSecure: false,
       smtpUser: '',
       smtpPass: '',
-      fromAddress: (process.env.RESEND_FROM_EMAIL || 'Foodora BD <onboarding@resend.dev>').trim(),
+      fromAddress: (process.env.RESEND_FROM_EMAIL || 'Foodron BD <onboarding@resend.dev>').trim(),
       resendKey: envResendKey,
       source: 'env',
     };
@@ -290,7 +290,7 @@ async function resolveEffectiveConfig(): Promise<ResolvedEmailConfig> {
     smtpSecure: stored?.smtpSecure ?? true,
     smtpUser: stored?.smtpUser || '',
     smtpPass: '',
-    fromAddress: stored?.fromAddress || 'Foodora BD <orders@foodora.bd>',
+    fromAddress: stored?.fromAddress || 'Foodron BD <orders@foodronbd.com>',
     resendKey: '',
     source: 'none',
   };
@@ -319,7 +319,7 @@ export async function getEmailTransportStatus(): Promise<EmailTransportStatus> {
   return {
     configured: false,
     provider: 'in_app_email_log',
-    fromAddress: 'Foodora BD <orders@foodora.bd>',
+    fromAddress: 'Foodron BD <orders@foodronbd.com>',
     source: 'none',
   };
 }
@@ -341,7 +341,7 @@ export async function getAdminEmailSettingsView(): Promise<AdminEmailSettingsVie
     smtpPort: stored?.smtpPort || effective.smtpPort || 465,
     smtpSecure: stored ? Boolean(stored.smtpSecure) : Boolean(effective.smtpSecure),
     smtpUser: stored?.smtpUser || effective.smtpUser || '',
-    fromAddress: stored?.fromAddress || effective.fromAddress || 'Foodora BD <orders@foodora.bd>',
+    fromAddress: stored?.fromAddress || effective.fromAddress || 'Foodron BD <orders@foodronbd.com>',
     notifyEmail:
       stored?.notifyEmail ||
       (process.env.ORDER_ALERT_NOTIFY_EMAIL || '').trim() ||
@@ -391,9 +391,9 @@ export async function saveAdminEmailSettings(input: {
   const fromAddress =
     provider === 'resend'
       ? !rawFromAddress || rawFromAddress.toLowerCase().includes('@foodora.bd')
-        ? 'Foodora BD <onboarding@resend.dev>'
+        ? 'Foodron BD <onboarding@resend.dev>'
         : rawFromAddress
-      : rawFromAddress || (smtpUser ? `Foodora BD <${smtpUser}>` : 'Foodora BD <orders@foodora.bd>');
+      : rawFromAddress || (smtpUser ? `Foodron BD <${smtpUser}>` : 'Foodron BD <orders@foodronbd.com>');
   const notifyEmail = (
     input.notifyEmail !== undefined
       ? input.notifyEmail
@@ -472,7 +472,7 @@ export async function verifyEmailTransportConnection(): Promise<{
           message:
             verifiedDomains.length > 0
               ? `Resend API key verified (${verifiedDomains.join(', ')}).`
-              : 'Resend API key verified (using Foodora BD <onboarding@resend.dev> sender).',
+              : 'Resend API key verified (using Foodron BD <onboarding@resend.dev> sender).',
         };
       }
       const errBody = await checkRes.text().catch(() => '');
@@ -829,7 +829,7 @@ export async function sendTransactionalEmail(params: {
           pass: cfg.smtpPass,
         });
         await transporter.sendMail({
-          from: cfg.fromAddress || `Foodora BD <${cfg.smtpUser}>`,
+          from: cfg.fromAddress || `Foodron BD <${cfg.smtpUser}>`,
           to: emailLower,
           subject: params.subject,
           text: params.text,
@@ -865,7 +865,7 @@ export async function sendTransactionalEmail(params: {
   }
 
   if (cfg.resendKey) {
-    const primaryFrom = cfg.fromAddress || 'Foodora BD <onboarding@resend.dev>';
+    const primaryFrom = cfg.fromAddress || 'Foodron BD <onboarding@resend.dev>';
     const resendAttachments =
       prepared.attachments.length > 0
         ? prepared.attachments.map((att) => ({
@@ -897,7 +897,7 @@ export async function sendTransactionalEmail(params: {
       if (!mailRes.ok && mailRes.status === 403 && !primaryFrom.includes('resend.dev')) {
         const firstErr = await mailRes.text().catch(() => '');
         if (firstErr.toLowerCase().includes('domain is not verified')) {
-          mailRes = await sendViaResend('Foodora BD <onboarding@resend.dev>');
+          mailRes = await sendViaResend('Foodron BD <onboarding@resend.dev>');
         } else {
           return {
             ok: false,

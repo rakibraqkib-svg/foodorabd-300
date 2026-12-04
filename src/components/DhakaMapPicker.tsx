@@ -31,12 +31,15 @@ import {
 import { apiFetch } from '../lib/api';
 import { BANGLADESH_AREAS, DHAKA_AREAS } from '../lib/i18n';
 import {
+  classifyGoogleMapsErrorMessage,
   computeMapRouteTelemetry,
   DELIVERY_VEHICLE_MODES,
   formatCompactPinOfferTag,
   formatDirectionStepDistance,
   formatDurationEstimate,
   getDeliveryVehicleMeta,
+  hashMapKeyFingerprint,
+  isGoogleMapsCooldownActive,
   matchCanonicalAreaFromHints,
   normalizeDeliveryVehicleMode,
   resolveMapPinAppearance,
@@ -50,6 +53,7 @@ import {
 import type { Lang } from '../types/marketplace';
 
 const GMP_BLOCK_KEY = 'foodora_gmp_quota_blocked_until';
+const GMP_BLOCK_KEY_HASH = 'foodora_gmp_quota_key_hash';
 const MAP_PREF_KEY = 'foodora_preferred_map_mode';
 const GOOGLE_MAP_LIBRARIES = ['places', 'marker', 'routes'];
 const FIT_BOUNDS_PADDING = { top: 82, right: 48, bottom: 52, left: 48 };
@@ -91,27 +95,73 @@ function formatEditableZoneDisplay(
   return editableZoneCode;
 }
 
-function isGoogleMapsBlockedInSession(): boolean {
+function isGoogleMapsBlockedInSession(apiKey?: string): boolean {
   if (typeof window === 'undefined') return false;
-  if ((window as unknown as { __foodoraGmpBlocked?: boolean }).__foodoraGmpBlocked) {
-    return true;
-  }
+  const currentKeyHash = hashMapKeyFingerprint(apiKey || '');
   try {
-    const until = Number(sessionStorage.getItem(GMP_BLOCK_KEY) || '0');
-    return Number.isFinite(until) && until > Date.now();
+    const storedHash =
+      localStorage.getItem(GMP_BLOCK_KEY_HASH) ||
+      sessionStorage.getItem(GMP_BLOCK_KEY_HASH) ||
+      '';
+    if (storedHash && currentKeyHash && storedHash !== currentKeyHash) {
+      // Key changed (e.g., upgraded to billed Cloud key) — clear stale cooldown immediately
+      setGoogleMapsBlockedInSession(false);
+      return false;
+    }
+    if ((window as unknown as { __foodoraGmpBlocked?: boolean }).__foodoraGmpBlocked) {
+      return true;
+    }
+    const sessionUntil = sessionStorage.getItem(GMP_BLOCK_KEY);
+    const localUntil = localStorage.getItem(GMP_BLOCK_KEY);
+    return (
+      isGoogleMapsCooldownActive({
+        blockedUntil: sessionUntil,
+        storedKeyHash: storedHash,
+        currentKeyHash,
+      }) ||
+      isGoogleMapsCooldownActive({
+        blockedUntil: localUntil,
+        storedKeyHash: storedHash,
+        currentKeyHash,
+      })
+    );
   } catch {
-    return false;
+    return Boolean((window as unknown as { __foodoraGmpBlocked?: boolean }).__foodoraGmpBlocked);
   }
 }
 
-function setGoogleMapsBlockedInSession(blocked: boolean) {
+function setGoogleMapsBlockedInSession(
+  blocked: boolean,
+  kind: 'quota' | 'auth' = 'auth',
+  apiKey?: string
+) {
   if (typeof window === 'undefined') return;
-  (window as unknown as { __foodoraGmpBlocked?: boolean }).__foodoraGmpBlocked = blocked;
+  const win = window as unknown as {
+    __foodoraGmpBlocked?: boolean;
+    __foodoraGmpBlockKind?: 'quota' | 'auth';
+  };
+  win.__foodoraGmpBlocked = blocked;
+  if (blocked) {
+    win.__foodoraGmpBlockKind = kind;
+  } else {
+    delete win.__foodoraGmpBlockKind;
+  }
   try {
     if (blocked) {
-      sessionStorage.setItem(GMP_BLOCK_KEY, String(Date.now() + 30 * 60 * 1000));
+      const ttl = kind === 'quota' ? 12 * 60 * 60 * 1000 : 30 * 60 * 1000;
+      const until = String(Date.now() + ttl);
+      const keyHash = hashMapKeyFingerprint(apiKey || '');
+      sessionStorage.setItem(GMP_BLOCK_KEY, until);
+      if (keyHash) sessionStorage.setItem(GMP_BLOCK_KEY_HASH, keyHash);
+      if (kind === 'quota') {
+        localStorage.setItem(GMP_BLOCK_KEY, until);
+        if (keyHash) localStorage.setItem(GMP_BLOCK_KEY_HASH, keyHash);
+      }
     } else {
       sessionStorage.removeItem(GMP_BLOCK_KEY);
+      sessionStorage.removeItem(GMP_BLOCK_KEY_HASH);
+      localStorage.removeItem(GMP_BLOCK_KEY);
+      localStorage.removeItem(GMP_BLOCK_KEY_HASH);
     }
   } catch {
     // ignore
@@ -775,6 +825,22 @@ function RouteOverlay({
       const drivingMatch =
         vehicleMeta.googleTravelMode === 'DRIVING';
 
+      const handleRouteErrorAndCheckQuota = (err: unknown): boolean => {
+        const msg =
+          err instanceof Error
+            ? `${err.message} ${err.stack || ''}`
+            : String((err as { message?: string; status?: string })?.message || err || '');
+        const kind = classifyGoogleMapsErrorMessage(msg);
+        if (kind) {
+          window.dispatchEvent(
+            new CustomEvent(kind === 'quota' ? 'gmp-quota-exceeded' : 'gm_authFailure')
+          );
+          if (!cancelled) applyOsrmFallback();
+          return true;
+        }
+        return false;
+      };
+
       return RouteCls.computeRoutes(fullRequest)
         .then(({ routes }) => {
           if (cancelled) return;
@@ -784,8 +850,9 @@ function RouteOverlay({
             applyOsrmFallback();
           }
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           if (cancelled) return;
+          if (handleRouteErrorAndCheckQuota(err)) return;
           RouteCls.computeRoutes({
             origin: { lat: originLat, lng: originLng },
             destination: { lat: destLat, lng: destLng },
@@ -801,8 +868,10 @@ function RouteOverlay({
                 applyOsrmFallback();
               }
             })
-            .catch(() => {
-              if (!cancelled) applyOsrmFallback();
+            .catch((err2: unknown) => {
+              if (cancelled) return;
+              if (handleRouteErrorAndCheckQuota(err2)) return;
+              applyOsrmFallback();
             });
         });
     };
@@ -822,8 +891,21 @@ function RouteOverlay({
             void requestTrafficDrivingRoute();
           }
         })
-        .catch(() => {
-          if (!cancelled) void requestTrafficDrivingRoute();
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          const msg =
+            err instanceof Error
+              ? `${err.message} ${err.stack || ''}`
+              : String((err as { message?: string })?.message || err || '');
+          const kind = classifyGoogleMapsErrorMessage(msg);
+          if (kind) {
+            window.dispatchEvent(
+              new CustomEvent(kind === 'quota' ? 'gmp-quota-exceeded' : 'gm_authFailure')
+            );
+            applyOsrmFallback();
+            return;
+          }
+          void requestTrafficDrivingRoute();
         });
     } else {
       void requestTrafficDrivingRoute();
@@ -2746,7 +2828,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
 
   const [useFallback, setUseFallback] = useState<boolean>(() => {
     if (!effectiveApiKey) return true;
-    if (isGoogleMapsBlockedInSession()) return true;
+    if (isGoogleMapsBlockedInSession(effectiveApiKey)) return true;
     return getPreferredMapMode() === 'osm';
   });
   const [activeMethod, setActiveMethod] = useState<'gps' | 'google_maps' | 'wifi' | 'cell_tower' | 'pin'>('google_maps');
@@ -2838,12 +2920,12 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
   };
 
   useEffect(() => {
-    if (!effectiveApiKey || isGoogleMapsBlockedInSession()) {
+    if (!effectiveApiKey || isGoogleMapsBlockedInSession(effectiveApiKey)) {
       setUseFallback(true);
       return;
     }
     const handleAuthFailure = () => {
-      setGoogleMapsBlockedInSession(true);
+      setGoogleMapsBlockedInSession(true, 'auth', effectiveApiKey);
       setUseFallback(true);
       setPositioningNote(
         props.lang === 'bn'
@@ -2854,7 +2936,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
     window.addEventListener('gm_authFailure', handleAuthFailure);
 
     const handleQuotaExceeded = () => {
-      setGoogleMapsBlockedInSession(true);
+      setGoogleMapsBlockedInSession(true, 'quota', effectiveApiKey);
       setUseFallback(true);
       setPositioningNote(
         props.lang === 'bn'
@@ -2976,7 +3058,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
   };
 
   const handleMapsCrashOrAuthFailure = () => {
-    setGoogleMapsBlockedInSession(true);
+    setGoogleMapsBlockedInSession(true, 'auth', effectiveApiKey);
     setPreferredMapMode('osm');
     setUseFallback(true);
     setPositioningNote(

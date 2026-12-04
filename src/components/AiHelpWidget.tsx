@@ -136,7 +136,7 @@ function AiHelpWidgetInner({
   accentColor = '#E21B70',
   messengerUrl,
   whatsappNumber,
-  supportEmail = 'support@foodorabd.com',
+  supportEmail = 'support@foodronbd.com',
 }: AiHelpWidgetProps) {
   const [open, setOpen] = useState(false);
   const [langPref, setLangPref] = useState<AiHelpLangPreference>('auto');
@@ -156,8 +156,8 @@ function AiHelpWidgetInner({
   const whatsappPrefill = useMemo(() => {
     const orderPart = activeOrderNumber ? ` (Order: ${activeOrderNumber})` : '';
     return uiLang === 'bn'
-      ? `আসসালামু আলাইকুম, Foodora BD সাপোর্টে যোগাযোগ করছি${orderPart}। এলাকা: ${area}`
-      : `Hello Foodora BD Support${orderPart}, I need help from ${area}.`;
+      ? `আসসালামু আলাইকুম, Foodron BD সাপোর্টে যোগাযোগ করছি${orderPart}। এলাকা: ${area}`
+      : `Hello Foodron BD Support${orderPart}, I need help from ${area}.`;
   }, [activeOrderNumber, area, uiLang]);
 
   const resolvedWhatsappUrl = useMemo(
@@ -268,8 +268,8 @@ function AiHelpWidgetInner({
       if (!safeReply) {
         throw new Error(
           uiLang === 'bn'
-            ? 'এই AI মডেলটি খালি উত্তর দিয়েছে। Foodora Own AI বা Pollinations Free AI ব্যবহার করে দেখুন।'
-            : 'That AI model returned an empty response. Switch to Foodora Own AI or Pollinations Free AI.'
+            ? 'এই AI মডেলটি খালি উত্তর দিয়েছে। Foodron Own AI বা Pollinations Free AI ব্যবহার করে দেখুন।'
+            : 'That AI model returned an empty response. Switch to Foodron Own AI or Pollinations Free AI.'
         );
       }
 
@@ -296,7 +296,7 @@ function AiHelpWidgetInner({
           err,
           uiLang === 'bn'
             ? 'AI সহায়তা পাওয়া যায়নি। নিচের ফ্রি AI বা Messenger/WhatsApp ব্যবহার করুন।'
-            : 'Could not reach that AI engine. Try Foodora Own AI, Pollinations Free AI, or Messenger/WhatsApp support.'
+            : 'Could not reach that AI engine. Try Foodron Own AI, Pollinations Free AI, or Messenger/WhatsApp support.'
         )
       );
     } finally {
@@ -346,7 +346,7 @@ function AiHelpWidgetInner({
         >
           <section
             data-testid="ai-help-panel"
-            aria-label="Foodora BD Website Live Chat and Support"
+            aria-label="Foodron BD Website Live Chat and Support"
             onClick={(e) => e.stopPropagation()}
             className="bg-white w-full sm:w-[430px] max-h-[86vh] sm:max-h-[650px] rounded-2xl border border-neutral-200 shadow-2xl flex flex-col overflow-hidden"
           >
@@ -361,7 +361,7 @@ function AiHelpWidgetInner({
                 </span>
                 <div className="min-w-0">
                   <h3 className="text-sm font-bold leading-tight truncate">
-                    {displayBn ? 'Foodora লাইভ চ্যাট ও AI সাপোর্ট' : 'Foodora Live Chat & AI Support'}
+                    {displayBn ? 'Foodron লাইভ চ্যাট ও AI সাপোর্ট' : 'Foodron Live Chat & AI Support'}
                   </h3>
                   <p className="text-[11px] text-white/85 truncate">
                     {activeProviderObj
@@ -593,7 +593,7 @@ function AiHelpWidgetInner({
                 <div className="flex justify-start">
                   <div className="px-4 py-3 rounded-2xl rounded-bl-sm bg-white border border-neutral-200 text-xs text-neutral-500 inline-flex items-center gap-2 shadow-2xs">
                     <span className="font-semibold text-[#E21B70]">
-                      {displayBn ? 'Foodora AI উত্তর লিখছে' : 'Foodora AI is thinking'}
+                      {displayBn ? 'Foodron AI উত্তর লিখছে' : 'Foodron AI is thinking'}
                     </span>
                     <div className="flex items-center gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#E21B70] animate-bounce [animation-delay:-0.3s]" />
@@ -625,7 +625,7 @@ function AiHelpWidgetInner({
                       }}
                       className="px-2.5 py-1 rounded-lg bg-[#E21B70] text-white text-[11px] font-bold hover:opacity-95"
                     >
-                      {displayBn ? 'Foodora Own AI দিয়ে উত্তর পান' : 'Use Foodora Own AI'}
+                      {displayBn ? 'Foodron Own AI দিয়ে উত্তর পান' : 'Use Foodron Own AI'}
                     </button>
                     {providers.some((p) => p.code === 'pollinations') && (
                       <button

@@ -1152,7 +1152,7 @@ export function CartCheckoutDrawer({
                 <div className="grid grid-cols-3 gap-2">
                   {[
                     { code: 'pathao_food' as const, label: 'Pathao Food', icon: Truck },
-                    { code: 'foodora_express' as const, label: 'Foodora Rider', icon: Bike },
+                    { code: 'foodora_express' as const, label: 'Foodron Rider', icon: Bike },
                     { code: 'steadfast' as const, label: 'Steadfast BD', icon: Truck },
                     { code: 'redx' as const, label: 'RedX BD', icon: Truck },
                     { code: 'paperfly' as const, label: 'Paperfly BD', icon: Truck },

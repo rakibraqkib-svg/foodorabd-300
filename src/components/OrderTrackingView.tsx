@@ -770,7 +770,7 @@ export function OrderTrackingView({
                     : nearestRider
                     ? lang === 'bn'
                       ? `নিকটতম রাইডার (${nearestRider.zone}) কিচেন থেকে ${typeof nearestRider.distanceToRestaurantKm === 'number' ? nearestRider.distanceToRestaurantKm.toFixed(1) : '1.0'} কিমি দূরে প্রস্তুত`
-                      : `Nearest Foodora rider (${nearestRider.fullName}) is ${typeof nearestRider.distanceToRestaurantKm === 'number' ? nearestRider.distanceToRestaurantKm.toFixed(1) : '1.0'} km from kitchen in ${nearestRider.zone}`
+                      : `Nearest Foodron rider (${nearestRider.fullName}) is ${typeof nearestRider.distanceToRestaurantKm === 'number' ? nearestRider.distanceToRestaurantKm.toFixed(1) : '1.0'} km from kitchen in ${nearestRider.zone}`
                     : lang === 'bn'
                     ? `${order.restaurantName} (${restaurant?.area || order.deliveryArea}) থেকে ডেলিভারি প্রস্তুত হচ্ছে`
                     : `Preparing at ${order.restaurantName} (${restaurant?.area || order.deliveryArea}) · ${order.deliveryProvider}`}

@@ -1687,8 +1687,8 @@ export function buildOrderTrackingEmailPayload(input: {
     delivered: {
       en: 'Order Delivered — Enjoy Your Meal!',
       bn: 'ডেলিভারি সম্পন্ন হয়েছে — খাবার উপভোগ করুন!',
-      subEn: 'Thank you for ordering with Foodora BD. Keep this invoice for your records.',
-      subBn: 'ফুডোরা বিডি-তে অর্ডার করার জন্য ধন্যবাদ! অনুগ্রহ করে অ্যাপে রিভিউ দিন।',
+      subEn: 'Thank you for ordering with Foodron BD. Keep this invoice for your records.',
+      subBn: 'ফুডরন বিডি-তে অর্ডার করার জন্য ধন্যবাদ! অনুগ্রহ করে অ্যাপে রিভিউ দিন।',
       accent: '#059669',
       step: 5,
     },
@@ -1704,12 +1704,12 @@ export function buildOrderTrackingEmailPayload(input: {
   const info = statusDisplayMap[input.status] || {
     en: `Order Status: ${niceStatus}`,
     bn: `অর্ডার আপডেট: ${niceStatus}`,
-    subEn: 'Here is the latest update on your Foodora BD order.',
+    subEn: 'Here is the latest update on your Foodron BD order.',
     subBn: 'আপনার অর্ডারের সর্বশেষ অবস্থা নিচে দেওয়া হলো।',
     accent: '#E21B70',
     step: 1,
   };
-  const subject = `Foodora BD · ${info.en} (${input.orderNumber} / ${invoiceNumber})`;
+  const subject = `Foodron BD · ${info.en} (${input.orderNumber} / ${invoiceNumber})`;
   const riderLine = input.riderName
     ? `<p style="margin:4px 0;"><strong>Assigned Rider:</strong> ${escapeXml(input.riderName)}${
         input.riderPhone ? ` (${escapeXml(input.riderPhone)})` : ''
@@ -1870,7 +1870,7 @@ export function buildOrderTrackingEmailPayload(input: {
   <body style="font-family:Arial,sans-serif;background:#f7f7f7;padding:24px;color:#2E3138;">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb;">
       <div style="background:${info.accent};padding:14px 24px;color:#ffffff;">
-        <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;opacity:0.92;">Foodora BD · Order Invoice &amp; Live Tracking</p>
+        <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;opacity:0.92;">Foodron BD · Order Invoice &amp; Live Tracking</p>
         <h2 style="margin:4px 0 2px;font-size:20px;color:#ffffff;">${escapeXml(info.en)}</h2>
         <p style="margin:0;font-size:13px;font-weight:bold;opacity:0.95;">${escapeXml(info.bn)}</p>
       </div>
@@ -1897,7 +1897,7 @@ export function buildOrderTrackingEmailPayload(input: {
         </div>
         <a href="${escapeXml(trackingUrl)}" style="display:inline-block;background:#E21B70;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px;font-size:14px;">Track Order &amp; Rider Live · লাইভ ট্র্যাক করুন</a>
         <p style="margin:16px 0 0;font-size:12px;color:#6b7280;word-break:break-all;">Direct tracking link: ${escapeXml(trackingUrl)}</p>
-        <p style="margin:14px 0 0;padding-top:12px;border-top:1px solid #F3F4F6;font-size:11px;color:#9CA3AF;">Foodora BD Customer Order Updates · Automatic notification email for every order stage.</p>
+        <p style="margin:14px 0 0;padding-top:12px;border-top:1px solid #F3F4F6;font-size:11px;color:#9CA3AF;">Foodron BD Customer Order Updates · Automatic notification email for every order stage.</p>
       </div>
     </div>
   </body>
@@ -1919,7 +1919,7 @@ export function buildOrderTrackingEmailPayload(input: {
     ? `\nOnline Food Payment: BDT ${onlineFoodPart}\nCash to Rider (Delivery Charge): BDT ${cashRiderPart}`
     : '';
 
-  const text = `Foodora BD — Invoice ${invoiceNumber} | Order ${input.orderNumber} (${info.en} / ${info.bn})
+  const text = `Foodron BD — Invoice ${invoiceNumber} | Order ${input.orderNumber} (${info.en} / ${info.bn})
 ${info.subEn}
 ${info.subBn}
 Restaurant: ${input.restaurantName}
@@ -1980,7 +1980,7 @@ export function getOrderEmailTemplatePreview(
         ? 'Handed to customer at reception desk.'
         : status === 'cancelled'
         ? 'Cancelled per customer support request.'
-        : 'Live order update notification from Foodora BD.',
+        : 'Live order update notification from Foodron BD.',
     riderName:
       status === 'rider_assigned' || status === 'on_the_way' || status === 'delivered'
         ? 'Ariful Islam'
@@ -2291,7 +2291,7 @@ export function buildAiHelpSystemInstruction(params: {
   const uiIsBn = params.uiLang === 'bn';
   const langRule =
     pref === 'bn'
-      ? 'Always respond strictly in clear, natural, everyday Bengali (বাংলা script). Even if the question contains English words or Banglish, write your entire explanation in natural Bangla (keep brand names/codes like Foodora BD, FOODORA50, bKash, Nagad as needed).'
+      ? 'Always respond strictly in clear, natural, everyday Bengali (বাংলা script). Even if the question contains English words or Banglish, write your entire explanation in natural Bangla (keep brand names/codes like Foodron BD, FOODORA50, bKash, Nagad as needed).'
       : pref === 'en'
       ? 'Always respond strictly in clear, helpful English.'
       : uiIsBn
@@ -2307,7 +2307,7 @@ export function buildAiHelpSystemInstruction(params: {
     .join(' ');
 
   return [
-    'You are the official Foodora BD AI Help Assistant for Bangladesh’s multi-vendor food delivery marketplace.',
+    'You are the official Foodron BD AI Help Assistant for Bangladesh’s multi-vendor food delivery marketplace.',
     langRule,
     'Keep answers concise, practical, and easy to scan (2-5 short sentences or bullet steps). Never invent order IDs, prices, or live GPS coordinates.',
     'Platform knowledge:',
@@ -2475,8 +2475,8 @@ export function buildMerchantOrderAlertEmailPayload(input: {
     ? `নতুন অর্ডার এসেছে: ${input.orderNumber}`
     : `অর্ডার স্ট্যাটাস আপডেট: ${niceStatus}`;
   const subject = isNew
-    ? `🔔 Foodora BD New Order Alert ${input.orderNumber} (৳${input.totalAmount}) — ${input.restaurantName}`
-    : `📦 Foodora BD Order Update ${input.orderNumber} — ${niceStatus}`;
+    ? `🔔 Foodron BD New Order Alert ${input.orderNumber} (৳${input.totalAmount}) — ${input.restaurantName}`
+    : `📦 Foodron BD Order Update ${input.orderNumber} — ${niceStatus}`;
 
   const itemsList = Array.isArray(input.items) ? input.items : [];
   const itemsHtml =
@@ -2508,7 +2508,7 @@ export function buildMerchantOrderAlertEmailPayload(input: {
 <html>
   <body style="font-family:Arial,sans-serif;background:#f7f7f7;padding:24px;color:#2E3138;">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;padding:24px;border:1px solid #e5e7eb;">
-      <p style="margin:0 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;color:#E21B70;">Foodora BD · Store &amp; Admin Live Order Alert</p>
+      <p style="margin:0 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;color:#E21B70;">Foodron BD · Store &amp; Admin Live Order Alert</p>
       <h2 style="margin:0 0 4px;color:#2E3138;font-size:20px;">${escapeXml(headlineEn)}</h2>
       <p style="margin:0 0 12px;font-size:13px;color:#E21B70;font-weight:bold;">${escapeXml(headlineBn)}</p>
       <div style="background:#FFF0F6;border:1px solid #FBCFE8;border-radius:12px;padding:14px;font-size:13px;margin-bottom:16px;">
@@ -3039,9 +3039,9 @@ export const DEFAULT_AI_PROVIDERS: Array<{
 }> = [
   {
     code: 'foodora',
-    name: 'Foodora Own AI',
+    name: 'Foodron Own AI',
     providerType: 'foodora',
-    model: 'foodora-bd-assistant',
+    model: 'foodron-bd-assistant',
     apiBaseUrl: '',
     isActive: true,
     isDefault: true,
@@ -3430,8 +3430,8 @@ export function toAdminAiProviderView(
     apiKeyPreview:
       pub.providerType === 'foodora'
         ? flags.hasGeminiKey
-          ? 'Foodora Own AI + Gemini'
-          : 'Built-in Foodora AI Ready'
+          ? 'Foodron Own AI + Gemini'
+          : 'Built-in Foodron AI Ready'
         : pub.providerType === 'pollinations'
         ? 'Free Keyless AI Ready'
         : pub.providerType === 'gemini'
@@ -3716,8 +3716,8 @@ export function generateFoodoraOwnAiReply(params: {
 
   if (/(messenger|whatsapp|support|contact|helpline|hotline|মেসেঞ্জার|হোয়াটসঅ্যাপ|সাপোর্ট|যোগাযোগ)/i.test(q)) {
     return bn
-      ? 'Foodora BD সাপোর্টের জন্য এই চ্যাট উইন্ডোর উপরের **Messenger** অথবা **WhatsApp** বাটনে ক্লিক করে সরাসরি আমাদের সাথে কথা বলতে পারেন, অথবা এই **Website Live Chat**-এই আপনার প্রশ্ন লিখুন।'
-      : 'You can reach Foodora BD Support directly via the **Messenger** or **WhatsApp** buttons at the top of this chat (or in the website footer), or keep chatting right here in **Website Live Chat**!';
+      ? 'Foodron BD সাপোর্টের জন্য এই চ্যাট উইন্ডোর উপরের **Messenger** অথবা **WhatsApp** বাটনে ক্লিক করে সরাসরি আমাদের সাথে কথা বলতে পারেন, অথবা এই **Website Live Chat**-এই আপনার প্রশ্ন লিখুন।'
+      : 'You can reach Foodron BD Support directly via the **Messenger** or **WhatsApp** buttons at the top of this chat (or in the website footer), or keep chatting right here in **Website Live Chat**!';
   }
 
   if (/(unavailable|closed|bandho|bondho|অর্ডার নেওয়া|বন্ধ|available|store open)/i.test(q)) {
@@ -3734,8 +3734,8 @@ export function generateFoodoraOwnAiReply(params: {
 
   if (/(pay|bkash|nagad|ssl|cod|cash|promo|coupon|discount|পেমেন্ট|বিকাশ|নগদ|ক্যাশ|প্রোমো)/i.test(q)) {
     return bn
-      ? 'Foodora BD-তে bKash, Nagad, SSLCommerz এবং Cash on Delivery (COD) সব মাধ্যমই চালু আছে। চেকআউটে FOODORA50 প্রোমো কোড ব্যবহার করলে নির্দিষ্ট শর্তে ডিসকাউন্ট পাওয়া যায়। পেমেন্ট মেথড ও API গেটওয়ে সুপার অ্যাডমিনের Backend Control থেকেও কনফিগার করা যায়।'
-      : 'Foodora BD supports bKash, Nagad, SSLCommerz, and Cash on Delivery (COD). You can apply promo codes like FOODORA50 at checkout, and Super Admins can manage live/sandbox gateways under Backend Control.';
+      ? 'Foodron BD-তে bKash, Nagad, SSLCommerz এবং Cash on Delivery (COD) সব মাধ্যমই চালু আছে। চেকআউটে FOODORA50 প্রোমো কোড ব্যবহার করলে নির্দিষ্ট শর্তে ডিসকাউন্ট পাওয়া যায়। পেমেন্ট মেথড ও API গেটওয়ে সুপার অ্যাডমিনের Backend Control থেকেও কনফিগার করা যায়।'
+      : 'Foodron BD supports bKash, Nagad, SSLCommerz, and Cash on Delivery (COD). You can apply promo codes like FOODORA50 at checkout, and Super Admins can manage live/sandbox gateways under Backend Control.';
   }
 
   if (/(track|rider|eta|gps|ট্র্যাক|রাইডার|অর্ডার.*(কোথায়|kothay|status)|(কোথায়|kothay).*(order|rider|ডেলিভারি))/i.test(q)) {
@@ -3758,8 +3758,8 @@ export function generateFoodoraOwnAiReply(params: {
   }
 
   return bn
-    ? `আমি Foodora BD-এর নিজস্ব AI সহায়ক।${openNames ? ` এখন সক্রিয় কিছু রেস্টুরেন্ট: ${openNames}।` : ''} অর্ডার করা, রাইডার লাইভ ট্র্যাকিং, শাখা যোগ করা, bKash/COD পেমেন্ট কিংবা Messenger / WhatsApp সাপোর্ট সম্পর্কে যেকোনো প্রশ্ন করতে পারেন।`
-    : `I am Foodora BD's built-in AI assistant.${openNames ? ` Currently open stores include: ${openNames}.` : ''} Ask me anything about ordering food, live rider tracking, branch setup, payments, or Messenger/WhatsApp support.`;
+    ? `আমি Foodron BD-এর নিজস্ব AI সহায়ক।${openNames ? ` এখন সক্রিয় কিছু রেস্টুরেন্ট: ${openNames}।` : ''} অর্ডার করা, রাইডার লাইভ ট্র্যাকিং, শাখা যোগ করা, bKash/COD পেমেন্ট কিংবা Messenger / WhatsApp সাপোর্ট সম্পর্কে যেকোনো প্রশ্ন করতে পারেন।`
+    : `I am Foodron BD's built-in AI assistant.${openNames ? ` Currently open stores include: ${openNames}.` : ''} Ask me anything about ordering food, live rider tracking, branch setup, payments, or Messenger/WhatsApp support.`;
 }
 
 export function validateRiderJobPayload(input: {
@@ -4296,7 +4296,7 @@ export function buildBranchRestaurantNames(
       .split(/\s+[—–-]\s+/)[0]
       .trim();
 
-  const baseEn = stripBranchSuffix(primaryName) || 'Foodora Partner';
+  const baseEn = stripBranchSuffix(primaryName) || 'Foodron Partner';
   const baseBn = stripBranchSuffix(primaryNameBn) || baseEn;
   const cleanBranchEn = String(branchLabel || '').trim();
   const cleanBranchBn = String(branchLabelBn || '').trim() || cleanBranchEn;
@@ -4339,8 +4339,8 @@ export const BANGLADESH_DELIVERY_SERVICES: BangladeshDeliveryServiceMeta[] = [
   },
   {
     code: 'foodora_express',
-    nameEn: 'Foodora Express Rider',
-    nameBn: 'ফুডোরা এক্সপ্রেস রাইডার',
+    nameEn: 'Foodron Express Rider',
+    nameBn: 'ফুডরন এক্সপ্রেস রাইডার',
     mode: 'platform',
     minBaseFee: 35,
     etaOffsetMin: 0,
@@ -5133,7 +5133,7 @@ export const DEFAULT_DELIVERY_FINANCIAL_CONFIG: DeliveryFinancialConfig = {
   },
   riderEarningRule: {
     mode: 'percentage',
-    value: 75, // ৳45 on ৳60 delivery charge; ৳15 Foodora platform commission
+    value: 75, // ৳45 on ৳60 delivery charge; ৳15 Foodron platform commission
   },
   settlementRules: {
     maxOutstandingLimit: 500,
@@ -5141,7 +5141,7 @@ export const DEFAULT_DELIVERY_FINANCIAL_CONFIG: DeliveryFinancialConfig = {
     requireCashConfirmation: true,
     settlementCycleLabel: 'Daily / When Outstanding Reaches Cap',
     settlementInstructions:
-      'Collect the delivery charge directly in cash from customers on delivery. Settle Foodora commission balance via Cash / bKash / Nagad to Admin when due. No automated payout for rider-collected cash.',
+      'Collect the delivery charge directly in cash from customers on delivery. Settle Foodron commission balance via Cash / bKash / Nagad to Admin when due. No automated payout for rider-collected cash.',
   },
 };
 
@@ -5790,7 +5790,7 @@ export function canRiderAcceptOrders(input: {
       allowed: false,
       reason:
         status === 'suspended'
-          ? 'Your rider account is currently suspended. Contact Foodora Admin.'
+          ? 'Your rider account is currently suspended. Contact Foodron Admin.'
           : 'Your rider application is pending Admin approval for your Dhaka zone.',
     };
   }
@@ -5799,7 +5799,7 @@ export function canRiderAcceptOrders(input: {
   if (rules.autoBlockDispatchAboveLimit && outstanding > rules.maxOutstandingLimit) {
     return {
       allowed: false,
-      reason: `Outstanding Foodora commission (৳${outstanding}) exceeds limit (৳${rules.maxOutstandingLimit}). Please settle commission with Admin to unlock new deliveries.`,
+      reason: `Outstanding Foodron commission (৳${outstanding}) exceeds limit (৳${rules.maxOutstandingLimit}). Please settle commission with Admin to unlock new deliveries.`,
     };
   }
   return { allowed: true };
@@ -7202,4 +7202,63 @@ export function resolveRestaurantSlugById<T extends { id: number; slug: string }
   if (!restaurantId || !Number.isFinite(restaurantId)) return null;
   const match = restaurants.find((r) => r.id === restaurantId);
   return match?.slug || null;
+}
+
+export type GoogleMapsErrorKind = 'quota' | 'auth';
+
+export function classifyGoogleMapsErrorMessage(message: string): GoogleMapsErrorKind | null {
+  const msg = String(message || '');
+  if (!msg) return null;
+
+  if (
+    /OverQuotaMapError|QuotaExceededError|OVER_QUERY_LIMIT|RESOURCE_EXHAUSTED|over-quota-map-error/i.test(
+      msg
+    ) ||
+    (/(?:maps\.googleapis|google\.maps|places|routes|computeRoutes|fetchAutocompleteSuggestions)/i.test(
+      msg
+    ) &&
+      /\b429\b|quota/i.test(msg))
+  ) {
+    return 'quota';
+  }
+
+  if (
+    /ApiNotActivatedMapError|InvalidKeyMapError|BillingNotEnabledMapError|ExpiredKeyMapError|DeletedApiProjectMapError|ApiProjectMapError|RefererNotAllowedMapError/i.test(
+      msg
+    )
+  ) {
+    return 'auth';
+  }
+
+  return null;
+}
+
+export function hashMapKeyFingerprint(apiKey: string): string {
+  const clean = String(apiKey || '').trim();
+  if (!clean) return '';
+  let hash = 2166136261;
+  for (let i = 0; i < clean.length; i += 1) {
+    hash ^= clean.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+export function isGoogleMapsCooldownActive(params: {
+  blockedUntil?: number | string | null;
+  storedKeyHash?: string | null;
+  currentKeyHash?: string | null;
+  now?: number;
+}): boolean {
+  const until = Number(params.blockedUntil || 0);
+  const now = typeof params.now === 'number' ? params.now : Date.now();
+  if (!Number.isFinite(until) || until <= now) {
+    return false;
+  }
+  const storedHash = String(params.storedKeyHash || '').trim();
+  const currentHash = String(params.currentKeyHash || '').trim();
+  if (storedHash && currentHash && storedHash !== currentHash) {
+    return false;
+  }
+  return true;
 }
