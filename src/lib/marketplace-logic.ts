@@ -7262,3 +7262,43 @@ export function isGoogleMapsCooldownActive(params: {
   }
   return true;
 }
+
+export function normalizeGoogleSiteVerificationToken(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+
+  // Support pasting full <meta name="google-site-verification" content="..." />
+  const metaContentMatch = trimmed.match(/content\s*=\s*["']([^"']+)["']/i);
+  if (metaContentMatch?.[1]) {
+    return metaContentMatch[1].replace(/["<>]/g, '').trim();
+  }
+
+  // Support pasting "google-site-verification: googleXXXX.html"
+  const fileLineMatch = trimmed.match(/google-site-verification:\s*(google[a-zA-Z0-9_-]+\.html)/i);
+  if (fileLineMatch?.[1]) {
+    return fileLineMatch[1].trim();
+  }
+
+  return trimmed.replace(/["<>]/g, '').trim();
+}
+
+export function injectGoogleSiteVerificationMeta(
+  html: string,
+  rawToken?: string | null
+): string {
+  const token = normalizeGoogleSiteVerificationToken(rawToken);
+  if (!token) return html;
+  // If user configured an HTML verification filename (googleXXXX.html), strip prefix/suffix only if not already a token?
+  // Note: for HTML-tag verification we inject whatever non-.html token is provided; if only filename is provided, skip meta injection unless it is a token.
+  const metaTag = `<meta name="google-site-verification" content="${token}" />`;
+  if (/name\s*=\s*["']google-site-verification["']/i.test(html)) {
+    return html.replace(
+      /<meta\b[^>]*name\s*=\s*["']google-site-verification["'][^>]*\/?>/i,
+      metaTag
+    );
+  }
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `  ${metaTag}\n  </head>`);
+  }
+  return html;
+}

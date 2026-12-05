@@ -5197,15 +5197,22 @@ export function AdminDashboard({
                     </label>
                     <input
                       value={storefrontForm.googleSiteVerification}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const contentMatch = raw.match(/content\s*=\s*["']([^"']+)["']/i);
                         setStorefrontForm({
                           ...storefrontForm,
-                          googleSiteVerification: e.target.value,
-                        })
-                      }
-                      placeholder="Paste content token from google-site-verification"
+                          googleSiteVerification: contentMatch?.[1]?.trim() || raw,
+                        });
+                      }}
+                      placeholder="Paste content token or full <meta name=&quot;google-site-verification&quot; ...> tag"
                       className="w-full px-3 py-2 border border-neutral-200 rounded-lg font-mono-nums"
                     />
+                    <p className="text-[10px] text-neutral-500 mt-1">
+                      {lang === 'bn'
+                        ? 'টোকেন বা পুরো <meta> ট্যাগ পেস্ট করে Save করুন। Vercel সাইটের ক্ষেত্রে লাইভ সাইটের Admin Panel বা Vercel Env (GOOGLE_SITE_VERIFICATION) ব্যবহার করুন।'
+                        : 'Paste the content token or full <meta> tag, then click Save Storefront Changes above.'}
+                    </p>
                   </div>
                   <div>
                     <label className="block font-semibold text-neutral-700 mb-1">Target Keywords</label>

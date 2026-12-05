@@ -3338,3 +3338,35 @@ test('classifyGoogleMapsErrorMessage and isGoogleMapsCooldownActive handle OverQ
     false
   );
 });
+
+test('normalizeGoogleSiteVerificationToken and injectGoogleSiteVerificationMeta support raw tokens and full meta snippets', async () => {
+  const {
+    normalizeGoogleSiteVerificationToken,
+    injectGoogleSiteVerificationMeta,
+  } = await import('./marketplace-logic');
+
+  assert.equal(normalizeGoogleSiteVerificationToken('  abc123XYZ  '), 'abc123XYZ');
+  assert.equal(
+    normalizeGoogleSiteVerificationToken(
+      '<meta name="google-site-verification" content="verify_token_9988" />'
+    ),
+    'verify_token_9988'
+  );
+  assert.equal(
+    normalizeGoogleSiteVerificationToken('google-site-verification: googleabcdef1234.html'),
+    'googleabcdef1234.html'
+  );
+
+  const baseHtml = '<html><head><title>Foodron BD</title></head><body></body></html>';
+  const injected = injectGoogleSiteVerificationMeta(
+    baseHtml,
+    '<meta name="google-site-verification" content="verify_token_9988" />'
+  );
+  assert.ok(injected.includes('<meta name="google-site-verification" content="verify_token_9988" />'));
+  assert.ok(injected.indexOf('google-site-verification') < injected.indexOf('</head>'));
+
+  // Updating an existing tag replaces content cleanly without duplicating
+  const updated = injectGoogleSiteVerificationMeta(injected, 'new_token_777');
+  assert.equal((updated.match(/google-site-verification/g) || []).length, 1);
+  assert.ok(updated.includes('content="new_token_777"'));
+});

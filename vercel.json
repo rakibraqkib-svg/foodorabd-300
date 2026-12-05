@@ -1,11 +1,12 @@
 {
   "version": 2,
   "installCommand": "npm install --legacy-peer-deps",
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build && cp dist/index.html api/index.html && rm -f dist/index.html",
   "outputDirectory": "dist",
   "functions": {
     "api/index.mjs": {
-      "maxDuration": 30
+      "maxDuration": 30,
+      "includeFiles": "api/index.html"
     }
   },
   "rewrites": [
@@ -26,8 +27,8 @@
       "destination": "/api"
     },
     {
-      "source": "/((?!api/).*)",
-      "destination": "/index.html"
+      "source": "/((?!api/|assets/).*)",
+      "destination": "/api"
     }
   ]
 }

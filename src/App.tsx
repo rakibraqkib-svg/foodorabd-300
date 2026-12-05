@@ -71,6 +71,7 @@ import {
   formatMapRestaurantOfferBadge,
   getDishStockStatusMeta,
   matchCanonicalAreaFromHints,
+  normalizeGoogleSiteVerificationToken,
   resolveNearestAreaFromList,
   resolveRestaurantSlugById,
   shouldRestoreTrackedOrderShortcut,
@@ -608,8 +609,11 @@ function MarketplaceApp() {
       upsertMeta('name', 'description', pageDesc);
       upsertMeta('name', 'keywords', sc.seoKeywords);
       upsertMeta('name', 'robots', 'index, follow');
-      if (sc.googleSiteVerification.trim()) {
-        upsertMeta('name', 'google-site-verification', sc.googleSiteVerification.trim());
+      const normalizedVerification = normalizeGoogleSiteVerificationToken(
+        sc.googleSiteVerification
+      );
+      if (normalizedVerification) {
+        upsertMeta('name', 'google-site-verification', normalizedVerification);
       }
       upsertMeta('property', 'og:type', 'website');
       upsertMeta('property', 'og:title', pageTitle);

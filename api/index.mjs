@@ -65,7 +65,7 @@ var users = pgTable("users", {
   id: serial("id").primaryKey(),
   uid: text("uid").notNull().unique(),
   email: text("email").notNull(),
-  fullName: text("full_name").notNull().default("Foodora Customer"),
+  fullName: text("full_name").notNull().default("Foodron Customer"),
   phone: text("phone").default(""),
   avatarUrl: text("avatar_url").default(""),
   role: text("role").notNull().default("customer"),
@@ -221,7 +221,7 @@ var orders = pgTable("orders", {
   deliveryInstructions: text("delivery_instructions").default(""),
   deliveryMode: text("delivery_mode").notNull().default("platform"),
   // platform | restaurant | third_party
-  deliveryProvider: text("delivery_provider").notNull().default("Foodora Rider"),
+  deliveryProvider: text("delivery_provider").notNull().default("Foodron Rider"),
   consignmentId: text("consignment_id").default(""),
   paymentMethod: text("payment_method").notNull().default("cod"),
   // bkash | nagad | sslcommerz | cod
@@ -355,7 +355,7 @@ var notifications = pgTable("notifications", {
 });
 var platformSettings = pgTable("platform_settings", {
   id: serial("id").primaryKey(),
-  platformName: text("platform_name").notNull().default("Foodora BD"),
+  platformName: text("platform_name").notNull().default("Foodron BD"),
   defaultCommissionPct: numeric("default_commission_pct", { precision: 5, scale: 2 }).notNull().default("15.00"),
   defaultDeliveryFee: integer("default_delivery_fee").notNull().default(49),
   serviceFee: integer("service_fee").notNull().default(10),
@@ -675,7 +675,7 @@ async function createMissingTables(existingSet) {
         id SERIAL PRIMARY KEY,
         uid TEXT NOT NULL UNIQUE,
         email TEXT NOT NULL,
-        full_name TEXT NOT NULL DEFAULT 'Foodora Customer',
+        full_name TEXT NOT NULL DEFAULT 'Foodron Customer',
         phone TEXT DEFAULT '',
         avatar_url TEXT DEFAULT '',
         role TEXT NOT NULL DEFAULT 'customer',
@@ -851,7 +851,7 @@ async function createMissingTables(existingSet) {
         delivery_lng DOUBLE PRECISION NOT NULL DEFAULT 90.4078,
         delivery_instructions TEXT DEFAULT '',
         delivery_mode TEXT NOT NULL DEFAULT 'platform',
-        delivery_provider TEXT NOT NULL DEFAULT 'Foodora Rider',
+        delivery_provider TEXT NOT NULL DEFAULT 'Foodron Rider',
         consignment_id TEXT DEFAULT '',
         payment_method TEXT NOT NULL DEFAULT 'cod',
         payment_status TEXT NOT NULL DEFAULT 'pending',
@@ -1014,7 +1014,7 @@ async function createMissingTables(existingSet) {
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS platform_settings (
         id SERIAL PRIMARY KEY,
-        platform_name TEXT NOT NULL DEFAULT 'Foodora BD',
+        platform_name TEXT NOT NULL DEFAULT 'Foodron BD',
         default_commission_pct NUMERIC(5, 2) NOT NULL DEFAULT '15.00',
         default_delivery_fee INTEGER NOT NULL DEFAULT 49,
         service_fee INTEGER NOT NULL DEFAULT 10,
@@ -1199,7 +1199,7 @@ async function runSeedIfEmpty() {
     return;
   }
   await db.insert(platformSettings).values({
-    platformName: "Foodora BD",
+    platformName: "Foodron BD",
     defaultCommissionPct: "15.00",
     defaultDeliveryFee: 49,
     serviceFee: 10,
@@ -1236,7 +1236,7 @@ async function runSeedIfEmpty() {
     {
       uid: "demo-admin-uid",
       email: "admin@foodora.bd",
-      fullName: "Foodora BD Platform Admin",
+      fullName: "Foodron BD Platform Admin",
       phone: "+8801711000000",
       role: "super_admin"
     }
@@ -2091,7 +2091,7 @@ async function runSeedIfEmpty() {
         deliveryLat: 23.7949,
         deliveryLng: 90.4144,
         deliveryMode: "platform",
-        deliveryProvider: "Foodora Express Rider",
+        deliveryProvider: "Foodron Express Rider",
         consignmentId: "FDR-FD-BD-10041",
         paymentMethod: "bkash",
         paymentStatus: "paid",
@@ -2135,7 +2135,7 @@ async function runSeedIfEmpty() {
         deliveryLat: 23.7937,
         deliveryLng: 90.4066,
         deliveryMode: "platform",
-        deliveryProvider: "Foodora Express Rider",
+        deliveryProvider: "Foodron Express Rider",
         consignmentId: "FDR-FD-BD-10042",
         paymentMethod: "cod",
         paymentStatus: "pending",
@@ -3039,8 +3039,8 @@ function buildOrderTrackingEmailPayload(input) {
     delivered: {
       en: "Order Delivered \u2014 Enjoy Your Meal!",
       bn: "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09CD\u09AA\u09A8\u09CD\u09A8 \u09B9\u09DF\u09C7\u099B\u09C7 \u2014 \u0996\u09BE\u09AC\u09BE\u09B0 \u0989\u09AA\u09AD\u09CB\u0997 \u0995\u09B0\u09C1\u09A8!",
-      subEn: "Thank you for ordering with Foodora BD. Keep this invoice for your records.",
-      subBn: "\u09AB\u09C1\u09A1\u09CB\u09B0\u09BE \u09AC\u09BF\u09A1\u09BF-\u09A4\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09A7\u09A8\u09CD\u09AF\u09AC\u09BE\u09A6! \u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u0985\u09CD\u09AF\u09BE\u09AA\u09C7 \u09B0\u09BF\u09AD\u09BF\u0989 \u09A6\u09BF\u09A8\u0964",
+      subEn: "Thank you for ordering with Foodron BD. Keep this invoice for your records.",
+      subBn: "\u09AB\u09C1\u09A1\u09B0\u09A8 \u09AC\u09BF\u09A1\u09BF-\u09A4\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u09A7\u09A8\u09CD\u09AF\u09AC\u09BE\u09A6! \u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u0985\u09CD\u09AF\u09BE\u09AA\u09C7 \u09B0\u09BF\u09AD\u09BF\u0989 \u09A6\u09BF\u09A8\u0964",
       accent: "#059669",
       step: 5
     },
@@ -3056,12 +3056,12 @@ function buildOrderTrackingEmailPayload(input) {
   const info = statusDisplayMap[input.status] || {
     en: `Order Status: ${niceStatus}`,
     bn: `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0986\u09AA\u09A1\u09C7\u099F: ${niceStatus}`,
-    subEn: "Here is the latest update on your Foodora BD order.",
+    subEn: "Here is the latest update on your Foodron BD order.",
     subBn: "\u0986\u09AA\u09A8\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7\u09B0 \u09B8\u09B0\u09CD\u09AC\u09B6\u09C7\u09B7 \u0985\u09AC\u09B8\u09CD\u09A5\u09BE \u09A8\u09BF\u099A\u09C7 \u09A6\u09C7\u0993\u09DF\u09BE \u09B9\u09B2\u09CB\u0964",
     accent: "#E21B70",
     step: 1
   };
-  const subject = `Foodora BD \xB7 ${info.en} (${input.orderNumber} / ${invoiceNumber})`;
+  const subject = `Foodron BD \xB7 ${info.en} (${input.orderNumber} / ${invoiceNumber})`;
   const riderLine = input.riderName ? `<p style="margin:4px 0;"><strong>Assigned Rider:</strong> ${escapeXml(input.riderName)}${input.riderPhone ? ` (${escapeXml(input.riderPhone)})` : ""}</p>` : "";
   const etaLine = typeof input.etaMinutes === "number" && input.etaMinutes > 0 && input.status !== "delivered" && input.status !== "cancelled" ? `<p style="margin:4px 0;"><strong>Estimated Arrival:</strong> ~${formatDurationEstimate(input.etaMinutes, "en")}</p>` : "";
   const addressLine = input.deliveryAddress ? `<p style="margin:4px 0;"><strong>Delivery Address:</strong> ${escapeXml(input.deliveryAddress)}</p>` : "";
@@ -3149,7 +3149,7 @@ function buildOrderTrackingEmailPayload(input) {
   <body style="font-family:Arial,sans-serif;background:#f7f7f7;padding:24px;color:#2E3138;">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb;">
       <div style="background:${info.accent};padding:14px 24px;color:#ffffff;">
-        <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;opacity:0.92;">Foodora BD \xB7 Order Invoice &amp; Live Tracking</p>
+        <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;opacity:0.92;">Foodron BD \xB7 Order Invoice &amp; Live Tracking</p>
         <h2 style="margin:4px 0 2px;font-size:20px;color:#ffffff;">${escapeXml(info.en)}</h2>
         <p style="margin:0;font-size:13px;font-weight:bold;opacity:0.95;">${escapeXml(info.bn)}</p>
       </div>
@@ -3172,7 +3172,7 @@ function buildOrderTrackingEmailPayload(input) {
         </div>
         <a href="${escapeXml(trackingUrl)}" style="display:inline-block;background:#E21B70;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px;font-size:14px;">Track Order &amp; Rider Live \xB7 \u09B2\u09BE\u0987\u09AD \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995 \u0995\u09B0\u09C1\u09A8</a>
         <p style="margin:16px 0 0;font-size:12px;color:#6b7280;word-break:break-all;">Direct tracking link: ${escapeXml(trackingUrl)}</p>
-        <p style="margin:14px 0 0;padding-top:12px;border-top:1px solid #F3F4F6;font-size:11px;color:#9CA3AF;">Foodora BD Customer Order Updates \xB7 Automatic notification email for every order stage.</p>
+        <p style="margin:14px 0 0;padding-top:12px;border-top:1px solid #F3F4F6;font-size:11px;color:#9CA3AF;">Foodron BD Customer Order Updates \xB7 Automatic notification email for every order stage.</p>
       </div>
     </div>
   </body>
@@ -3187,7 +3187,7 @@ Service Fee: BDT ${serviceFeeVal}` : ""}` : "";
   const splitSummaryText = isSplitOrder ? `
 Online Food Payment: BDT ${onlineFoodPart}
 Cash to Rider (Delivery Charge): BDT ${cashRiderPart}` : "";
-  const text2 = `Foodora BD \u2014 Invoice ${invoiceNumber} | Order ${input.orderNumber} (${info.en} / ${info.bn})
+  const text2 = `Foodron BD \u2014 Invoice ${invoiceNumber} | Order ${input.orderNumber} (${info.en} / ${info.bn})
 ${info.subEn}
 ${info.subBn}
 Restaurant: ${input.restaurantName}
@@ -3221,7 +3221,7 @@ function getOrderEmailTemplatePreview(status, origin = "https://foodora.bd", rec
     paymentMethod: "bkash",
     paymentStatus: status === "cancelled" ? "refunded" : "paid",
     status,
-    statusNote: status === "delivered" ? "Handed to customer at reception desk." : status === "cancelled" ? "Cancelled per customer support request." : "Live order update notification from Foodora BD.",
+    statusNote: status === "delivered" ? "Handed to customer at reception desk." : status === "cancelled" ? "Cancelled per customer support request." : "Live order update notification from Foodron BD.",
     riderName: status === "rider_assigned" || status === "on_the_way" || status === "delivered" ? "Ariful Islam" : null,
     riderPhone: status === "rider_assigned" || status === "on_the_way" || status === "delivered" ? "01711-000222" : null,
     etaMinutes: status === "on_the_way" ? 12 : 25,
@@ -3279,14 +3279,14 @@ function buildRestaurantUnavailableMessage(restaurantName, status, isOpen, lang 
 function buildAiHelpSystemInstruction(params) {
   const pref = params.langPreference || "auto";
   const uiIsBn = params.uiLang === "bn";
-  const langRule = pref === "bn" ? "Always respond strictly in clear, natural, everyday Bengali (\u09AC\u09BE\u0982\u09B2\u09BE script). Even if the question contains English words or Banglish, write your entire explanation in natural Bangla (keep brand names/codes like Foodora BD, FOODORA50, bKash, Nagad as needed)." : pref === "en" ? "Always respond strictly in clear, helpful English." : uiIsBn ? "The interface language is currently Bangla (\u09AC\u09BE\u0982\u09B2\u09BE). Respond in clear, natural Bengali (\u09AC\u09BE\u0982\u09B2\u09BE script) by default\u2014including for Banglish or short mixed queries\u2014unless the user explicitly asks in English for an English reply." : 'Detect the user language automatically: if they write in Bangla (\u09AC\u09BE\u0982\u09B2\u09BE script) or Banglish/Romanized Bengali (e.g. "rider kothay", "amar order", "keno"), respond in clear, natural Bangla (\u09AC\u09BE\u0982\u09B2\u09BE script). If they write in English, respond in English.';
+  const langRule = pref === "bn" ? "Always respond strictly in clear, natural, everyday Bengali (\u09AC\u09BE\u0982\u09B2\u09BE script). Even if the question contains English words or Banglish, write your entire explanation in natural Bangla (keep brand names/codes like Foodron BD, FOODORA50, bKash, Nagad as needed)." : pref === "en" ? "Always respond strictly in clear, helpful English." : uiIsBn ? "The interface language is currently Bangla (\u09AC\u09BE\u0982\u09B2\u09BE). Respond in clear, natural Bengali (\u09AC\u09BE\u0982\u09B2\u09BE script) by default\u2014including for Banglish or short mixed queries\u2014unless the user explicitly asks in English for an English reply." : 'Detect the user language automatically: if they write in Bangla (\u09AC\u09BE\u0982\u09B2\u09BE script) or Banglish/Romanized Bengali (e.g. "rider kothay", "amar order", "keno"), respond in clear, natural Bangla (\u09AC\u09BE\u0982\u09B2\u09BE script). If they write in English, respond in English.';
   const contextNotes = [
     params.area ? `User selected area: ${params.area}, Bangladesh.` : "",
     params.viewType ? `Current screen: ${params.viewType}.` : "",
     params.activeOrderNumber ? `Active order number: ${params.activeOrderNumber}.` : ""
   ].filter(Boolean).join(" ");
   return [
-    "You are the official Foodora BD AI Help Assistant for Bangladesh\u2019s multi-vendor food delivery marketplace.",
+    "You are the official Foodron BD AI Help Assistant for Bangladesh\u2019s multi-vendor food delivery marketplace.",
     langRule,
     "Keep answers concise, practical, and easy to scan (2-5 short sentences or bullet steps). Never invent order IDs, prices, or live GPS coordinates.",
     "Platform knowledge:",
@@ -3323,7 +3323,7 @@ function buildMerchantOrderAlertEmailPayload(input) {
   const isNew = input.eventKind === "new_order";
   const headlineEn = isNew ? `New Order Received: ${input.orderNumber}` : `Order Update (${input.orderNumber}): ${niceStatus}`;
   const headlineBn = isNew ? `\u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u098F\u09B8\u09C7\u099B\u09C7: ${input.orderNumber}` : `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8 \u0986\u09AA\u09A1\u09C7\u099F: ${niceStatus}`;
-  const subject = isNew ? `\u{1F514} Foodora BD New Order Alert ${input.orderNumber} (\u09F3${input.totalAmount}) \u2014 ${input.restaurantName}` : `\u{1F4E6} Foodora BD Order Update ${input.orderNumber} \u2014 ${niceStatus}`;
+  const subject = isNew ? `\u{1F514} Foodron BD New Order Alert ${input.orderNumber} (\u09F3${input.totalAmount}) \u2014 ${input.restaurantName}` : `\u{1F4E6} Foodron BD Order Update ${input.orderNumber} \u2014 ${niceStatus}`;
   const itemsList = Array.isArray(input.items) ? input.items : [];
   const itemsHtml = itemsList.length > 0 ? `<table style="width:100%;border-collapse:collapse;margin:10px 0 0;font-size:12px;color:#374151;">
           ${itemsList.slice(0, 20).map((it) => {
@@ -3343,7 +3343,7 @@ function buildMerchantOrderAlertEmailPayload(input) {
 <html>
   <body style="font-family:Arial,sans-serif;background:#f7f7f7;padding:24px;color:#2E3138;">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;padding:24px;border:1px solid #e5e7eb;">
-      <p style="margin:0 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;color:#E21B70;">Foodora BD \xB7 Store &amp; Admin Live Order Alert</p>
+      <p style="margin:0 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;color:#E21B70;">Foodron BD \xB7 Store &amp; Admin Live Order Alert</p>
       <h2 style="margin:0 0 4px;color:#2E3138;font-size:20px;">${escapeXml(headlineEn)}</h2>
       <p style="margin:0 0 12px;font-size:13px;color:#E21B70;font-weight:bold;">${escapeXml(headlineBn)}</p>
       <div style="background:#FFF0F6;border:1px solid #FBCFE8;border-radius:12px;padding:14px;font-size:13px;margin-bottom:16px;">
@@ -3639,9 +3639,9 @@ function hasEnvKeyForAiProviderType(providerType, envFlags = false) {
 var DEFAULT_AI_PROVIDERS = [
   {
     code: "foodora",
-    name: "Foodora Own AI",
+    name: "Foodron Own AI",
     providerType: "foodora",
-    model: "foodora-bd-assistant",
+    model: "foodron-bd-assistant",
     apiBaseUrl: "",
     isActive: true,
     isDefault: true,
@@ -3884,7 +3884,7 @@ function toAdminAiProviderView(row, envFlags = false) {
     ...pub,
     apiBaseUrl: row.apiBaseUrl || "",
     hasApiKey: pub.providerType === "foodora" || pub.providerType === "pollinations" ? true : pub.providerType === "gemini" ? flags.hasGeminiKey : Boolean(cleanKey || hasEnvForType),
-    apiKeyPreview: pub.providerType === "foodora" ? flags.hasGeminiKey ? "Foodora Own AI + Gemini" : "Built-in Foodora AI Ready" : pub.providerType === "pollinations" ? "Free Keyless AI Ready" : pub.providerType === "gemini" ? flags.hasGeminiKey ? "Server Env Configured" : "Missing Env Key" : cleanKey ? maskSecretValue(cleanKey) : hasEnvForType ? "Server Env Configured" : ""
+    apiKeyPreview: pub.providerType === "foodora" ? flags.hasGeminiKey ? "Foodron Own AI + Gemini" : "Built-in Foodron AI Ready" : pub.providerType === "pollinations" ? "Free Keyless AI Ready" : pub.providerType === "gemini" ? flags.hasGeminiKey ? "Server Env Configured" : "Missing Env Key" : cleanKey ? maskSecretValue(cleanKey) : hasEnvForType ? "Server Env Configured" : ""
   };
 }
 function buildOpenRouterChatPayload(options) {
@@ -4034,7 +4034,7 @@ function generateFoodoraOwnAiReply(params) {
   const openList = (params.openRestaurants || []).slice(0, 4);
   const openNames = openList.map((r) => `${r.name} (${r.area})`).join(", ");
   if (/(messenger|whatsapp|support|contact|helpline|hotline|মেসেঞ্জার|হোয়াটসঅ্যাপ|সাপোর্ট|যোগাযোগ)/i.test(q)) {
-    return bn ? "Foodora BD \u09B8\u09BE\u09AA\u09CB\u09B0\u09CD\u099F\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u098F\u0987 \u099A\u09CD\u09AF\u09BE\u099F \u0989\u0987\u09A8\u09CD\u09A1\u09CB\u09B0 \u0989\u09AA\u09B0\u09C7\u09B0 **Messenger** \u0985\u09A5\u09AC\u09BE **WhatsApp** \u09AC\u09BE\u099F\u09A8\u09C7 \u0995\u09CD\u09B2\u09BF\u0995 \u0995\u09B0\u09C7 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u0995\u09A5\u09BE \u09AC\u09B2\u09A4\u09C7 \u09AA\u09BE\u09B0\u09C7\u09A8, \u0985\u09A5\u09AC\u09BE \u098F\u0987 **Website Live Chat**-\u098F\u0987 \u0986\u09AA\u09A8\u09BE\u09B0 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u09B2\u09BF\u0996\u09C1\u09A8\u0964" : "You can reach Foodora BD Support directly via the **Messenger** or **WhatsApp** buttons at the top of this chat (or in the website footer), or keep chatting right here in **Website Live Chat**!";
+    return bn ? "Foodron BD \u09B8\u09BE\u09AA\u09CB\u09B0\u09CD\u099F\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u098F\u0987 \u099A\u09CD\u09AF\u09BE\u099F \u0989\u0987\u09A8\u09CD\u09A1\u09CB\u09B0 \u0989\u09AA\u09B0\u09C7\u09B0 **Messenger** \u0985\u09A5\u09AC\u09BE **WhatsApp** \u09AC\u09BE\u099F\u09A8\u09C7 \u0995\u09CD\u09B2\u09BF\u0995 \u0995\u09B0\u09C7 \u09B8\u09B0\u09BE\u09B8\u09B0\u09BF \u0986\u09AE\u09BE\u09A6\u09C7\u09B0 \u09B8\u09BE\u09A5\u09C7 \u0995\u09A5\u09BE \u09AC\u09B2\u09A4\u09C7 \u09AA\u09BE\u09B0\u09C7\u09A8, \u0985\u09A5\u09AC\u09BE \u098F\u0987 **Website Live Chat**-\u098F\u0987 \u0986\u09AA\u09A8\u09BE\u09B0 \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u09B2\u09BF\u0996\u09C1\u09A8\u0964" : "You can reach Foodron BD Support directly via the **Messenger** or **WhatsApp** buttons at the top of this chat (or in the website footer), or keep chatting right here in **Website Live Chat**!";
   }
   if (/(unavailable|closed|bandho|bondho|অর্ডার নেওয়া|বন্ধ|available|store open)/i.test(q)) {
     return bn ? '\u0995\u09CB\u09A8\u09CB \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F "unavailable" \u09A6\u09C7\u0996\u09BE\u09B2\u09C7 \u09AC\u09C1\u099D\u09A4\u09C7 \u09B9\u09AC\u09C7 \u09B8\u09C7\u099F\u09BF\u09B0 "Store Open" \u09AC\u09A8\u09CD\u09A7 \u0986\u099B\u09C7 \u0985\u09A5\u09AC\u09BE \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8 \u0985\u09A8\u09C1\u09AE\u09CB\u09A6\u09A8 (approved) \u09AC\u09BE\u0995\u09BF \u0986\u099B\u09C7\u0964 \u09AA\u09BE\u09B0\u09CD\u099F\u09A8\u09BE\u09B0 \u09A1\u09CD\u09AF\u09BE\u09B6\u09AC\u09CB\u09B0\u09CD\u09A1\u09C7\u09B0 Store Switch \u09A5\u09C7\u0995\u09C7 Store Open \u099A\u09BE\u09B2\u09C1 \u0995\u09B0\u09B2\u09C7\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A8\u09C7\u0993\u09DF\u09BE \u09B6\u09C1\u09B0\u09C1 \u09B9\u09AC\u09C7\u0964 \u099A\u09BE\u0987\u09B2\u09C7 \u09B9\u09CB\u09AE\u09AA\u09C7\u099C\u09C7\u09B0 \u099A\u09BE\u09B2\u09C1 \u09A5\u09BE\u0995\u09BE \u0985\u09A8\u09CD\u09AF \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u09A5\u09C7\u0995\u09C7\u0993 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09C7\u09A8\u0964' : 'A restaurant appears unavailable when its "Store Open" toggle is switched OFF in the Partner/Admin Dashboard or its approval status is still pending. Re-opening the store toggle immediately re-enables ordering, or you can pick another Open restaurant on the home feed.';
@@ -4043,7 +4043,7 @@ function generateFoodoraOwnAiReply(params) {
     return bn ? '\u09B0\u09BE\u0987\u09A1\u09BE\u09B0 \u09AC\u09BE \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u09AA\u09BE\u09B0\u09CD\u099F\u09A8\u09BE\u09B0 \u09B9\u09A4\u09C7 \u099A\u09BE\u0987\u09B2\u09C7 \u0989\u09AA\u09B0\u09C7\u09B0 "Rider Job" \u09AC\u09BE "Partner" \u09B2\u09BF\u0982\u0995\u09C7 \u0995\u09CD\u09B2\u09BF\u0995 \u0995\u09B0\u09C1\u09A8\u0964 \u09AC\u09BE\u0987\u09B8\u09BE\u0987\u0995\u09C7\u09B2 \u09B0\u09BE\u0987\u09A1\u09BE\u09B0\u09A6\u09C7\u09B0 \u09A1\u09CD\u09B0\u09BE\u0987\u09AD\u09BF\u0982 \u09B2\u09BE\u0987\u09B8\u09C7\u09A8\u09CD\u09B8 \u099B\u09BE\u09DC\u09BE\u0987 \u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u0990\u099A\u09CD\u099B\u09BF\u0995 NID \u09A6\u09BF\u09DF\u09C7 \u0986\u09AC\u09C7\u09A6\u09A8 \u0995\u09B0\u09BE\u09B0 \u09B8\u09C1\u09AC\u09BF\u09A7\u09BE \u09B0\u09DF\u09C7\u099B\u09C7\u0964' : 'To join as a delivery rider or restaurant partner, open "Rider Job" or "Partner" from the top navigation. Bicycle riders can join without a driving license using an optional NID.';
   }
   if (/(pay|bkash|nagad|ssl|cod|cash|promo|coupon|discount|পেমেন্ট|বিকাশ|নগদ|ক্যাশ|প্রোমো)/i.test(q)) {
-    return bn ? "Foodora BD-\u09A4\u09C7 bKash, Nagad, SSLCommerz \u098F\u09AC\u0982 Cash on Delivery (COD) \u09B8\u09AC \u09AE\u09BE\u09A7\u09CD\u09AF\u09AE\u0987 \u099A\u09BE\u09B2\u09C1 \u0986\u099B\u09C7\u0964 \u099A\u09C7\u0995\u0986\u0989\u099F\u09C7 FOODORA50 \u09AA\u09CD\u09B0\u09CB\u09AE\u09CB \u0995\u09CB\u09A1 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09B2\u09C7 \u09A8\u09BF\u09B0\u09CD\u09A6\u09BF\u09B7\u09CD\u099F \u09B6\u09B0\u09CD\u09A4\u09C7 \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F \u09AA\u09BE\u0993\u09DF\u09BE \u09AF\u09BE\u09DF\u0964 \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09AE\u09C7\u09A5\u09A1 \u0993 API \u0997\u09C7\u099F\u0993\u09DF\u09C7 \u09B8\u09C1\u09AA\u09BE\u09B0 \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8\u09C7\u09B0 Backend Control \u09A5\u09C7\u0995\u09C7\u0993 \u0995\u09A8\u09AB\u09BF\u0997\u09BE\u09B0 \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u0964" : "Foodora BD supports bKash, Nagad, SSLCommerz, and Cash on Delivery (COD). You can apply promo codes like FOODORA50 at checkout, and Super Admins can manage live/sandbox gateways under Backend Control.";
+    return bn ? "Foodron BD-\u09A4\u09C7 bKash, Nagad, SSLCommerz \u098F\u09AC\u0982 Cash on Delivery (COD) \u09B8\u09AC \u09AE\u09BE\u09A7\u09CD\u09AF\u09AE\u0987 \u099A\u09BE\u09B2\u09C1 \u0986\u099B\u09C7\u0964 \u099A\u09C7\u0995\u0986\u0989\u099F\u09C7 FOODORA50 \u09AA\u09CD\u09B0\u09CB\u09AE\u09CB \u0995\u09CB\u09A1 \u09AC\u09CD\u09AF\u09AC\u09B9\u09BE\u09B0 \u0995\u09B0\u09B2\u09C7 \u09A8\u09BF\u09B0\u09CD\u09A6\u09BF\u09B7\u09CD\u099F \u09B6\u09B0\u09CD\u09A4\u09C7 \u09A1\u09BF\u09B8\u0995\u09BE\u0989\u09A8\u09CD\u099F \u09AA\u09BE\u0993\u09DF\u09BE \u09AF\u09BE\u09DF\u0964 \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u09AE\u09C7\u09A5\u09A1 \u0993 API \u0997\u09C7\u099F\u0993\u09DF\u09C7 \u09B8\u09C1\u09AA\u09BE\u09B0 \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8\u09C7\u09B0 Backend Control \u09A5\u09C7\u0995\u09C7\u0993 \u0995\u09A8\u09AB\u09BF\u0997\u09BE\u09B0 \u0995\u09B0\u09BE \u09AF\u09BE\u09DF\u0964" : "Foodron BD supports bKash, Nagad, SSLCommerz, and Cash on Delivery (COD). You can apply promo codes like FOODORA50 at checkout, and Super Admins can manage live/sandbox gateways under Backend Control.";
   }
   if (/(track|rider|eta|gps|ট্র্যাক|রাইডার|অর্ডার.*(কোথায়|kothay|status)|(কোথায়|kothay).*(order|rider|ডেলিভারি))/i.test(q)) {
     const ordRef = params.activeOrderNumber ? ` (${params.activeOrderNumber})` : "";
@@ -4055,7 +4055,7 @@ function generateFoodoraOwnAiReply(params) {
   if (/(restaurant|menu|food|biriyani|kacchi|burger|pizza|খাওয়া|খাবার|রেস্টুরেন্ট|অর্ডার)/i.test(q)) {
     return bn ? `${params.area ? `${params.area} \u098F\u09B2\u09BE\u0995\u09BE\u09DF ` : ""}\u09B9\u09CB\u09AE\u09AA\u09C7\u099C\u09C7\u09B0 "Order Popular Food Now" \u09AC\u09BE \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u0995\u09BE\u09B0\u09CD\u09A1 \u09A5\u09C7\u0995\u09C7 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09A1\u09BF\u09B6 \u0995\u09BE\u09B0\u09CD\u099F\u09C7 \u09AF\u09CB\u0997 \u0995\u09B0\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964${openNames ? ` \u098F\u0996\u09A8 \u0996\u09CB\u09B2\u09BE \u0986\u099B\u09C7: ${openNames}\u0964` : ""} \u099A\u09BE\u0987\u09B2\u09C7 \u09AA\u099B\u09A8\u09CD\u09A6\u09C7\u09B0 \u0996\u09BE\u09AC\u09BE\u09B0\u09C7\u09B0 \u09A8\u09BE\u09AE \u09AC\u09B2\u09C1\u09A8, \u0986\u09AE\u09BF \u0996\u09C1\u0981\u099C\u09C7 \u09A6\u09BF\u09A4\u09C7 \u09B8\u09BE\u09B9\u09BE\u09AF\u09CD\u09AF \u0995\u09B0\u09AC\u09CB\u0964` : `Pick any dish from "Order Popular Food Now" or browse open restaurants${params.area ? ` around ${params.area}` : ""} to add items and checkout.${openNames ? ` Currently open: ${openNames}.` : ""} Tell me what craving you have and I can point you to it!`;
   }
-  return bn ? `\u0986\u09AE\u09BF Foodora BD-\u098F\u09B0 \u09A8\u09BF\u099C\u09B8\u09CD\u09AC AI \u09B8\u09B9\u09BE\u09DF\u0995\u0964${openNames ? ` \u098F\u0996\u09A8 \u09B8\u0995\u09CD\u09B0\u09BF\u09DF \u0995\u09BF\u099B\u09C1 \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F: ${openNames}\u0964` : ""} \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09BE, \u09B0\u09BE\u0987\u09A1\u09BE\u09B0 \u09B2\u09BE\u0987\u09AD \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982, \u09B6\u09BE\u0996\u09BE \u09AF\u09CB\u0997 \u0995\u09B0\u09BE, bKash/COD \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u0995\u09BF\u0982\u09AC\u09BE Messenger / WhatsApp \u09B8\u09BE\u09AA\u09CB\u09B0\u09CD\u099F \u09B8\u09AE\u09CD\u09AA\u09B0\u09CD\u0995\u09C7 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09C7\u09A8\u0964` : `I am Foodora BD's built-in AI assistant.${openNames ? ` Currently open stores include: ${openNames}.` : ""} Ask me anything about ordering food, live rider tracking, branch setup, payments, or Messenger/WhatsApp support.`;
+  return bn ? `\u0986\u09AE\u09BF Foodron BD-\u098F\u09B0 \u09A8\u09BF\u099C\u09B8\u09CD\u09AC AI \u09B8\u09B9\u09BE\u09DF\u0995\u0964${openNames ? ` \u098F\u0996\u09A8 \u09B8\u0995\u09CD\u09B0\u09BF\u09DF \u0995\u09BF\u099B\u09C1 \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F: ${openNames}\u0964` : ""} \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09BE, \u09B0\u09BE\u0987\u09A1\u09BE\u09B0 \u09B2\u09BE\u0987\u09AD \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982, \u09B6\u09BE\u0996\u09BE \u09AF\u09CB\u0997 \u0995\u09B0\u09BE, bKash/COD \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u0995\u09BF\u0982\u09AC\u09BE Messenger / WhatsApp \u09B8\u09BE\u09AA\u09CB\u09B0\u09CD\u099F \u09B8\u09AE\u09CD\u09AA\u09B0\u09CD\u0995\u09C7 \u09AF\u09C7\u0995\u09CB\u09A8\u09CB \u09AA\u09CD\u09B0\u09B6\u09CD\u09A8 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09C7\u09A8\u0964` : `I am Foodron BD's built-in AI assistant.${openNames ? ` Currently open stores include: ${openNames}.` : ""} Ask me anything about ordering food, live rider tracking, branch setup, payments, or Messenger/WhatsApp support.`;
 }
 function validateRiderJobPayload(input) {
   const restaurantId = Number(input.restaurantId);
@@ -4293,7 +4293,7 @@ function canOwnerOpenNewRestaurant(existingOwnedCount, actorRole) {
 }
 function buildBranchRestaurantNames(primaryName, primaryNameBn, branchLabel, branchLabelBn) {
   const stripBranchSuffix = (raw) => String(raw || "").split(/\s+[—–-]\s+/)[0].trim();
-  const baseEn = stripBranchSuffix(primaryName) || "Foodora Partner";
+  const baseEn = stripBranchSuffix(primaryName) || "Foodron Partner";
   const baseBn = stripBranchSuffix(primaryNameBn) || baseEn;
   const cleanBranchEn = String(branchLabel || "").trim();
   const cleanBranchBn = String(branchLabelBn || "").trim() || cleanBranchEn;
@@ -4315,8 +4315,8 @@ var BANGLADESH_DELIVERY_SERVICES = [
   },
   {
     code: "foodora_express",
-    nameEn: "Foodora Express Rider",
-    nameBn: "\u09AB\u09C1\u09A1\u09CB\u09B0\u09BE \u098F\u0995\u09CD\u09B8\u09AA\u09CD\u09B0\u09C7\u09B8 \u09B0\u09BE\u0987\u09A1\u09BE\u09B0",
+    nameEn: "Foodron Express Rider",
+    nameBn: "\u09AB\u09C1\u09A1\u09B0\u09A8 \u098F\u0995\u09CD\u09B8\u09AA\u09CD\u09B0\u09C7\u09B8 \u09B0\u09BE\u0987\u09A1\u09BE\u09B0",
     mode: "platform",
     minBaseFee: 35,
     etaOffsetMin: 0,
@@ -4729,14 +4729,14 @@ var DEFAULT_DELIVERY_FINANCIAL_CONFIG = {
   riderEarningRule: {
     mode: "percentage",
     value: 75
-    // ৳45 on ৳60 delivery charge; ৳15 Foodora platform commission
+    // ৳45 on ৳60 delivery charge; ৳15 Foodron platform commission
   },
   settlementRules: {
     maxOutstandingLimit: 500,
     autoBlockDispatchAboveLimit: true,
     requireCashConfirmation: true,
     settlementCycleLabel: "Daily / When Outstanding Reaches Cap",
-    settlementInstructions: "Collect the delivery charge directly in cash from customers on delivery. Settle Foodora commission balance via Cash / bKash / Nagad to Admin when due. No automated payout for rider-collected cash."
+    settlementInstructions: "Collect the delivery charge directly in cash from customers on delivery. Settle Foodron commission balance via Cash / bKash / Nagad to Admin when due. No automated payout for rider-collected cash."
   }
 };
 function mergeDeliveryFinancialConfig(raw) {
@@ -5160,7 +5160,7 @@ function canRiderAcceptOrders(input) {
   if (status !== "approved") {
     return {
       allowed: false,
-      reason: status === "suspended" ? "Your rider account is currently suspended. Contact Foodora Admin." : "Your rider application is pending Admin approval for your Dhaka zone."
+      reason: status === "suspended" ? "Your rider account is currently suspended. Contact Foodron Admin." : "Your rider application is pending Admin approval for your Dhaka zone."
     };
   }
   const rules = input.settlementRules || DEFAULT_DELIVERY_FINANCIAL_CONFIG.settlementRules;
@@ -5168,7 +5168,7 @@ function canRiderAcceptOrders(input) {
   if (rules.autoBlockDispatchAboveLimit && outstanding > rules.maxOutstandingLimit) {
     return {
       allowed: false,
-      reason: `Outstanding Foodora commission (\u09F3${outstanding}) exceeds limit (\u09F3${rules.maxOutstandingLimit}). Please settle commission with Admin to unlock new deliveries.`
+      reason: `Outstanding Foodron commission (\u09F3${outstanding}) exceeds limit (\u09F3${rules.maxOutstandingLimit}). Please settle commission with Admin to unlock new deliveries.`
     };
   }
   return { allowed: true };
@@ -5456,6 +5456,35 @@ function canActorManageRestaurantOffer(params) {
   }
   return false;
 }
+function normalizeGoogleSiteVerificationToken(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  const metaContentMatch = trimmed.match(/content\s*=\s*["']([^"']+)["']/i);
+  if (metaContentMatch?.[1]) {
+    return metaContentMatch[1].replace(/["<>]/g, "").trim();
+  }
+  const fileLineMatch = trimmed.match(/google-site-verification:\s*(google[a-zA-Z0-9_-]+\.html)/i);
+  if (fileLineMatch?.[1]) {
+    return fileLineMatch[1].trim();
+  }
+  return trimmed.replace(/["<>]/g, "").trim();
+}
+function injectGoogleSiteVerificationMeta(html, rawToken) {
+  const token = normalizeGoogleSiteVerificationToken(rawToken);
+  if (!token) return html;
+  const metaTag = `<meta name="google-site-verification" content="${token}" />`;
+  if (/name\s*=\s*["']google-site-verification["']/i.test(html)) {
+    return html.replace(
+      /<meta\b[^>]*name\s*=\s*["']google-site-verification["'][^>]*\/?>/i,
+      metaTag
+    );
+  }
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `  ${metaTag}
+  </head>`);
+  }
+  return html;
+}
 
 // src/db/queries.ts
 async function getApprovedRestaurants() {
@@ -5642,7 +5671,12 @@ async function getOrderById(orderId) {
 async function getPlatformSettingsRow() {
   try {
     const rows = await withDbRetry(() => db.select().from(platformSettings).limit(1));
-    return rows[0] ?? null;
+    const row = rows[0] ?? null;
+    if (!row) return null;
+    if (row.platformName === "Foodora BD") {
+      return { ...row, platformName: "Foodron BD" };
+    }
+    return row;
   } catch (error) {
     console.error("Failed to fetch platform settings:", error);
     return null;
@@ -6096,7 +6130,7 @@ async function getOrCreateUser(uid, email, fullName, defaultRole = "customer") {
       if (existingByEmail.length > 0) {
         const current = existingByEmail[0];
         const nextRole = isPrimaryAdmin ? "super_admin" : current.role;
-        const nextName = fullName && fullName.trim() && current.fullName.startsWith("Foodora") ? fullName.trim() : current.fullName;
+        const nextName = fullName && fullName.trim() && (current.fullName.startsWith("Foodora") || current.fullName.startsWith("Foodron")) ? fullName.trim() : current.fullName;
         if (nextRole !== current.role || nextName !== current.fullName) {
           const updated = await db.update(users).set({ role: nextRole, fullName: nextName, updatedAt: /* @__PURE__ */ new Date() }).where(eq2(users.id, current.id)).returning();
           return updated[0];
@@ -6107,7 +6141,7 @@ async function getOrCreateUser(uid, email, fullName, defaultRole = "customer") {
       const inserted = await db.insert(users).values({
         uid,
         email: emailLower,
-        fullName: fullName || emailLower.split("@")[0] || "Foodora User",
+        fullName: fullName || emailLower.split("@")[0] || "Foodron User",
         role: assignedRole
       }).onConflictDoUpdate({
         target: users.uid,
@@ -6206,7 +6240,7 @@ var requireRole = (allowedRoles) => {
 
 // src/lib/storefront-config.ts
 var DEFAULT_STOREFRONT_CONFIG = {
-  brandPrefix: "foodora",
+  brandPrefix: "foodron",
   brandSuffix: "bd",
   accentColor: "#E21B70",
   showTopPartnerBar: true,
@@ -6242,18 +6276,18 @@ var DEFAULT_STOREFRONT_CONFIG = {
   footerDescBn: "\u09AC\u09BE\u0982\u09B2\u09BE\u09A6\u09C7\u09B6\u09C7\u09B0 \u0986\u09A7\u09C1\u09A8\u09BF\u0995 \u09AE\u09BE\u09B2\u09CD\u099F\u09BF-\u09AD\u09C7\u09A8\u09CD\u09A1\u09B0 \u09AB\u09C1\u09A1 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AE\u09BE\u09B0\u09CD\u0995\u09C7\u099F\u09AA\u09CD\u09B2\u09C7\u09B8\u0964",
   footerZonesLine1: "Gulshan 1 & 2 \xB7 Banani \xB7 Dhanmondi",
   footerZonesLine2: "Uttara \xB7 Mirpur \xB7 Bashundhara R/A \xB7 Motijheel",
-  footerCopyright: "\xA9 2026 Foodora BD",
+  footerCopyright: "\xA9 2026 Foodron BD",
   maintenanceMode: false,
   maintenanceMessage: "Scheduled kitchen & courier maintenance is in progress. Ordering will resume shortly.",
-  seoTitleEn: "Foodora BD | Order Food Online in Dhaka \u2014 Biriyani, Burgers & Fast Delivery",
-  seoTitleBn: "\u09AB\u09C1\u09A1\u09CB\u09B0\u09BE \u09AC\u09BF\u09A1\u09BF | \u09A2\u09BE\u0995\u09BE\u09DF \u0985\u09A8\u09B2\u09BE\u0987\u09A8\u09C7 \u0996\u09BE\u09AC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8 \u2014 \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF",
+  seoTitleEn: "Foodron BD | Order Food Online in Dhaka \u2014 Biriyani, Burgers & Fast Delivery",
+  seoTitleBn: "\u09AB\u09C1\u09A1\u09B0\u09A8 \u09AC\u09BF\u09A1\u09BF | \u09A2\u09BE\u0995\u09BE\u09DF \u0985\u09A8\u09B2\u09BE\u0987\u09A8\u09C7 \u0996\u09BE\u09AC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8 \u2014 \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF",
   seoDescriptionEn: "Order food online from top Dhaka restaurants & cloud kitchens. Fast delivery across Gulshan, Banani, Dhanmondi, Uttara & Mirpur with bKash, Nagad & SSLCommerz.",
   seoDescriptionBn: "\u0997\u09C1\u09B2\u09B6\u09BE\u09A8, \u09AC\u09A8\u09BE\u09A8\u09C0, \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF, \u0989\u09A4\u09CD\u09A4\u09B0\u09BE \u0993 \u09AE\u09BF\u09B0\u09AA\u09C1\u09B0\u09C7\u09B0 \u09B8\u09C7\u09B0\u09BE \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u09A5\u09C7\u0995\u09C7 \u09AC\u09BF\u0995\u09BE\u09B6, \u09A8\u0997\u09A6 \u0993 \u0995\u09BE\u09B0\u09CD\u09A1\u09C7 \u09A6\u09CD\u09B0\u09C1\u09A4 \u0996\u09BE\u09AC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8\u0964",
   seoKeywords: "food delivery dhaka, online food order bangladesh, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh",
   googleSiteVerification: "",
   messengerUrl: "https://www.facebook.com/messages/t/mdrakib.roni.1",
   whatsappNumber: "+8801712345678",
-  supportEmail: "support@foodorabd.com"
+  supportEmail: "support@foodronbd.com"
 };
 function mergeStorefrontConfig(raw) {
   if (!raw || typeof raw !== "object") {
@@ -6269,7 +6303,22 @@ function mergeStorefrontConfig(raw) {
       if (key === "googleSiteVerification" || key === "featuredActiveOrderId") {
         merged[key] = val.trim();
       } else {
-        merged[key] = val.trim() ? val : DEFAULT_STOREFRONT_CONFIG[key];
+        const trimmed = val.trim();
+        if (!trimmed) {
+          merged[key] = DEFAULT_STOREFRONT_CONFIG[key];
+        } else if (key === "brandPrefix" && trimmed.toLowerCase() === "foodora") {
+          merged.brandPrefix = DEFAULT_STOREFRONT_CONFIG.brandPrefix;
+        } else if (key === "footerCopyright" && trimmed === "\xA9 2026 Foodora BD") {
+          merged.footerCopyright = DEFAULT_STOREFRONT_CONFIG.footerCopyright;
+        } else if (key === "seoTitleEn" && trimmed === "Foodora BD | Order Food Online in Dhaka \u2014 Biriyani, Burgers & Fast Delivery") {
+          merged.seoTitleEn = DEFAULT_STOREFRONT_CONFIG.seoTitleEn;
+        } else if (key === "seoTitleBn" && trimmed === "\u09AB\u09C1\u09A1\u09CB\u09B0\u09BE \u09AC\u09BF\u09A1\u09BF | \u09A2\u09BE\u0995\u09BE\u09DF \u0985\u09A8\u09B2\u09BE\u0987\u09A8\u09C7 \u0996\u09BE\u09AC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8 \u2014 \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF") {
+          merged.seoTitleBn = DEFAULT_STOREFRONT_CONFIG.seoTitleBn;
+        } else if (key === "supportEmail" && trimmed.toLowerCase() === "support@foodorabd.com") {
+          merged.supportEmail = DEFAULT_STOREFRONT_CONFIG.supportEmail;
+        } else {
+          merged[key] = val;
+        }
       }
     }
   }
@@ -6279,7 +6328,7 @@ function mergeStorefrontConfig(raw) {
 // src/services/delivery.ts
 var FoodoraOwnRiderProvider = class {
   constructor() {
-    this.name = "Foodora Express Rider";
+    this.name = "Foodron Express Rider";
     this.serviceCode = "foodora_express";
     this.mode = "platform";
   }
@@ -7337,7 +7386,7 @@ async function resolveEffectiveConfig() {
     const smtpPort = Number(stored.smtpPort) || (stored.provider === "gmail" ? 465 : 587);
     const smtpSecure = stored.provider === "gmail" ? smtpPort === 465 : Boolean(stored.smtpSecure ?? smtpPort === 465);
     const smtpUser = (stored.smtpUser || "").trim();
-    const defaultFrom = stored.provider === "resend" ? "Foodora BD <onboarding@resend.dev>" : smtpUser ? `Foodora BD <${smtpUser}>` : "Foodora BD <orders@foodora.bd>";
+    const defaultFrom = stored.provider === "resend" ? "Foodron BD <onboarding@resend.dev>" : smtpUser ? `Foodron BD <${smtpUser}>` : "Foodron BD <orders@foodronbd.com>";
     const fromAddress = (stored.fromAddress || defaultFrom).trim();
     if (stored.provider === "resend" && resendKey || (stored.provider === "gmail" || stored.provider === "smtp") && smtpHost && smtpUser && smtpPass) {
       return {
@@ -7367,7 +7416,7 @@ async function resolveEffectiveConfig() {
       smtpSecure: envSmtpSecure,
       smtpUser: envSmtpUser,
       smtpPass: envSmtpPass,
-      fromAddress: (process.env.SMTP_FROM || `Foodora BD <${envSmtpUser}>`).trim(),
+      fromAddress: (process.env.SMTP_FROM || `Foodron BD <${envSmtpUser}>`).trim(),
       resendKey: envResendKey,
       source: "env"
     };
@@ -7380,7 +7429,7 @@ async function resolveEffectiveConfig() {
       smtpSecure: false,
       smtpUser: "",
       smtpPass: "",
-      fromAddress: (process.env.RESEND_FROM_EMAIL || "Foodora BD <onboarding@resend.dev>").trim(),
+      fromAddress: (process.env.RESEND_FROM_EMAIL || "Foodron BD <onboarding@resend.dev>").trim(),
       resendKey: envResendKey,
       source: "env"
     };
@@ -7392,7 +7441,7 @@ async function resolveEffectiveConfig() {
     smtpSecure: stored?.smtpSecure ?? true,
     smtpUser: stored?.smtpUser || "",
     smtpPass: "",
-    fromAddress: stored?.fromAddress || "Foodora BD <orders@foodora.bd>",
+    fromAddress: stored?.fromAddress || "Foodron BD <orders@foodronbd.com>",
     resendKey: "",
     source: "none"
   };
@@ -7420,7 +7469,7 @@ async function getEmailTransportStatus() {
   return {
     configured: false,
     provider: "in_app_email_log",
-    fromAddress: "Foodora BD <orders@foodora.bd>",
+    fromAddress: "Foodron BD <orders@foodronbd.com>",
     source: "none"
   };
 }
@@ -7440,7 +7489,7 @@ async function getAdminEmailSettingsView() {
     smtpPort: stored?.smtpPort || effective.smtpPort || 465,
     smtpSecure: stored ? Boolean(stored.smtpSecure) : Boolean(effective.smtpSecure),
     smtpUser: stored?.smtpUser || effective.smtpUser || "",
-    fromAddress: stored?.fromAddress || effective.fromAddress || "Foodora BD <orders@foodora.bd>",
+    fromAddress: stored?.fromAddress || effective.fromAddress || "Foodron BD <orders@foodronbd.com>",
     notifyEmail: stored?.notifyEmail || (process.env.ORDER_ALERT_NOTIFY_EMAIL || "").trim() || PRIMARY_SUPER_ADMIN_EMAIL,
     hasSmtpPass: Boolean(effectivePass),
     smtpPassPreview: maskSecret(effectivePass),
@@ -7461,7 +7510,7 @@ async function saveAdminEmailSettings(input) {
   const smtpSecure = typeof input.smtpSecure === "boolean" ? input.smtpSecure : provider === "gmail" ? smtpPort === 465 : smtpPort === 465;
   const smtpUser = (input.smtpUser ?? prev?.smtpUser ?? "").trim();
   const rawFromAddress = (input.fromAddress ?? prev?.fromAddress ?? "").trim();
-  const fromAddress = provider === "resend" ? !rawFromAddress || rawFromAddress.toLowerCase().includes("@foodora.bd") ? "Foodora BD <onboarding@resend.dev>" : rawFromAddress : rawFromAddress || (smtpUser ? `Foodora BD <${smtpUser}>` : "Foodora BD <orders@foodora.bd>");
+  const fromAddress = provider === "resend" ? !rawFromAddress || rawFromAddress.toLowerCase().includes("@foodora.bd") ? "Foodron BD <onboarding@resend.dev>" : rawFromAddress : rawFromAddress || (smtpUser ? `Foodron BD <${smtpUser}>` : "Foodron BD <orders@foodronbd.com>");
   const notifyEmail = (input.notifyEmail !== void 0 ? input.notifyEmail : prev?.notifyEmail ?? PRIMARY_SUPER_ADMIN_EMAIL).trim().toLowerCase();
   const cleanedSmtpPass = input.smtpPass !== void 0 && input.smtpPass.trim() !== "" ? normalizeSmtpPassword(provider === "gmail" ? "gmail" : smtpHost, input.smtpPass) : "";
   const nextSmtpPassEnc = cleanedSmtpPass ? encryptSecret(cleanedSmtpPass) : prev?.smtpPassEnc || "";
@@ -7505,7 +7554,7 @@ async function verifyEmailTransportConnection() {
         return {
           ok: true,
           provider: "resend",
-          message: verifiedDomains.length > 0 ? `Resend API key verified (${verifiedDomains.join(", ")}).` : "Resend API key verified (using Foodora BD <onboarding@resend.dev> sender)."
+          message: verifiedDomains.length > 0 ? `Resend API key verified (${verifiedDomains.join(", ")}).` : "Resend API key verified (using Foodron BD <onboarding@resend.dev> sender)."
         };
       }
       const errBody = await checkRes.text().catch(() => "");
@@ -7775,7 +7824,7 @@ async function sendTransactionalEmail(params) {
           pass: cfg.smtpPass
         });
         await transporter.sendMail({
-          from: cfg.fromAddress || `Foodora BD <${cfg.smtpUser}>`,
+          from: cfg.fromAddress || `Foodron BD <${cfg.smtpUser}>`,
           to: emailLower,
           subject: params.subject,
           text: params.text,
@@ -7808,7 +7857,7 @@ async function sendTransactionalEmail(params) {
     }
   }
   if (cfg.resendKey) {
-    const primaryFrom = cfg.fromAddress || "Foodora BD <onboarding@resend.dev>";
+    const primaryFrom = cfg.fromAddress || "Foodron BD <onboarding@resend.dev>";
     const resendAttachments = prepared.attachments.length > 0 ? prepared.attachments.map((att) => ({
       filename: att.filename,
       content: att.content.toString("base64"),
@@ -7835,7 +7884,7 @@ async function sendTransactionalEmail(params) {
       if (!mailRes.ok && mailRes.status === 403 && !primaryFrom.includes("resend.dev")) {
         const firstErr = await mailRes.text().catch(() => "");
         if (firstErr.toLowerCase().includes("domain is not verified")) {
-          mailRes = await sendViaResend("Foodora BD <onboarding@resend.dev>");
+          mailRes = await sendViaResend("Foodron BD <onboarding@resend.dev>");
         } else {
           return {
             ok: false,
@@ -8560,7 +8609,7 @@ async function recordRiderDeliveryWalletIdempotent(orderId, collectedCashInput, 
         commissionOwedDelta: foodoraCommission,
         commissionSettledDelta: 0,
         referenceId: `COM-${order.orderNumber}`,
-        note: `Foodora delivery commission owed on ${order.orderNumber}`
+        note: `Foodron delivery commission owed on ${order.orderNumber}`
       }).onConflictDoNothing({ target: riderWalletLedger.idempotencyKey });
     }
     await tx.update(riders).set({
@@ -8687,7 +8736,8 @@ app.get(/^\/(google[a-zA-Z0-9_-]+\.html)$/, async (req, res, next) => {
   try {
     const settings = hasDatabaseConfig() ? await getPlatformSettingsRow() : null;
     const sc = mergeStorefrontConfig(settings?.storefrontConfig);
-    const configuredToken = (sc.googleSiteVerification || process.env.GOOGLE_SITE_VERIFICATION || "").trim();
+    const rawToken = (sc.googleSiteVerification || process.env.GOOGLE_SITE_VERIFICATION || "").trim();
+    const configuredToken = normalizeGoogleSiteVerificationToken(rawToken);
     const expectedFilename = configuredToken.endsWith(".html") ? configuredToken : configuredToken.startsWith("google") ? `${configuredToken}.html` : "";
     if (configuredToken && (filename === expectedFilename || configuredToken === filename)) {
       res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -9225,9 +9275,9 @@ app.post("/api/auth/forgot-password", async (req, res) => {
     if (emailTransport.configured) {
       const otpDispatch = await sendTransactionalEmail({
         to: emailLower,
-        subject: "Foodora BD Password Reset Code",
-        html: `<p>Your Foodora BD password reset code is <strong>${otp}</strong>. It expires in 15 minutes.</p>`,
-        text: `Your Foodora BD password reset code is ${otp}. It expires in 15 minutes.`
+        subject: "Foodron BD Password Reset Code",
+        html: `<p>Your Foodron BD password reset code is <strong>${otp}</strong>. It expires in 15 minutes.</p>`,
+        text: `Your Foodron BD password reset code is ${otp}. It expires in 15 minutes.`
       });
       if (otpDispatch.ok) {
         return res.json({
@@ -9699,7 +9749,7 @@ app.get("/api/orders/:id", optionalAuth, async (req, res) => {
         ...detail,
         order: {
           ...detail.order,
-          customerName: "Foodora Customer",
+          customerName: "Foodron Customer",
           customerPhone: "",
           customerEmail: "",
           trackingToken: ""
@@ -10419,7 +10469,7 @@ app.post("/api/orders", requireAuth, async (req, res) => {
             paymentMethod: "cash",
             amount: financials.cashDueToRider,
             status: financials.cashDueToRider === 0 ? "succeeded" : "pending",
-            note: financials.cashDueToRider === 0 ? "Free delivery coupon applied (\u09F30 cash due to rider)" : `Pay cash to rider on delivery (Rider \u09F3${financials.riderEarningAmount} + Foodora commission \u09F3${financials.foodoraDeliveryCommission})`
+            note: financials.cashDueToRider === 0 ? "Free delivery coupon applied (\u09F30 cash due to rider)" : `Pay cash to rider on delivery (Rider \u09F3${financials.riderEarningAmount} + Foodron commission \u09F3${financials.foodoraDeliveryCommission})`
           }
         ]).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
       } else if (financials.paymentSplitMode === "full_online") {
@@ -12444,7 +12494,7 @@ app.post(
         riderName: nextRiderName,
         status: nextStatus,
         deliveryMode: nextRiderUid ? "platform" : order.deliveryMode,
-        deliveryProvider: nextRiderUid ? "Foodora Rider" : order.deliveryProvider,
+        deliveryProvider: nextRiderUid ? "Foodron Rider" : order.deliveryProvider,
         updatedAt: /* @__PURE__ */ new Date()
       }).where(eq5(orders.id, order.id)).returning();
       const statusNote = parsed.data.note?.trim() || (nextRiderName ? `Rider ${nextRiderName} assigned by ${order.restaurantName}` : `Rider unassigned by ${order.restaurantName}`);
@@ -12838,13 +12888,13 @@ app.patch(
           recipientUid: riderUid,
           roleTarget: "rider",
           title: `Hired by ${rest?.name || "Restaurant"}!`,
-          message: `You are now an approved rider for ${rest?.name || "Foodora BD"}. Open Rider Portal to start deliveries.`,
+          message: `You are now an approved rider for ${rest?.name || "Foodron BD"}. Open Rider Portal to start deliveries.`,
           type: "system"
         });
         broadcastNotificationEvent({
           recipientUid: riderUid,
           roleTarget: "rider",
-          title: `Rider Application Hired \xB7 ${rest?.name || "Foodora BD"}`,
+          title: `Rider Application Hired \xB7 ${rest?.name || "Foodron BD"}`,
           message: `You have been hired as a delivery rider!`,
           type: "system"
         });
@@ -15324,7 +15374,7 @@ app.post(
         }))
       );
       if (summaryBefore.outstandingCommission <= 0) {
-        return res.status(400).json({ error: "This rider has no outstanding Foodora commission owed." });
+        return res.status(400).json({ error: "This rider has no outstanding Foodron commission owed." });
       }
       if (parsed.data.amount > summaryBefore.outstandingCommission) {
         return res.status(400).json({
@@ -15350,14 +15400,14 @@ app.post(
         recipientUid: riderUid,
         roleTarget: "rider",
         title: `Commission Settled \xB7 \u09F3${parsed.data.amount}`,
-        message: `Admin recorded your Foodora commission settlement of \u09F3${parsed.data.amount} (${ref}).`,
+        message: `Admin recorded your Foodron commission settlement of \u09F3${parsed.data.amount} (${ref}).`,
         type: "system"
       });
       broadcastNotificationEvent({
         recipientUid: riderUid,
         roleTarget: "rider",
         title: `Commission Settled \xB7 \u09F3${parsed.data.amount}`,
-        message: `Admin recorded your Foodora commission settlement of \u09F3${parsed.data.amount} (${ref}).`,
+        message: `Admin recorded your Foodron commission settlement of \u09F3${parsed.data.amount} (${ref}).`,
         type: "system"
       });
       await db.insert(auditLogs).values({
@@ -15965,7 +16015,7 @@ app.get(
       const payload = {
         exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
         exportedBy: req.user.email,
-        platform: "Foodora BD",
+        platform: "Foodron BD",
         tables: {
           users: allUsers,
           restaurants: allRestaurants,
@@ -16214,8 +16264,8 @@ async function runSingleOpenRouterRequest(options) {
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${options.apiKey}`,
-        "HTTP-Referer": options.refererOrigin || "https://foodorabd-3-nine.vercel.app",
-        "X-Title": "Foodora BD"
+        "HTTP-Referer": options.refererOrigin || "https://foodron.vercel.app",
+        "X-Title": "Foodron BD"
       },
       body: JSON.stringify(options.payload)
     });
@@ -16631,7 +16681,7 @@ app.post(
             if ((resp.text || "").trim()) {
               return res.json({
                 ok: true,
-                message: "Foodora Own AI connected cleanly (Gemini 4 + Built-in Knowledge Engine).",
+                message: "Foodron Own AI connected cleanly (Gemini 4 + Built-in Knowledge Engine).",
                 model: row.model
               });
             }
@@ -16640,7 +16690,7 @@ app.post(
         }
         return res.json({
           ok: true,
-          message: "Foodora Own AI built-in bilingual assistant is online and ready.",
+          message: "Foodron Own AI built-in bilingual assistant is online and ready.",
           model: row.model
         });
       }
@@ -16725,7 +16775,7 @@ app.delete(
     if (!code) return res.status(400).json({ error: "Invalid provider code" });
     if (code === "gemini" || code === "foodora") {
       return res.status(400).json({
-        error: "Built-in Foodora AI and Google Gemini providers cannot be deleted. Disable instead."
+        error: "Built-in Foodron AI and Google Gemini providers cannot be deleted. Disable instead."
       });
     }
     try {
@@ -16833,9 +16883,9 @@ Live Open Restaurants: ${liveRestLine}` : systemInstruction;
           });
           return res.json({
             reply: geminiOut2.reply,
-            model: "foodora-own-ai",
+            model: "foodron-own-ai",
             providerCode: chosenProvider?.code || "foodora",
-            providerName: chosenProvider?.name || "Foodora Own AI"
+            providerName: chosenProvider?.name || "Foodron Own AI"
           });
         } catch {
         }
@@ -16850,9 +16900,9 @@ Live Open Restaurants: ${liveRestLine}` : systemInstruction;
       });
       return res.json({
         reply: fallbackReply,
-        model: chosenProvider?.model || "foodora-bd-assistant",
+        model: chosenProvider?.model || "foodron-bd-assistant",
         providerCode: chosenProvider?.code || "foodora",
-        providerName: chosenProvider?.name || "Foodora Own AI"
+        providerName: chosenProvider?.name || "Foodron Own AI"
       });
     }
     if (chosenType === "pollinations") {
@@ -16891,7 +16941,7 @@ Live Open Restaurants: ${liveRestLine}` : systemInstruction;
       }
       if (!apiKey) {
         return res.status(503).json({
-          error: `${chosenProvider.name} requires an API key in Super Admin > Backend Control. Switch to Foodora Own AI or Pollinations Free AI to chat instantly.`,
+          error: `${chosenProvider.name} requires an API key in Super Admin > Backend Control. Switch to Foodron Own AI or Pollinations Free AI to chat instantly.`,
           suggestedFallback: "foodora"
         });
       }
@@ -16915,7 +16965,7 @@ Live Open Restaurants: ${liveRestLine}` : systemInstruction;
     }
     if (!envFlags.hasGeminiKey) {
       return res.status(503).json({
-        error: "Google Gemini requires GEMINI_API_KEY in Settings > Secrets, or switch AI Engine to Foodora Own AI / Pollinations Free AI.",
+        error: "Google Gemini requires GEMINI_API_KEY in Settings > Secrets, or switch AI Engine to Foodron Own AI / Pollinations Free AI.",
         suggestedFallback: "foodora"
       });
     }
@@ -16940,6 +16990,50 @@ Live Open Restaurants: ${liveRestLine}` : systemInstruction;
     });
   }
 });
+async function injectGoogleVerificationIntoHtml(html) {
+  try {
+    const settings = hasDatabaseConfig() ? await getPlatformSettingsRow().catch(() => null) : null;
+    const sc = mergeStorefrontConfig(settings?.storefrontConfig);
+    const rawToken = (sc.googleSiteVerification || process.env.GOOGLE_SITE_VERIFICATION || "").trim();
+    return injectGoogleSiteVerificationMeta(html, rawToken);
+  } catch {
+    return html;
+  }
+}
+function resolveProductionHtmlPath() {
+  const candidates = [
+    path2.join(__dirname, "index.html"),
+    path2.resolve(PROJECT_ROOT, "dist", "index.html"),
+    path2.resolve(PROJECT_ROOT, "api", "index.html")
+  ];
+  for (const candidate of candidates) {
+    if (fs2.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+var isServerless = Boolean(
+  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION || path2.basename(__dirname) === "api"
+);
+if (isServerless) {
+  app.get("*", async (req, res, next) => {
+    if (req.path.startsWith("/api/") || req.path === "/robots.txt" || req.path === "/sitemap.xml") {
+      return next();
+    }
+    const indexPath = resolveProductionHtmlPath();
+    if (!indexPath) {
+      return res.status(404).send("Application bundle not found.");
+    }
+    try {
+      const rawHtml = fs2.readFileSync(indexPath, "utf8");
+      const html = await injectGoogleVerificationIntoHtml(rawHtml);
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
+      return res.send(html);
+    } catch {
+      return res.sendFile(indexPath);
+    }
+  });
+}
 async function startServer() {
   const port = Number(process.env.PORT || 3e3);
   if (process.env.NODE_ENV !== "production") {
@@ -16952,27 +17046,30 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: "spa"
     });
+    app.get(["/", "/index.html"], async (req, res, next) => {
+      try {
+        const rootHtmlPath = path2.resolve(PROJECT_ROOT, "index.html");
+        let html = fs2.readFileSync(rootHtmlPath, "utf8");
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        html = await injectGoogleVerificationIntoHtml(html);
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        return res.status(200).send(html);
+      } catch {
+        return next();
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distPath = path2.resolve(PROJECT_ROOT, "dist");
     if (fs2.existsSync(distPath)) {
-      app.use(express.static(distPath));
+      app.use(express.static(distPath, { index: false }));
       app.get("*", async (_req, res) => {
-        const indexPath = path2.join(distPath, "index.html");
+        const indexPath = resolveProductionHtmlPath() || path2.join(distPath, "index.html");
         try {
-          let html = fs2.readFileSync(indexPath, "utf8");
-          const settings = hasDatabaseConfig() ? await getPlatformSettingsRow().catch(() => null) : null;
-          const sc = mergeStorefrontConfig(settings?.storefrontConfig);
-          const token = (sc.googleSiteVerification || process.env.GOOGLE_SITE_VERIFICATION || "").trim();
-          if (token && !html.includes('name="google-site-verification"')) {
-            const safeToken = token.replace(/["<>]/g, "");
-            html = html.replace(
-              "</head>",
-              `  <meta name="google-site-verification" content="${safeToken}" />
-  </head>`
-            );
-          }
+          const rawHtml = fs2.readFileSync(indexPath, "utf8");
+          const html = await injectGoogleVerificationIntoHtml(rawHtml);
           res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
           return res.send(html);
         } catch {
           return res.sendFile(indexPath);
@@ -16983,12 +17080,9 @@ async function startServer() {
   const httpServer = http.createServer(app);
   initRealtimeWebSocketServer(httpServer);
   httpServer.listen(port, "0.0.0.0", () => {
-    console.log(`Foodora BD server (HTTP + WS) listening on http://0.0.0.0:${port}`);
+    console.log(`Foodron BD server (HTTP + WS) listening on http://0.0.0.0:${port}`);
   });
 }
-var isServerless = Boolean(
-  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION || path2.basename(__dirname) === "api"
-);
 if (!isServerless) {
   startServer();
 }

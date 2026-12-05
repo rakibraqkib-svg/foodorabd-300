@@ -127,6 +127,8 @@ import {
   recalculateAdminOrderTotals,
   buildUpdatedRestaurantRatingSummary,
   canActorManageRestaurantOffer,
+  injectGoogleSiteVerificationMeta,
+  normalizeGoogleSiteVerificationToken,
 } from './src/lib/marketplace-logic.ts';
 import { mergeStorefrontConfig } from './src/lib/storefront-config.ts';
 import { getDeliveryProvider } from './src/services/delivery.ts';
@@ -548,11 +550,12 @@ app.get(/^\/(google[a-zA-Z0-9_-]+\.html)$/, async (req, res, next) => {
   try {
     const settings = hasDatabaseConfig() ? await getPlatformSettingsRow() : null;
     const sc = mergeStorefrontConfig(settings?.storefrontConfig);
-    const configuredToken = (
+    const rawToken = (
       sc.googleSiteVerification ||
       process.env.GOOGLE_SITE_VERIFICATION ||
       ''
     ).trim();
+    const configuredToken = normalizeGoogleSiteVerificationToken(rawToken);
     const expectedFilename = configuredToken.endsWith('.html')
       ? configuredToken
       : configuredToken.startsWith('google')
@@ -10992,6 +10995,68 @@ app.post('/api/ai/help', optionalAuth, async (req: AuthRequest, res) => {
   }
 });
 
+async function injectGoogleVerificationIntoHtml(html: string): Promise<string> {
+  try {
+    const settings = hasDatabaseConfig()
+      ? await getPlatformSettingsRow().catch(() => null)
+      : null;
+    const sc = mergeStorefrontConfig(settings?.storefrontConfig);
+    const rawToken = (
+      sc.googleSiteVerification ||
+      process.env.GOOGLE_SITE_VERIFICATION ||
+      ''
+    ).trim();
+    return injectGoogleSiteVerificationMeta(html, rawToken);
+  } catch {
+    return html;
+  }
+}
+
+function resolveProductionHtmlPath(): string | null {
+  const candidates = [
+    path.join(__dirname, 'index.html'),
+    path.resolve(PROJECT_ROOT, 'dist', 'index.html'),
+    path.resolve(PROJECT_ROOT, 'api', 'index.html'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+const isServerless = Boolean(
+  process.env.VERCEL ||
+    process.env.VERCEL_ENV ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.NOW_REGION ||
+    path.basename(__dirname) === 'api'
+);
+
+if (isServerless) {
+  app.get('*', async (req, res, next) => {
+    if (
+      req.path.startsWith('/api/') ||
+      req.path === '/robots.txt' ||
+      req.path === '/sitemap.xml'
+    ) {
+      return next();
+    }
+    const indexPath = resolveProductionHtmlPath();
+    if (!indexPath) {
+      return res.status(404).send('Application bundle not found.');
+    }
+    try {
+      const rawHtml = fs.readFileSync(indexPath, 'utf8');
+      const html = await injectGoogleVerificationIntoHtml(rawHtml);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      return res.send(html);
+    } catch {
+      return res.sendFile(indexPath);
+    }
+  });
+}
+
 // ---------- Server Bootstrap (Vite Dev Middleware or Static Production) ----------
 
 async function startServer() {
@@ -11004,32 +11069,30 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    app.get(['/', '/index.html'], async (req, res, next) => {
+      try {
+        const rootHtmlPath = path.resolve(PROJECT_ROOT, 'index.html');
+        let html = fs.readFileSync(rootHtmlPath, 'utf8');
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        html = await injectGoogleVerificationIntoHtml(html);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.status(200).send(html);
+      } catch {
+        return next();
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(PROJECT_ROOT, 'dist');
     if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
+      app.use(express.static(distPath, { index: false }));
       app.get('*', async (_req, res) => {
-        const indexPath = path.join(distPath, 'index.html');
+        const indexPath = resolveProductionHtmlPath() || path.join(distPath, 'index.html');
         try {
-          let html = fs.readFileSync(indexPath, 'utf8');
-          const settings = hasDatabaseConfig()
-            ? await getPlatformSettingsRow().catch(() => null)
-            : null;
-          const sc = mergeStorefrontConfig(settings?.storefrontConfig);
-          const token = (
-            sc.googleSiteVerification ||
-            process.env.GOOGLE_SITE_VERIFICATION ||
-            ''
-          ).trim();
-          if (token && !html.includes('name="google-site-verification"')) {
-            const safeToken = token.replace(/["<>]/g, '');
-            html = html.replace(
-              '</head>',
-              `  <meta name="google-site-verification" content="${safeToken}" />\n  </head>`
-            );
-          }
+          const rawHtml = fs.readFileSync(indexPath, 'utf8');
+          const html = await injectGoogleVerificationIntoHtml(rawHtml);
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
           return res.send(html);
         } catch {
           return res.sendFile(indexPath);
@@ -11045,14 +11108,6 @@ async function startServer() {
     console.log(`Foodron BD server (HTTP + WS) listening on http://0.0.0.0:${port}`);
   });
 }
-
-const isServerless = Boolean(
-  process.env.VERCEL ||
-    process.env.VERCEL_ENV ||
-    process.env.AWS_LAMBDA_FUNCTION_NAME ||
-    process.env.NOW_REGION ||
-    path.basename(__dirname) === 'api'
-);
 
 if (!isServerless) {
   startServer();
