@@ -5592,6 +5592,51 @@ function buildDefaultSeoJsonLdGraph(params) {
     ...restaurantNodes
   ];
 }
+function normalizeGoogleAnalyticsId(raw) {
+  const text2 = String(raw || "").trim();
+  if (!text2) return "";
+  const match = text2.match(/\b((?:G|AW|GT)-[A-Z0-9]{4,20})\b/i);
+  return match?.[1] ? match[1].toUpperCase() : "";
+}
+function normalizeGoogleTagManagerId(raw) {
+  const text2 = String(raw || "").trim();
+  if (!text2) return "";
+  const match = text2.match(/\b(GTM-[A-Z0-9]{4,20})\b/i);
+  return match?.[1] ? match[1].toUpperCase() : "";
+}
+function normalizeMetaPixelId(raw) {
+  const text2 = String(raw || "").trim();
+  if (!text2) return "";
+  const fbqMatch = text2.match(/fbq\s*\(\s*['"]init['"]\s*,\s*['"](\d{8,20})['"]/i);
+  if (fbqMatch?.[1]) return fbqMatch[1];
+  const urlMatch = text2.match(/[?&]id=(\d{8,20})\b/i);
+  if (urlMatch?.[1]) return urlMatch[1];
+  const directMatch = text2.match(/\b(\d{8,20})\b/);
+  return directMatch?.[1] || "";
+}
+function buildAnalyticsHeadSnippets(params) {
+  const gaId = normalizeGoogleAnalyticsId(params.googleAnalyticsId);
+  const gtmId = normalizeGoogleTagManagerId(params.googleTagManagerId);
+  const pixelId = normalizeMetaPixelId(params.metaPixelId);
+  const parts = [];
+  if (gaId) {
+    parts.push(
+      `<script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}" data-foodron-tag="ga4"></script>`,
+      `<script data-foodron-tag="ga4-cfg">window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${gaId}');</script>`
+    );
+  }
+  if (gtmId) {
+    parts.push(
+      `<script data-foodron-tag="gtm">(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${gtmId}');</script>`
+    );
+  }
+  if (pixelId) {
+    parts.push(
+      `<script data-foodron-tag="fbpixel">!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${pixelId}');fbq('track','PageView');</script>`
+    );
+  }
+  return parts.join("\n    ");
+}
 function injectDynamicSeoHead(html, params) {
   const safeTitle = escapeHtmlAttr(params.title);
   const safeDesc = escapeHtmlAttr(params.description);
@@ -5678,6 +5723,17 @@ function injectDynamicSeoHead(html, params) {
     );
   }
   out = injectGoogleSiteVerificationMeta(out, params.googleSiteVerification);
+  out = out.replace(
+    /<script\b[^>]*data-foodron-tag=["'][^"']*["'][^>]*>[\s\S]*?<\/script>\s*/gi,
+    ""
+  );
+  if (params.trackingTags) {
+    const snippets = buildAnalyticsHeadSnippets(params.trackingTags);
+    if (snippets && /<\/head>/i.test(out)) {
+      out = out.replace(/<\/head>/i, `    ${snippets}
+  </head>`);
+    }
+  }
   return out;
 }
 
@@ -6480,6 +6536,9 @@ var DEFAULT_STOREFRONT_CONFIG = {
   seoDescriptionBn: "\u0997\u09C1\u09B2\u09B6\u09BE\u09A8, \u09AC\u09A8\u09BE\u09A8\u09C0, \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF, \u0989\u09A4\u09CD\u09A4\u09B0\u09BE \u0993 \u09AE\u09BF\u09B0\u09AA\u09C1\u09B0\u09C7\u09B0 \u09B8\u09C7\u09B0\u09BE \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u09A5\u09C7\u0995\u09C7 \u09AC\u09BF\u0995\u09BE\u09B6, \u09A8\u0997\u09A6 \u0993 \u0995\u09BE\u09B0\u09CD\u09A1\u09C7 \u09A6\u09CD\u09B0\u09C1\u09A4 \u0996\u09BE\u09AC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8\u0964",
   seoKeywords: "food delivery dhaka, online food order bangladesh, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh, foodronbd, foodron bd",
   googleSiteVerification: "EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU",
+  googleAnalyticsId: "",
+  googleTagManagerId: "",
+  metaPixelId: "",
   messengerUrl: "https://www.facebook.com/messages/t/mdrakib.roni.1",
   whatsappNumber: "+8801712345678",
   supportEmail: "support@foodronbd.com"
@@ -6497,7 +6556,7 @@ function mergeStorefrontConfig(raw) {
     } else if (typeof val === "string") {
       if (key === "googleSiteVerification") {
         merged[key] = val.trim() || DEFAULT_STOREFRONT_CONFIG.googleSiteVerification;
-      } else if (key === "featuredActiveOrderId") {
+      } else if (key === "featuredActiveOrderId" || key === "googleAnalyticsId" || key === "googleTagManagerId" || key === "metaPixelId") {
         merged[key] = val.trim();
       } else {
         const trimmed = val.trim();
@@ -9620,6 +9679,7 @@ app.post("/api/auth/sync-password", requireAuth, async (req, res) => {
 app.get("/api/restaurants", async (_req, res) => {
   try {
     const list = await getApprovedRestaurants();
+    res.setHeader("Cache-Control", "public, max-age=15, s-maxage=45, stale-while-revalidate=90");
     res.json({ restaurants: list });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to fetch restaurants" });
@@ -9628,6 +9688,7 @@ app.get("/api/restaurants", async (_req, res) => {
 app.get("/api/products", async (_req, res) => {
   try {
     const products = await getStorefrontProducts();
+    res.setHeader("Cache-Control", "public, max-age=15, s-maxage=45, stale-while-revalidate=90");
     res.json({ products });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to fetch storefront products" });
@@ -9639,6 +9700,7 @@ app.get("/api/restaurants/:slug", async (req, res) => {
     if (!data) {
       return res.status(404).json({ error: "Restaurant not found" });
     }
+    res.setHeader("Cache-Control", "public, max-age=15, s-maxage=45, stale-while-revalidate=90");
     res.json(data);
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to fetch restaurant" });
@@ -9647,6 +9709,7 @@ app.get("/api/restaurants/:slug", async (req, res) => {
 app.get("/api/coupons", async (_req, res) => {
   try {
     const list = await getActiveCoupons();
+    res.setHeader("Cache-Control", "public, max-age=20, s-maxage=60, stale-while-revalidate=120");
     res.json({ coupons: list });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to fetch coupons" });
@@ -14039,6 +14102,11 @@ app.post(
       const safeStem = (parsed.data.filename || "food").replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9-_]+/g, "-").slice(0, 32) || "food";
       const outName = `${safeStem}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
       if (process.env.VERCEL) {
+        if (buffer.byteLength > 450 * 1024) {
+          return res.status(400).json({
+            error: "Compressed image is still over 450 KB. Please choose a smaller photo to save database bandwidth."
+          });
+        }
         return res.status(201).json({
           imageUrl: `data:${parsedImg.mimeType};base64,${parsedImg.base64Data}`
         });
@@ -15019,7 +15087,29 @@ app.patch(
       if (existing.length === 0) return res.status(404).json({ error: "Settings missing" });
       const cur = existing[0];
       const curStorefront = cur.storefrontConfig && typeof cur.storefrontConfig === "object" ? cur.storefrontConfig : {};
-      const nextStorefront = req.body.storefrontConfig && typeof req.body.storefrontConfig === "object" ? { ...curStorefront, ...req.body.storefrontConfig } : curStorefront;
+      const incomingStorefront = req.body.storefrontConfig && typeof req.body.storefrontConfig === "object" ? req.body.storefrontConfig : null;
+      const sanitizedStorefront = incomingStorefront ? {
+        ...incomingStorefront,
+        ...typeof incomingStorefront.googleSiteVerification === "string" ? {
+          googleSiteVerification: normalizeGoogleSiteVerificationToken(
+            incomingStorefront.googleSiteVerification
+          )
+        } : {},
+        ...typeof incomingStorefront.googleAnalyticsId === "string" ? {
+          googleAnalyticsId: normalizeGoogleAnalyticsId(
+            incomingStorefront.googleAnalyticsId
+          )
+        } : {},
+        ...typeof incomingStorefront.googleTagManagerId === "string" ? {
+          googleTagManagerId: normalizeGoogleTagManagerId(
+            incomingStorefront.googleTagManagerId
+          )
+        } : {},
+        ...typeof incomingStorefront.metaPixelId === "string" ? {
+          metaPixelId: normalizeMetaPixelId(incomingStorefront.metaPixelId)
+        } : {}
+      } : null;
+      const nextStorefront = sanitizedStorefront ? { ...curStorefront, ...sanitizedStorefront } : curStorefront;
       const updated = await db.update(platformSettings).set({
         platformName: typeof req.body.platformName === "string" && req.body.platformName.trim() ? req.body.platformName.trim() : cur.platformName,
         defaultCommissionPct: req.body.defaultCommissionPct ?? cur.defaultCommissionPct,
@@ -17197,6 +17287,11 @@ async function injectDynamicSeoIntoHtml(html, req) {
     const restSlug = typeof req.query.restaurant === "string" ? req.query.restaurant.trim() : "";
     const areaQuery = typeof req.query.area === "string" ? req.query.area.trim() : "";
     const cuisineQuery = typeof req.query.cuisine === "string" ? req.query.cuisine.trim() : "";
+    const trackingTags = {
+      googleAnalyticsId: sc.googleAnalyticsId,
+      googleTagManagerId: sc.googleTagManagerId,
+      metaPixelId: sc.metaPixelId
+    };
     if (restSlug && hasDatabaseConfig()) {
       const restData = await getRestaurantBySlug(restSlug).catch(() => null);
       if (restData?.restaurant) {
@@ -17213,6 +17308,7 @@ async function injectDynamicSeoIntoHtml(html, req) {
           ogImageUrl: ogImageUrl2,
           siteName: "Foodron BD",
           googleSiteVerification: rawToken,
+          trackingTags,
           jsonLdGraph: [
             {
               "@type": "WebSite",
@@ -17267,6 +17363,7 @@ async function injectDynamicSeoIntoHtml(html, req) {
         ogImageUrl,
         siteName: "Foodron BD",
         googleSiteVerification: rawToken,
+        trackingTags,
         jsonLdGraph: [
           {
             "@type": "CollectionPage",
@@ -17299,6 +17396,7 @@ async function injectDynamicSeoIntoHtml(html, req) {
       ogImageUrl,
       siteName: "Foodron BD",
       googleSiteVerification: rawToken,
+      trackingTags,
       jsonLdGraph: buildDefaultSeoJsonLdGraph({
         origin,
         brandName: "Foodron BD",

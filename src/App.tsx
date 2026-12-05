@@ -71,7 +71,10 @@ import {
   formatMapRestaurantOfferBadge,
   getDishStockStatusMeta,
   matchCanonicalAreaFromHints,
+  normalizeGoogleAnalyticsId,
   normalizeGoogleSiteVerificationToken,
+  normalizeGoogleTagManagerId,
+  normalizeMetaPixelId,
   resolveAbsoluteSeoUrl,
   resolveNearestAreaFromList,
   resolveRestaurantSlugById,
@@ -794,6 +797,62 @@ function MarketplaceApp() {
       };
 
       jsonLdEl.textContent = JSON.stringify(structuredData);
+
+      // Sync optional Analytics / Tag Manager / Meta Pixel tags configured in Admin Panel
+      const gaId = normalizeGoogleAnalyticsId(sc.googleAnalyticsId);
+      const existingGaSrc = document.getElementById('foodron-ga4-src') as HTMLScriptElement | null;
+      const existingGaCfg = document.getElementById('foodron-ga4-cfg') as HTMLScriptElement | null;
+      if (gaId) {
+        if (existingGaSrc?.getAttribute('data-tag-id') !== gaId) {
+          existingGaSrc?.remove();
+          existingGaCfg?.remove();
+          const s1 = document.createElement('script');
+          s1.id = 'foodron-ga4-src';
+          s1.async = true;
+          s1.setAttribute('data-tag-id', gaId);
+          s1.src = `https://www.googletagmanager.com/gtag/js?id=${gaId}`;
+          document.head.appendChild(s1);
+
+          const s2 = document.createElement('script');
+          s2.id = 'foodron-ga4-cfg';
+          s2.setAttribute('data-tag-id', gaId);
+          s2.text = `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${gaId}');`;
+          document.head.appendChild(s2);
+        }
+      } else {
+        existingGaSrc?.remove();
+        existingGaCfg?.remove();
+      }
+
+      const gtmId = normalizeGoogleTagManagerId(sc.googleTagManagerId);
+      const existingGtm = document.getElementById('foodron-gtm-src') as HTMLScriptElement | null;
+      if (gtmId) {
+        if (existingGtm?.getAttribute('data-tag-id') !== gtmId) {
+          existingGtm?.remove();
+          const gtmScript = document.createElement('script');
+          gtmScript.id = 'foodron-gtm-src';
+          gtmScript.setAttribute('data-tag-id', gtmId);
+          gtmScript.text = `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${gtmId}');`;
+          document.head.appendChild(gtmScript);
+        }
+      } else {
+        existingGtm?.remove();
+      }
+
+      const pixelId = normalizeMetaPixelId(sc.metaPixelId);
+      const existingPixel = document.getElementById('foodron-fbpixel-src') as HTMLScriptElement | null;
+      if (pixelId) {
+        if (existingPixel?.getAttribute('data-tag-id') !== pixelId) {
+          existingPixel?.remove();
+          const pxScript = document.createElement('script');
+          pxScript.id = 'foodron-fbpixel-src';
+          pxScript.setAttribute('data-tag-id', pixelId);
+          pxScript.text = `!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${pixelId}');fbq('track','PageView');`;
+          document.head.appendChild(pxScript);
+        }
+      } else {
+        existingPixel?.remove();
+      }
     } catch {
       // non-fatal SEO injection guard
     }

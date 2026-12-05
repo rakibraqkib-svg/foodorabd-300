@@ -333,6 +333,9 @@ export interface StorefrontConfig {
   seoDescriptionBn: string;
   seoKeywords: string;
   googleSiteVerification: string;
+  googleAnalyticsId: string;
+  googleTagManagerId: string;
+  metaPixelId: string;
   messengerUrl: string;
   whatsappNumber: string;
   supportEmail: string;

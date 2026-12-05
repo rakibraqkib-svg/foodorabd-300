@@ -427,13 +427,17 @@ export function useRealtimeEvents(options: {
     window.addEventListener('focus', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
-    // Continuous fast polling safety net so all screens auto-update without manual browser reload
-    const effectiveInterval = Math.max(3000, pollFallbackMs);
+    // Bandwidth-safe polling safety net (15s minimum fallback; instant updates still arrive via WS/SSE)
+    const effectiveInterval = Math.max(15000, pollFallbackMs);
     let ticks = 0;
     const syncInterval =
       pollFallbackMs > 0
         ? setInterval(() => {
             if (document.visibilityState !== 'visible') return;
+            if (ws?.readyState === WebSocket.OPEN && ticks % 3 !== 0) {
+              ticks += 1;
+              return;
+            }
             ticks += 1;
             onSyncRef.current?.();
           }, effectiveInterval)

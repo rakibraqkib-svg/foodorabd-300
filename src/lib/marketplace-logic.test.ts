@@ -3448,4 +3448,64 @@ test('resolveAbsoluteSeoUrl, buildDefaultSeoJsonLdGraph, and injectDynamicSeoHea
   assert.ok(updated.includes('"@type":"WebSite"'));
 });
 
+test('normalizeGoogleAnalyticsId, normalizeGoogleTagManagerId, normalizeMetaPixelId, and buildAnalyticsHeadSnippets sanitize pasted scripts safely', async () => {
+  const {
+    normalizeGoogleAnalyticsId,
+    normalizeGoogleTagManagerId,
+    normalizeMetaPixelId,
+    buildAnalyticsHeadSnippets,
+    injectDynamicSeoHead,
+  } = await import('./marketplace-logic');
+
+  assert.equal(normalizeGoogleAnalyticsId('g-abc1234xyz'), 'G-ABC1234XYZ');
+  assert.equal(
+    normalizeGoogleAnalyticsId(
+      '<script async src="https://www.googletagmanager.com/gtag/js?id=G-9876ZYXW"></script>'
+    ),
+    'G-9876ZYXW'
+  );
+  assert.equal(normalizeGoogleAnalyticsId('<script>alert(1)</script>'), '');
+
+  assert.equal(normalizeGoogleTagManagerId('gtm-ab12cd3'), 'GTM-AB12CD3');
+  assert.equal(
+    normalizeGoogleTagManagerId(
+      "<!-- Google Tag Manager --><script>(w,d,s,l,i){...}(window,document,'script','dataLayer','GTM-N998877');</script>"
+    ),
+    'GTM-N998877'
+  );
+  assert.equal(normalizeGoogleTagManagerId('javascript:alert(1)'), '');
+
+  assert.equal(normalizeMetaPixelId('123456789012345'), '123456789012345');
+  assert.equal(
+    normalizeMetaPixelId("fbq('init', '99887766554433'); fbq('track', 'PageView');"),
+    '99887766554433'
+  );
+  assert.equal(normalizeMetaPixelId('bad_xss_<script>'), '');
+
+  const snippets = buildAnalyticsHeadSnippets({
+    googleAnalyticsId: 'G-TEST1234',
+    googleTagManagerId: 'GTM-TEST567',
+    metaPixelId: '112233445566',
+  });
+  assert.ok(snippets.includes('https://www.googletagmanager.com/gtag/js?id=G-TEST1234'));
+  assert.ok(snippets.includes("'GTM-TEST567'"));
+  assert.ok(snippets.includes("fbq('init','112233445566')"));
+
+  const injected = injectDynamicSeoHead('<html><head><title>Test</title></head><body></body></html>', {
+    title: 'Foodron BD',
+    description: 'Order food',
+    canonicalUrl: 'https://foodron.vercel.app/',
+    ogImageUrl: 'https://foodron.vercel.app/og-banner.jpg',
+    trackingTags: {
+      googleAnalyticsId: 'G-TEST1234',
+      googleTagManagerId: 'GTM-TEST567',
+      metaPixelId: '112233445566',
+    },
+  });
+  assert.ok(injected.includes('id=G-TEST1234'));
+  assert.ok(injected.includes('GTM-TEST567'));
+  assert.ok(injected.includes("fbq('init','112233445566')"));
+});
+
+
 

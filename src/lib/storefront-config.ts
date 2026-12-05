@@ -52,6 +52,9 @@ export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
   seoKeywords:
     'food delivery dhaka, online food order bangladesh, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh, foodronbd, foodron bd',
   googleSiteVerification: 'EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU',
+  googleAnalyticsId: '',
+  googleTagManagerId: '',
+  metaPixelId: '',
   messengerUrl: 'https://www.facebook.com/messages/t/mdrakib.roni.1',
   whatsappNumber: '+8801712345678',
   supportEmail: 'support@foodronbd.com',
@@ -73,7 +76,12 @@ export function mergeStorefrontConfig(
       if (key === 'googleSiteVerification') {
         (merged as Record<string, unknown>)[key] =
           val.trim() || DEFAULT_STOREFRONT_CONFIG.googleSiteVerification;
-      } else if (key === 'featuredActiveOrderId') {
+      } else if (
+        key === 'featuredActiveOrderId' ||
+        key === 'googleAnalyticsId' ||
+        key === 'googleTagManagerId' ||
+        key === 'metaPixelId'
+      ) {
         (merged as Record<string, unknown>)[key] = val.trim();
       } else {
         const trimmed = val.trim();

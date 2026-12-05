@@ -55,6 +55,7 @@ import {
 } from '../lib/realtime';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
+import { compressImageFileToDataUrl } from '../lib/image-upload';
 import {
   ADMIN_PIN_DEFAULT_EMAIL,
   AI_PROVIDER_PRESETS,
@@ -78,6 +79,10 @@ import {
   isOwnerRestaurant,
   isProtectedSuperAdminEmail,
   mergeDeliveryFinancialConfig,
+  normalizeGoogleAnalyticsId,
+  normalizeGoogleSiteVerificationToken,
+  normalizeGoogleTagManagerId,
+  normalizeMetaPixelId,
   ORDER_EMAIL_TEMPLATE_PRESETS,
   OrderStatus,
   PRIMARY_SUPER_ADMIN_EMAIL,
@@ -971,12 +976,7 @@ export function AdminDashboard({
     setModalError(null);
     setFeedback(null);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Could not read file'));
-        reader.readAsDataURL(file);
-      });
+      const dataUrl = await compressImageFileToDataUrl(file, { maxDim: 900, quality: 0.78 });
       const res = await apiFetch<{ imageUrl: string }>('/api/upload-image', {
         method: 'POST',
         body: JSON.stringify({ dataUrl, filename: file.name }),
@@ -1064,14 +1064,24 @@ export function AdminDashboard({
     e.preventDefault();
     setSavingFrontend(true);
     try {
+      const sanitizedForm: StorefrontConfig = {
+        ...storefrontForm,
+        googleSiteVerification: normalizeGoogleSiteVerificationToken(
+          storefrontForm.googleSiteVerification
+        ),
+        googleAnalyticsId: normalizeGoogleAnalyticsId(storefrontForm.googleAnalyticsId),
+        googleTagManagerId: normalizeGoogleTagManagerId(storefrontForm.googleTagManagerId),
+        metaPixelId: normalizeMetaPixelId(storefrontForm.metaPixelId),
+      };
+      setStorefrontForm(sanitizedForm);
       await apiFetch('/api/admin/settings', {
         method: 'PATCH',
-        body: JSON.stringify({ storefrontConfig: storefrontForm }),
+        body: JSON.stringify({ storefrontConfig: sanitizedForm }),
       });
       setFeedback(
         lang === 'bn'
-          ? 'ফ্রন্টএন্ড কন্ট্রোল ও স্টোরফ্রন্ট ডিজাইন লাইভ আপডেট হয়েছে।'
-          : 'Frontend storefront controls saved and published live!'
+          ? 'ফ্রন্টএন্ড কন্ট্রোল, SEO ও ট্র্যাকিং ট্যাগ লাইভ আপডেট হয়েছে।'
+          : 'Frontend storefront controls, SEO & tracking tags saved and published live!'
       );
       await loadAdmin();
       await onRestaurantsMutated();
@@ -5240,6 +5250,141 @@ export function AdminDashboard({
                       }
                       className="w-full px-3 py-2 border border-neutral-200 rounded-lg"
                     />
+                  </div>
+                </div>
+
+                {/* Self-Service Tracking & Marketing Tags (GA4, Google Tag Manager, Meta Pixel) */}
+                <div className="p-3.5 rounded-xl bg-[#FAFAFB] border border-neutral-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-[#2E3138]">
+                        {lang === 'bn'
+                          ? 'অ্যানালিটিক্স, Google Tag Manager ও Pixel ট্যাগ'
+                          : 'Google Analytics, Tag Manager & Meta Pixel Tags'}
+                      </p>
+                      <p className="text-[11px] text-neutral-500">
+                        {lang === 'bn'
+                          ? 'শুধু ID অথবা পুরো <script> ট্যাগ পেস্ট করলেই অটো-সেট হয়ে যাবে — তারপর Save করুন।'
+                          : 'Paste your tag ID or the full <script> snippet — we auto-extract the ID safely.'}
+                      </p>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingFrontend}
+                      className="px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      {savingFrontend
+                        ? lang === 'bn'
+                          ? 'সেভ হচ্ছে...'
+                          : 'Saving...'
+                        : lang === 'bn'
+                        ? 'ট্যাগ ও SEO সেভ করুন'
+                        : 'Save Tags & SEO'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-semibold text-neutral-700">
+                          Google Analytics (GA4 ID)
+                        </label>
+                        {normalizeGoogleAnalyticsId(storefrontForm.googleAnalyticsId) && (
+                          <span className="text-[10px] font-bold text-emerald-700">Active</span>
+                        )}
+                      </div>
+                      <input
+                        value={storefrontForm.googleAnalyticsId}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const extracted = normalizeGoogleAnalyticsId(raw);
+                          setStorefrontForm({
+                            ...storefrontForm,
+                            googleAnalyticsId:
+                              raw.includes('<') && extracted ? extracted : raw,
+                          });
+                        }}
+                        onBlur={(e) => {
+                          const cleaned = normalizeGoogleAnalyticsId(e.target.value);
+                          if (cleaned || !e.target.value.trim()) {
+                            setStorefrontForm({
+                              ...storefrontForm,
+                              googleAnalyticsId: cleaned,
+                            });
+                          }
+                        }}
+                        placeholder="G-XXXXXXXXXX or paste gtag script"
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg bg-white font-mono-nums"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-semibold text-neutral-700">
+                          Google Tag Manager (GTM)
+                        </label>
+                        {normalizeGoogleTagManagerId(storefrontForm.googleTagManagerId) && (
+                          <span className="text-[10px] font-bold text-emerald-700">Active</span>
+                        )}
+                      </div>
+                      <input
+                        value={storefrontForm.googleTagManagerId}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const extracted = normalizeGoogleTagManagerId(raw);
+                          setStorefrontForm({
+                            ...storefrontForm,
+                            googleTagManagerId:
+                              raw.includes('<') && extracted ? extracted : raw,
+                          });
+                        }}
+                        onBlur={(e) => {
+                          const cleaned = normalizeGoogleTagManagerId(e.target.value);
+                          if (cleaned || !e.target.value.trim()) {
+                            setStorefrontForm({
+                              ...storefrontForm,
+                              googleTagManagerId: cleaned,
+                            });
+                          }
+                        }}
+                        placeholder="GTM-XXXXXXX or paste GTM script"
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg bg-white font-mono-nums"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-semibold text-neutral-700">
+                          Meta / Facebook Pixel ID
+                        </label>
+                        {normalizeMetaPixelId(storefrontForm.metaPixelId) && (
+                          <span className="text-[10px] font-bold text-emerald-700">Active</span>
+                        )}
+                      </div>
+                      <input
+                        value={storefrontForm.metaPixelId}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const extracted = normalizeMetaPixelId(raw);
+                          setStorefrontForm({
+                            ...storefrontForm,
+                            metaPixelId:
+                              raw.includes('<') && extracted ? extracted : raw,
+                          });
+                        }}
+                        onBlur={(e) => {
+                          const cleaned = normalizeMetaPixelId(e.target.value);
+                          if (cleaned || !e.target.value.trim()) {
+                            setStorefrontForm({
+                              ...storefrontForm,
+                              metaPixelId: cleaned,
+                            });
+                          }
+                        }}
+                        placeholder="123456789012345 or paste Pixel script"
+                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg bg-white font-mono-nums"
+                      />
+                    </div>
                   </div>
                 </div>
 

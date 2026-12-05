@@ -7485,6 +7485,61 @@ export function buildDefaultSeoJsonLdGraph(params: {
   ];
 }
 
+export function normalizeGoogleAnalyticsId(raw?: string | null): string {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const match = text.match(/\b((?:G|AW|GT)-[A-Z0-9]{4,20})\b/i);
+  return match?.[1] ? match[1].toUpperCase() : '';
+}
+
+export function normalizeGoogleTagManagerId(raw?: string | null): string {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const match = text.match(/\b(GTM-[A-Z0-9]{4,20})\b/i);
+  return match?.[1] ? match[1].toUpperCase() : '';
+}
+
+export function normalizeMetaPixelId(raw?: string | null): string {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const fbqMatch = text.match(/fbq\s*\(\s*['"]init['"]\s*,\s*['"](\d{8,20})['"]/i);
+  if (fbqMatch?.[1]) return fbqMatch[1];
+  const urlMatch = text.match(/[?&]id=(\d{8,20})\b/i);
+  if (urlMatch?.[1]) return urlMatch[1];
+  const directMatch = text.match(/\b(\d{8,20})\b/);
+  return directMatch?.[1] || '';
+}
+
+export function buildAnalyticsHeadSnippets(params: {
+  googleAnalyticsId?: string | null;
+  googleTagManagerId?: string | null;
+  metaPixelId?: string | null;
+}): string {
+  const gaId = normalizeGoogleAnalyticsId(params.googleAnalyticsId);
+  const gtmId = normalizeGoogleTagManagerId(params.googleTagManagerId);
+  const pixelId = normalizeMetaPixelId(params.metaPixelId);
+  const parts: string[] = [];
+
+  if (gaId) {
+    parts.push(
+      `<script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}" data-foodron-tag="ga4"></script>`,
+      `<script data-foodron-tag="ga4-cfg">window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${gaId}');</script>`
+    );
+  }
+  if (gtmId) {
+    parts.push(
+      `<script data-foodron-tag="gtm">(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${gtmId}');</script>`
+    );
+  }
+  if (pixelId) {
+    parts.push(
+      `<script data-foodron-tag="fbpixel">!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${pixelId}');fbq('track','PageView');</script>`
+    );
+  }
+
+  return parts.join('\n    ');
+}
+
 export function injectDynamicSeoHead(
   html: string,
   params: {
@@ -7496,6 +7551,11 @@ export function injectDynamicSeoHead(
     siteName?: string;
     googleSiteVerification?: string | null;
     jsonLdGraph?: Record<string, unknown>[];
+    trackingTags?: {
+      googleAnalyticsId?: string | null;
+      googleTagManagerId?: string | null;
+      metaPixelId?: string | null;
+    };
   }
 ): string {
   const safeTitle = escapeHtmlAttr(params.title);
@@ -7586,6 +7646,18 @@ export function injectDynamicSeoHead(
   }
 
   out = injectGoogleSiteVerificationMeta(out, params.googleSiteVerification);
+
+  out = out.replace(
+    /<script\b[^>]*data-foodron-tag=["'][^"']*["'][^>]*>[\s\S]*?<\/script>\s*/gi,
+    ''
+  );
+  if (params.trackingTags) {
+    const snippets = buildAnalyticsHeadSnippets(params.trackingTags);
+    if (snippets && /<\/head>/i.test(out)) {
+      out = out.replace(/<\/head>/i, `    ${snippets}\n  </head>`);
+    }
+  }
+
   return out;
 }
 

@@ -130,7 +130,10 @@ import {
   buildDefaultSeoJsonLdGraph,
   injectDynamicSeoHead,
   injectGoogleSiteVerificationMeta,
+  normalizeGoogleAnalyticsId,
   normalizeGoogleSiteVerificationToken,
+  normalizeGoogleTagManagerId,
+  normalizeMetaPixelId,
   resolveAbsoluteSeoUrl,
 } from './src/lib/marketplace-logic.ts';
 import { mergeStorefrontConfig } from './src/lib/storefront-config.ts';
@@ -1462,6 +1465,7 @@ app.post('/api/auth/sync-password', requireAuth, async (req: AuthRequest, res) =
 app.get('/api/restaurants', async (_req, res) => {
   try {
     const list = await getApprovedRestaurants();
+    res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=45, stale-while-revalidate=90');
     res.json({ restaurants: list });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch restaurants' });
@@ -1471,6 +1475,7 @@ app.get('/api/restaurants', async (_req, res) => {
 app.get('/api/products', async (_req, res) => {
   try {
     const products = await getStorefrontProducts();
+    res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=45, stale-while-revalidate=90');
     res.json({ products });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch storefront products' });
@@ -1483,6 +1488,7 @@ app.get('/api/restaurants/:slug', async (req, res) => {
     if (!data) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
+    res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=45, stale-while-revalidate=90');
     res.json(data);
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch restaurant' });
@@ -1492,6 +1498,7 @@ app.get('/api/restaurants/:slug', async (req, res) => {
 app.get('/api/coupons', async (_req, res) => {
   try {
     const list = await getActiveCoupons();
+    res.setHeader('Cache-Control', 'public, max-age=20, s-maxage=60, stale-while-revalidate=120');
     res.json({ coupons: list });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch coupons' });
@@ -7160,6 +7167,12 @@ app.post(
         .slice(0, 32) || 'food';
       const outName = `${safeStem}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
       if (process.env.VERCEL) {
+        if (buffer.byteLength > 450 * 1024) {
+          return res.status(400).json({
+            error:
+              'Compressed image is still over 450 KB. Please choose a smaller photo to save database bandwidth.',
+          });
+        }
         return res.status(201).json({
           imageUrl: `data:${parsedImg.mimeType};base64,${parsedImg.base64Data}`,
         });
@@ -8343,10 +8356,44 @@ app.patch(
       const cur = existing[0];
       const curStorefront =
         cur.storefrontConfig && typeof cur.storefrontConfig === 'object' ? cur.storefrontConfig : {};
-      const nextStorefront =
+      const incomingStorefront =
         req.body.storefrontConfig && typeof req.body.storefrontConfig === 'object'
-          ? { ...curStorefront, ...req.body.storefrontConfig }
-          : curStorefront;
+          ? (req.body.storefrontConfig as Record<string, unknown>)
+          : null;
+      const sanitizedStorefront = incomingStorefront
+        ? {
+            ...incomingStorefront,
+            ...(typeof incomingStorefront.googleSiteVerification === 'string'
+              ? {
+                  googleSiteVerification: normalizeGoogleSiteVerificationToken(
+                    incomingStorefront.googleSiteVerification
+                  ),
+                }
+              : {}),
+            ...(typeof incomingStorefront.googleAnalyticsId === 'string'
+              ? {
+                  googleAnalyticsId: normalizeGoogleAnalyticsId(
+                    incomingStorefront.googleAnalyticsId
+                  ),
+                }
+              : {}),
+            ...(typeof incomingStorefront.googleTagManagerId === 'string'
+              ? {
+                  googleTagManagerId: normalizeGoogleTagManagerId(
+                    incomingStorefront.googleTagManagerId
+                  ),
+                }
+              : {}),
+            ...(typeof incomingStorefront.metaPixelId === 'string'
+              ? {
+                  metaPixelId: normalizeMetaPixelId(incomingStorefront.metaPixelId),
+                }
+              : {}),
+          }
+        : null;
+      const nextStorefront = sanitizedStorefront
+        ? { ...curStorefront, ...sanitizedStorefront }
+        : curStorefront;
 
       const updated = await db
         .update(platformSettings)
@@ -11023,6 +11070,12 @@ async function injectDynamicSeoIntoHtml(
     const areaQuery = typeof req.query.area === 'string' ? req.query.area.trim() : '';
     const cuisineQuery = typeof req.query.cuisine === 'string' ? req.query.cuisine.trim() : '';
 
+    const trackingTags = {
+      googleAnalyticsId: sc.googleAnalyticsId,
+      googleTagManagerId: sc.googleTagManagerId,
+      metaPixelId: sc.metaPixelId,
+    };
+
     if (restSlug && hasDatabaseConfig()) {
       const restData = await getRestaurantBySlug(restSlug).catch(() => null);
       if (restData?.restaurant) {
@@ -11039,6 +11092,7 @@ async function injectDynamicSeoIntoHtml(
           ogImageUrl,
           siteName: 'Foodron BD',
           googleSiteVerification: rawToken,
+          trackingTags,
           jsonLdGraph: [
             {
               '@type': 'WebSite',
@@ -11101,6 +11155,7 @@ async function injectDynamicSeoIntoHtml(
         ogImageUrl,
         siteName: 'Foodron BD',
         googleSiteVerification: rawToken,
+        trackingTags,
         jsonLdGraph: [
           {
             '@type': 'CollectionPage',
@@ -11136,6 +11191,7 @@ async function injectDynamicSeoIntoHtml(
       ogImageUrl,
       siteName: 'Foodron BD',
       googleSiteVerification: rawToken,
+      trackingTags,
       jsonLdGraph: buildDefaultSeoJsonLdGraph({
         origin,
         brandName: 'Foodron BD',

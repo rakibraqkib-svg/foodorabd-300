@@ -51,6 +51,7 @@ import {
   YAxis,
 } from 'recharts';
 import { apiFetch, getAuthToken } from '../lib/api';
+import { compressImageFileToDataUrl } from '../lib/image-upload';
 import { BANGLADESH_AREAS, getBangladeshAreaSelectPresets } from '../lib/i18n';
 import {
   emitLocalRealtimeSignal,
@@ -874,12 +875,7 @@ export function VendorDashboard({
     setUploadingImage(true);
     setFeedback(null);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Could not read selected image'));
-        reader.readAsDataURL(file);
-      });
+      const dataUrl = await compressImageFileToDataUrl(file, { maxDim: 900, quality: 0.78 });
       const res = await apiFetch<{ imageUrl: string }>('/api/upload-image', {
         method: 'POST',
         body: JSON.stringify({ dataUrl, filename: file.name }),
