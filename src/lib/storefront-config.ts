@@ -43,14 +43,14 @@ export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
   maintenanceMode: false,
   maintenanceMessage:
     'Scheduled kitchen & courier maintenance is in progress. Ordering will resume shortly.',
-  seoTitleEn: 'Foodron BD | Order Food Online in Dhaka — Biriyani, Burgers & Fast Delivery',
+  seoTitleEn: 'Foodron BD — Order Food Online in Dhaka & Bangladesh',
   seoTitleBn: 'ফুডরন বিডি | ঢাকায় অনলাইনে খাবার অর্ডার করুন — দ্রুত ডেলিভারি',
   seoDescriptionEn:
-    'Order food online from top Dhaka restaurants & cloud kitchens. Fast delivery across Gulshan, Banani, Dhanmondi, Uttara & Mirpur with bKash, Nagad & SSLCommerz.',
+    'Order kacchi biriyani, burgers, pizza & kababs online across Dhaka & Bangladesh on Foodron BD with fast delivery, bKash & Nagad.',
   seoDescriptionBn:
     'গুলশান, বনানী, ধানমন্ডি, উত্তরা ও মিরপুরের সেরা রেস্টুরেন্ট থেকে বিকাশ, নগদ ও কার্ডে দ্রুত খাবার অর্ডার করুন।',
   seoKeywords:
-    'food delivery dhaka, online food order bangladesh, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh',
+    'food delivery dhaka, online food order bangladesh, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh, foodronbd, foodron bd',
   googleSiteVerification: 'EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU',
   messengerUrl: 'https://www.facebook.com/messages/t/mdrakib.roni.1',
   whatsappNumber: '+8801712345678',

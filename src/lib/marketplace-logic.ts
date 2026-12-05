@@ -7302,3 +7302,291 @@ export function injectGoogleSiteVerificationMeta(
   }
   return html;
 }
+
+export function parseApiJsonResponse(
+  rawText: string,
+  ok: boolean,
+  status: number
+): Record<string, any> {
+  const trimmed = typeof rawText === 'string' ? rawText.trim() : '';
+  let data: Record<string, any> = {};
+  let parseFailed = false;
+
+  if (trimmed) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object') {
+        data = parsed;
+      } else {
+        parseFailed = true;
+      }
+    } catch {
+      parseFailed = true;
+    }
+  }
+
+  if (!ok) {
+    const rawErr = data?.error as unknown;
+    const extractedErr =
+      typeof rawErr === 'string'
+        ? rawErr
+        : rawErr &&
+          typeof rawErr === 'object' &&
+          typeof (rawErr as { message?: unknown }).message === 'string'
+        ? String((rawErr as { message: string }).message)
+        : typeof data?.message === 'string'
+        ? data.message
+        : '';
+    const snippet = trimmed && !trimmed.startsWith('<') ? trimmed.slice(0, 180) : '';
+    throw new Error(extractedErr || snippet || `Request failed (${status})`);
+  }
+
+  if (trimmed && parseFailed) {
+    throw new Error(`Unexpected non-JSON server response (${status})`);
+  }
+
+  return data;
+}
+
+export function resolveAbsoluteSeoUrl(
+  origin: string,
+  urlOrPath?: string | null,
+  fallbackPath = '/og-banner.jpg'
+): string {
+  const cleanOrigin = String(origin || 'https://foodron.vercel.app').replace(/\/+$/, '');
+  const safeFallback = fallbackPath.startsWith('/') ? fallbackPath : `/${fallbackPath}`;
+  const raw = String(urlOrPath || '').trim();
+  if (!raw || raw.startsWith('/src/assets/') || raw.startsWith('data:')) {
+    return `${cleanOrigin}${safeFallback}`;
+  }
+  if (/^https?:\/\//i.test(raw)) {
+    return raw;
+  }
+  if (raw.startsWith('/')) {
+    return `${cleanOrigin}${raw}`;
+  }
+  return `${cleanOrigin}/${raw}`;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function upsertHeadTag(
+  html: string,
+  regex: RegExp,
+  replacement: string
+): string {
+  if (regex.test(html)) {
+    return html.replace(regex, replacement);
+  }
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `    ${replacement}\n  </head>`);
+  }
+  return html;
+}
+
+export function buildDefaultSeoJsonLdGraph(params: {
+  origin: string;
+  brandName: string;
+  description: string;
+  ogImageUrl: string;
+  restaurants?: Array<{
+    name: string;
+    slug: string;
+    cuisine: string;
+    area: string;
+    coverUrl?: string | null;
+    rating?: number | string | null;
+    reviewCount?: number | null;
+  }>;
+}): Record<string, unknown>[] {
+  const cleanOrigin = String(params.origin || 'https://foodron.vercel.app').replace(/\/+$/, '');
+  const brand = String(params.brandName || 'Foodron BD').trim() || 'Foodron BD';
+  const restaurantNodes = (params.restaurants || []).slice(0, 12).map((r) => ({
+    '@type': 'Restaurant',
+    name: r.name,
+    url: `${cleanOrigin}/?restaurant=${encodeURIComponent(r.slug)}`,
+    servesCuisine: r.cuisine,
+    image: resolveAbsoluteSeoUrl(cleanOrigin, r.coverUrl, '/og-banner.jpg'),
+    address: {
+      '@type': 'PostalAddress',
+      addressLocality: r.area || 'Dhaka',
+      addressRegion: r.area || 'Dhaka',
+      addressCountry: 'BD',
+    },
+    aggregateRating: {
+      '@type': 'AggregateRating',
+      ratingValue: Number(r.rating) || 4.7,
+      reviewCount: Math.max(1, Number(r.reviewCount) || 1),
+    },
+  }));
+
+  return [
+    {
+      '@type': 'WebSite',
+      name: brand,
+      url: `${cleanOrigin}/`,
+      description: params.description,
+      inLanguage: ['en-BD', 'bn-BD'],
+      potentialAction: {
+        '@type': 'SearchAction',
+        target: `${cleanOrigin}/?q={search_term_string}`,
+        'query-input': 'required name=search_term_string',
+      },
+    },
+    {
+      '@type': 'Organization',
+      name: brand,
+      url: `${cleanOrigin}/`,
+      logo: `${cleanOrigin}/foodora-icon.svg`,
+      image: params.ogImageUrl,
+      areaServed: {
+        '@type': 'Country',
+        name: 'Bangladesh',
+      },
+    },
+    {
+      '@type': 'FoodEstablishment',
+      name: brand,
+      url: `${cleanOrigin}/`,
+      image: params.ogImageUrl,
+      priceRange: '৳৳',
+      servesCuisine: ['Bangladeshi', 'Kacchi Biriyani', 'Burgers', 'Pizza', 'Kabab'],
+      areaServed: 'Bangladesh',
+      description: params.description,
+    },
+    {
+      '@type': 'FAQPage',
+      mainEntity: [
+        {
+          '@type': 'Question',
+          name: 'How does food delivery work on Foodron BD?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Choose dishes from Dhaka or any Bangladesh restaurant, review your cart with instant Pathao Food, Foodron Express Rider, Steadfast, or RedX delivery fee calculation, and pay via bKash, Nagad, SSLCommerz, or Cash on Delivery.',
+          },
+        },
+        {
+          '@type': 'Question',
+          name: 'Which areas in Bangladesh does Foodron BD deliver to?',
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: 'Foodron BD delivers across Gulshan, Banani, Dhanmondi, Uttara, Mirpur, Bashundhara R/A, Motijheel, Chattogram, Sylhet, Rajshahi, Khulna, and nationwide districts in Bangladesh.',
+          },
+        },
+      ],
+    },
+    ...restaurantNodes,
+  ];
+}
+
+export function injectDynamicSeoHead(
+  html: string,
+  params: {
+    title: string;
+    description: string;
+    keywords?: string;
+    canonicalUrl: string;
+    ogImageUrl: string;
+    siteName?: string;
+    googleSiteVerification?: string | null;
+    jsonLdGraph?: Record<string, unknown>[];
+  }
+): string {
+  const safeTitle = escapeHtmlAttr(params.title);
+  const safeDesc = escapeHtmlAttr(params.description);
+  const safeCanonical = escapeHtmlAttr(params.canonicalUrl);
+  const safeImage = escapeHtmlAttr(params.ogImageUrl);
+  const safeSiteName = escapeHtmlAttr(params.siteName || 'Foodron BD');
+
+  let out = html;
+  out = upsertHeadTag(
+    out,
+    /<title>[\s\S]*?<\/title>/i,
+    `<title>${safeTitle}</title>`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']description["'][^>]*\/?>/i,
+    `<meta name="description" content="${safeDesc}" />`
+  );
+  if (params.keywords && params.keywords.trim()) {
+    out = upsertHeadTag(
+      out,
+      /<meta\b[^>]*name\s*=\s*["']keywords["'][^>]*\/?>/i,
+      `<meta name="keywords" content="${escapeHtmlAttr(params.keywords.trim())}" />`
+    );
+  }
+  out = upsertHeadTag(
+    out,
+    /<link\b[^>]*rel\s*=\s*["']canonical["'][^>]*\/?>/i,
+    `<link rel="canonical" href="${safeCanonical}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:site_name["'][^>]*\/?>/i,
+    `<meta property="og:site_name" content="${safeSiteName}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:url["'][^>]*\/?>/i,
+    `<meta property="og:url" content="${safeCanonical}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:title["'][^>]*\/?>/i,
+    `<meta property="og:title" content="${safeTitle}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:description["'][^>]*\/?>/i,
+    `<meta property="og:description" content="${safeDesc}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:image["'][^>]*\/?>/i,
+    `<meta property="og:image" content="${safeImage}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']twitter:url["'][^>]*\/?>/i,
+    `<meta name="twitter:url" content="${safeCanonical}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']twitter:title["'][^>]*\/?>/i,
+    `<meta name="twitter:title" content="${safeTitle}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']twitter:description["'][^>]*\/?>/i,
+    `<meta name="twitter:description" content="${safeDesc}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']twitter:image["'][^>]*\/?>/i,
+    `<meta name="twitter:image" content="${safeImage}" />`
+  );
+
+  if (Array.isArray(params.jsonLdGraph) && params.jsonLdGraph.length > 0) {
+    const jsonPayload = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@graph': params.jsonLdGraph,
+    }).replace(/</g, '\\u003c');
+    out = upsertHeadTag(
+      out,
+      /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/i,
+      `<script type="application/ld+json">${jsonPayload}</script>`
+    );
+  }
+
+  out = injectGoogleSiteVerificationMeta(out, params.googleSiteVerification);
+  return out;
+}
+
+

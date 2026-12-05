@@ -1,4 +1,8 @@
-import { isSandboxAuthToken, shouldPersistAuthToken } from './marketplace-logic';
+import {
+  isSandboxAuthToken,
+  parseApiJsonResponse,
+  shouldPersistAuthToken,
+} from './marketplace-logic';
 
 const TOKEN_STORAGE_KEY = 'foodora_bd_auth_token_v1';
 
@@ -56,30 +60,5 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
   });
 
   const rawText = await res.text().catch(() => '');
-  let data: Record<string, any> = {};
-  if (rawText && typeof rawText === 'string') {
-    try {
-      const parsed = JSON.parse(rawText);
-      if (parsed && typeof parsed === 'object') {
-        data = parsed;
-      }
-    } catch {
-      data = {};
-    }
-  }
-
-  if (!res.ok) {
-    const rawErr = data?.error as unknown;
-    const extractedErr =
-      typeof rawErr === 'string'
-        ? rawErr
-        : rawErr && typeof rawErr === 'object' && typeof (rawErr as { message?: unknown }).message === 'string'
-        ? String((rawErr as { message: string }).message)
-        : typeof data?.message === 'string'
-        ? data.message
-        : '';
-    const snippet = rawText && !rawText.trim().startsWith('<') ? rawText.trim().slice(0, 180) : '';
-    throw new Error(extractedErr || snippet || `Request failed (${res.status})`);
-  }
-  return data as T;
+  return parseApiJsonResponse(rawText, res.ok, res.status) as T;
 }

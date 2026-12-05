@@ -127,8 +127,11 @@ import {
   recalculateAdminOrderTotals,
   buildUpdatedRestaurantRatingSummary,
   canActorManageRestaurantOffer,
+  buildDefaultSeoJsonLdGraph,
+  injectDynamicSeoHead,
   injectGoogleSiteVerificationMeta,
   normalizeGoogleSiteVerificationToken,
+  resolveAbsoluteSeoUrl,
 } from './src/lib/marketplace-logic.ts';
 import { mergeStorefrontConfig } from './src/lib/storefront-config.ts';
 import { getDeliveryProvider } from './src/services/delivery.ts';
@@ -500,7 +503,7 @@ app.get('/robots.txt', (req, res) => {
   res.send(buildRobotsTxt(getRequestOrigin(req)));
 });
 
-app.get('/sitemap.xml', async (req, res) => {
+app.get(['/sitemap.xml', '/sitemap.xml/'], async (req, res) => {
   try {
     if (hasDatabaseConfig()) {
       await ensureDatabaseSeeded();
@@ -10995,8 +10998,17 @@ app.post('/api/ai/help', optionalAuth, async (req: AuthRequest, res) => {
   }
 });
 
-async function injectGoogleVerificationIntoHtml(html: string): Promise<string> {
+async function injectDynamicSeoIntoHtml(
+  html: string,
+  req: express.Request
+): Promise<string> {
   try {
+    const reqOrigin = getRequestOrigin(req);
+    const origin =
+      reqOrigin && !/localhost|127\.0\.0\.1/i.test(reqOrigin)
+        ? reqOrigin
+        : (process.env.APP_URL || reqOrigin || 'https://foodron.vercel.app').replace(/\/+$/, '');
+
     const settings = hasDatabaseConfig()
       ? await getPlatformSettingsRow().catch(() => null)
       : null;
@@ -11006,9 +11018,137 @@ async function injectGoogleVerificationIntoHtml(html: string): Promise<string> {
       process.env.GOOGLE_SITE_VERIFICATION ||
       ''
     ).trim();
-    return injectGoogleSiteVerificationMeta(html, rawToken);
+
+    const restSlug = typeof req.query.restaurant === 'string' ? req.query.restaurant.trim() : '';
+    const areaQuery = typeof req.query.area === 'string' ? req.query.area.trim() : '';
+    const cuisineQuery = typeof req.query.cuisine === 'string' ? req.query.cuisine.trim() : '';
+
+    if (restSlug && hasDatabaseConfig()) {
+      const restData = await getRestaurantBySlug(restSlug).catch(() => null);
+      if (restData?.restaurant) {
+        const r = restData.restaurant;
+        const canonicalUrl = `${origin}/?restaurant=${encodeURIComponent(r.slug)}`;
+        const ogImageUrl = resolveAbsoluteSeoUrl(origin, r.coverUrl, '/og-banner.jpg');
+        const title = `${r.name} — Menu & Online Order | Foodron BD`;
+        const description = `Order ${r.cuisine} online from ${r.name} in ${r.area}, Bangladesh. Fast delivery with bKash, Nagad & Cash on Delivery on Foodron BD.`;
+        return injectDynamicSeoHead(html, {
+          title,
+          description,
+          keywords: `${r.name}, ${r.cuisine}, ${r.area} food delivery, ${sc.seoKeywords}`,
+          canonicalUrl,
+          ogImageUrl,
+          siteName: 'Foodron BD',
+          googleSiteVerification: rawToken,
+          jsonLdGraph: [
+            {
+              '@type': 'WebSite',
+              name: 'Foodron BD',
+              url: `${origin}/`,
+            },
+            {
+              '@type': 'BreadcrumbList',
+              itemListElement: [
+                { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+                { '@type': 'ListItem', position: 2, name: r.area || 'Dhaka', item: `${origin}/?area=${encodeURIComponent(r.area || 'Dhaka')}` },
+                { '@type': 'ListItem', position: 3, name: r.name, item: canonicalUrl },
+              ],
+            },
+            {
+              '@type': 'Restaurant',
+              name: r.name,
+              url: canonicalUrl,
+              servesCuisine: r.cuisine,
+              image: ogImageUrl,
+              priceRange: r.priceTier || '৳৳',
+              address: {
+                '@type': 'PostalAddress',
+                streetAddress: r.address,
+                addressLocality: r.area,
+                addressRegion: r.area || 'Dhaka',
+                addressCountry: 'BD',
+              },
+              aggregateRating: {
+                '@type': 'AggregateRating',
+                ratingValue: Number(r.rating) || 4.7,
+                reviewCount: Math.max(1, Number(r.reviewCount) || 1),
+              },
+            },
+          ],
+        });
+      }
+    }
+
+    const ogImageUrl = resolveAbsoluteSeoUrl(origin, sc.heroImageUrl, '/og-banner.jpg');
+    const approvedList = hasDatabaseConfig()
+      ? await getApprovedRestaurants().catch(() => [])
+      : [];
+
+    if (areaQuery || cuisineQuery) {
+      const topic = areaQuery || cuisineQuery;
+      const paramKey = areaQuery ? 'area' : 'cuisine';
+      const canonicalUrl = `${origin}/?${paramKey}=${encodeURIComponent(topic)}`;
+      const title = areaQuery
+        ? `Food Delivery in ${areaQuery} — Restaurants | Foodron BD`
+        : `${cuisineQuery} Delivery in Dhaka & Bangladesh | Foodron BD`;
+      const description = areaQuery
+        ? `Order from top restaurants in ${areaQuery}, Bangladesh on Foodron BD with fast delivery, bKash, Nagad & live tracking.`
+        : `Order authentic ${cuisineQuery} online from verified Bangladesh restaurants on Foodron BD with fast delivery & live tracking.`;
+      return injectDynamicSeoHead(html, {
+        title,
+        description,
+        keywords: `${topic}, ${sc.seoKeywords}`,
+        canonicalUrl,
+        ogImageUrl,
+        siteName: 'Foodron BD',
+        googleSiteVerification: rawToken,
+        jsonLdGraph: [
+          {
+            '@type': 'CollectionPage',
+            name: title,
+            description,
+            url: canonicalUrl,
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+              { '@type': 'ListItem', position: 2, name: topic, item: canonicalUrl },
+            ],
+          },
+          ...buildDefaultSeoJsonLdGraph({
+            origin,
+            brandName: 'Foodron BD',
+            description,
+            ogImageUrl,
+            restaurants: approvedList,
+          }),
+        ],
+      });
+    }
+
+    return injectDynamicSeoHead(html, {
+      title: sc.seoTitleEn || 'Foodron BD — Order Food Online in Dhaka & Bangladesh',
+      description:
+        sc.seoDescriptionEn ||
+        'Order kacchi biriyani, burgers, pizza & kababs online across Dhaka & Bangladesh on Foodron BD with fast delivery, bKash & Nagad.',
+      keywords: sc.seoKeywords,
+      canonicalUrl: `${origin}/`,
+      ogImageUrl,
+      siteName: 'Foodron BD',
+      googleSiteVerification: rawToken,
+      jsonLdGraph: buildDefaultSeoJsonLdGraph({
+        origin,
+        brandName: 'Foodron BD',
+        description: sc.seoDescriptionEn,
+        ogImageUrl,
+        restaurants: approvedList,
+      }),
+    });
   } catch {
-    return html;
+    return injectGoogleSiteVerificationMeta(
+      html,
+      process.env.GOOGLE_SITE_VERIFICATION || 'EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU'
+    );
   }
 }
 
@@ -11047,7 +11187,7 @@ if (isServerless) {
     }
     try {
       const rawHtml = fs.readFileSync(indexPath, 'utf8');
-      const html = await injectGoogleVerificationIntoHtml(rawHtml);
+      const html = await injectDynamicSeoIntoHtml(rawHtml, req);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
       return res.send(html);
@@ -11074,7 +11214,7 @@ async function startServer() {
         const rootHtmlPath = path.resolve(PROJECT_ROOT, 'index.html');
         let html = fs.readFileSync(rootHtmlPath, 'utf8');
         html = await vite.transformIndexHtml(req.originalUrl, html);
-        html = await injectGoogleVerificationIntoHtml(html);
+        html = await injectDynamicSeoIntoHtml(html, req);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.status(200).send(html);
       } catch {
@@ -11086,11 +11226,11 @@ async function startServer() {
     const distPath = path.resolve(PROJECT_ROOT, 'dist');
     if (fs.existsSync(distPath)) {
       app.use(express.static(distPath, { index: false }));
-      app.get('*', async (_req, res) => {
+      app.get('*', async (req, res) => {
         const indexPath = resolveProductionHtmlPath() || path.join(distPath, 'index.html');
         try {
           const rawHtml = fs.readFileSync(indexPath, 'utf8');
-          const html = await injectGoogleVerificationIntoHtml(rawHtml);
+          const html = await injectDynamicSeoIntoHtml(rawHtml, req);
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
           res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
           return res.send(html);

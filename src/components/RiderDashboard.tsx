@@ -258,15 +258,21 @@ export function RiderDashboard({
           res = await fetchWorkspacePayload();
         }
 
+        const safeAvailOrders = Array.isArray(res.availableOrders) ? res.availableOrders : [];
+        const safeAssignedOrders = Array.isArray(res.assignedOrders) ? res.assignedOrders : [];
+        if (silent && !Array.isArray(res.availableOrders) && !Array.isArray(res.assignedOrders)) {
+          return;
+        }
+
         const availChanges = detectOrderBatchChanges(
           availableSnapshotRef.current,
-          res.availableOrders
+          safeAvailOrders
         );
         availableSnapshotRef.current = availChanges.nextMap;
 
         const assignedChanges = detectOrderBatchChanges(
           assignedSnapshotRef.current,
-          res.assignedOrders
+          safeAssignedOrders
         );
         assignedSnapshotRef.current = assignedChanges.nextMap;
 
@@ -298,9 +304,9 @@ export function RiderDashboard({
           });
         }
 
-        setRider(res.rider);
-        setAvailableOrders(res.availableOrders);
-        setAssignedOrders(res.assignedOrders);
+        setRider(res.rider ?? null);
+        setAvailableOrders(safeAvailOrders);
+        setAssignedOrders(safeAssignedOrders);
         if (res.walletSummary) setWalletSummary(res.walletSummary);
         if (res.walletLedger) setWalletLedger(res.walletLedger);
         if (res.settlementRules) setSettlementRules(res.settlementRules);

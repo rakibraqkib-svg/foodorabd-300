@@ -461,20 +461,32 @@ export function VendorDashboard({
           deliveryFinancialConfig?: DeliveryFinancialConfig;
         }>(`/api/vendor/workspace${query}`);
 
-        setRestaurant(res.restaurant);
-        const storeList = res.restaurants || (res.restaurant ? [res.restaurant] : []);
+        const safeMenuItems = Array.isArray(res.menuItems) ? res.menuItems : [];
+        const safeOrders = Array.isArray(res.orders) ? res.orders : [];
+        const safeLedger = Array.isArray(res.ledger) ? res.ledger : [];
+        const safePayouts = Array.isArray(res.payouts) ? res.payouts : [];
+        if (silent && !res.restaurant && !Array.isArray(res.orders)) {
+          return;
+        }
+
+        setRestaurant(res.restaurant ?? null);
+        const storeList = Array.isArray(res.restaurants)
+          ? res.restaurants
+          : res.restaurant
+          ? [res.restaurant]
+          : [];
         setAllRestaurants(storeList);
-        setOwnRestaurantIds(res.ownRestaurantIds || []);
-        setMenuItems(res.menuItems);
-        setRiderJobs(res.riderJobs || []);
-        setRiderApps(res.riderJobApplications || []);
-        setVendorCoupons(res.coupons || []);
+        setOwnRestaurantIds(Array.isArray(res.ownRestaurantIds) ? res.ownRestaurantIds : []);
+        setMenuItems(safeMenuItems);
+        setRiderJobs(Array.isArray(res.riderJobs) ? res.riderJobs : []);
+        setRiderApps(Array.isArray(res.riderJobApplications) ? res.riderJobApplications : []);
+        setVendorCoupons(Array.isArray(res.coupons) ? res.coupons : []);
         setUnreadMessages(res.unreadMessageCount ?? 0);
         if (res.deliveryFinancialConfig) {
           setDeliveryFinancialConfig(mergeDeliveryFinancialConfig(res.deliveryFinancialConfig));
         }
 
-        const changes = detectOrderBatchChanges(orderSnapshotMapRef.current, res.orders);
+        const changes = detectOrderBatchChanges(orderSnapshotMapRef.current, safeOrders);
         orderSnapshotMapRef.current = changes.nextMap;
         if (changes.newOrders.length > 0) {
           const freshNew = changes.newOrders[0];
@@ -497,9 +509,9 @@ export function VendorDashboard({
           });
         }
 
-        setOrders(res.orders);
-        setLedger(res.ledger);
-        setPayouts(res.payouts);
+        setOrders(safeOrders);
+        setLedger(safeLedger);
+        setPayouts(safePayouts);
         if (!silent) setRevealedApiKey('');
 
         if (res.restaurant) {

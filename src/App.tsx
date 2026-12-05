@@ -72,6 +72,7 @@ import {
   getDishStockStatusMeta,
   matchCanonicalAreaFromHints,
   normalizeGoogleSiteVerificationToken,
+  resolveAbsoluteSeoUrl,
   resolveNearestAreaFromList,
   resolveRestaurantSlugById,
   shouldRestoreTrackedOrderShortcut,
@@ -592,11 +593,17 @@ function MarketplaceApp() {
         ? sc.seoDescriptionBn
         : sc.seoDescriptionEn;
 
+      document.documentElement.lang = lang === 'bn' ? 'bn' : 'en';
       document.title = pageTitle;
 
       const canonicalUrl = activeRestaurant
         ? `${window.location.origin}/?restaurant=${encodeURIComponent(activeRestaurant.slug)}`
         : `${window.location.origin}/`;
+      const socialImageUrl = resolveAbsoluteSeoUrl(
+        window.location.origin,
+        activeRestaurant?.coverUrl || sc.heroImageUrl,
+        '/og-banner.jpg'
+      );
 
       let link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
       if (!link) {
@@ -608,25 +615,26 @@ function MarketplaceApp() {
 
       upsertMeta('name', 'description', pageDesc);
       upsertMeta('name', 'keywords', sc.seoKeywords);
-      upsertMeta('name', 'robots', 'index, follow');
+      upsertMeta('name', 'robots', 'index, follow, max-image-preview:large, max-snippet:-1');
       const normalizedVerification = normalizeGoogleSiteVerificationToken(
         sc.googleSiteVerification
       );
       if (normalizedVerification) {
         upsertMeta('name', 'google-site-verification', normalizedVerification);
       }
+      upsertMeta('property', 'og:site_name', 'Foodron BD');
       upsertMeta('property', 'og:type', 'website');
       upsertMeta('property', 'og:title', pageTitle);
       upsertMeta('property', 'og:description', pageDesc);
       upsertMeta('property', 'og:url', canonicalUrl);
-      upsertMeta(
-        'property',
-        'og:image',
-        activeRestaurant?.coverUrl || `${window.location.origin}${sc.heroImageUrl}`
-      );
+      upsertMeta('property', 'og:image', socialImageUrl);
+      upsertMeta('property', 'og:image:alt', pageTitle);
       upsertMeta('name', 'twitter:card', 'summary_large_image');
+      upsertMeta('name', 'twitter:url', canonicalUrl);
       upsertMeta('name', 'twitter:title', pageTitle);
       upsertMeta('name', 'twitter:description', pageDesc);
+      upsertMeta('name', 'twitter:image', socialImageUrl);
+      upsertMeta('name', 'twitter:image:alt', pageTitle);
 
       const scriptId = 'foodora-seo-jsonld';
       let jsonLdEl = document.getElementById(scriptId) as HTMLScriptElement | null;
@@ -642,14 +650,55 @@ function MarketplaceApp() {
         '@graph': [
           {
             '@type': 'WebSite',
-            name: `${sc.brandPrefix}${sc.brandSuffix}`,
+            name: 'Foodron BD',
             url: `${window.location.origin}/`,
+            inLanguage: ['en-BD', 'bn-BD'],
             potentialAction: {
               '@type': 'SearchAction',
               target: `${window.location.origin}/?q={search_term_string}`,
               'query-input': 'required name=search_term_string',
             },
           },
+          {
+            '@type': 'Organization',
+            name: 'Foodron BD',
+            url: `${window.location.origin}/`,
+            logo: `${window.location.origin}/foodora-icon.svg`,
+            image: `${window.location.origin}/og-banner.jpg`,
+            areaServed: {
+              '@type': 'Country',
+              name: 'Bangladesh',
+            },
+          },
+          ...(activeRestaurant
+            ? [
+                {
+                  '@type': 'BreadcrumbList',
+                  itemListElement: [
+                    {
+                      '@type': 'ListItem',
+                      position: 1,
+                      name: 'Home',
+                      item: `${window.location.origin}/`,
+                    },
+                    {
+                      '@type': 'ListItem',
+                      position: 2,
+                      name: activeRestaurant.area || 'Dhaka',
+                      item: `${window.location.origin}/?area=${encodeURIComponent(
+                        activeRestaurant.area || 'Dhaka'
+                      )}`,
+                    },
+                    {
+                      '@type': 'ListItem',
+                      position: 3,
+                      name: activeRestaurant.name,
+                      item: canonicalUrl,
+                    },
+                  ],
+                },
+              ]
+            : []),
           {
             '@type': 'FAQPage',
             mainEntity: [
@@ -815,10 +864,14 @@ function MarketplaceApp() {
           }>;
         }>('/api/customer/orders').catch(() => ({ orders: [] })),
       ]);
-      setFavoriteIds(favRes.favorites.map((f) => f.restaurantId));
+      const safeFavs = Array.isArray(favRes?.favorites) ? favRes.favorites : [];
+      const safeNotifs = Array.isArray(notifRes?.notifications) ? notifRes.notifications : [];
+      const safeOrders = Array.isArray(ordersRes?.orders) ? ordersRes.orders : [];
+
+      setFavoriteIds(safeFavs.map((f) => f.restaurantId));
 
       if (hasHydratedNotifsRef.current) {
-        const freshOrderNotif = notifRes.notifications.find(
+        const freshOrderNotif = safeNotifs.find(
           (n) => !n.isRead && !knownNotifIdsRef.current.has(n.id) && n.type === 'order'
         );
         if (freshOrderNotif) {
@@ -833,12 +886,12 @@ function MarketplaceApp() {
           showToast(freshOrderNotif.title);
         }
       }
-      knownNotifIdsRef.current = new Set(notifRes.notifications.map((n) => n.id));
+      knownNotifIdsRef.current = new Set(safeNotifs.map((n) => n.id));
       hasHydratedNotifsRef.current = true;
-      setNotifications(notifRes.notifications);
+      setNotifications(safeNotifs);
 
       if (!user.isSandbox) {
-        const activeOrder = ordersRes.orders.find(
+        const activeOrder = safeOrders.find(
           (o) => o.status !== 'delivered' && o.status !== 'cancelled'
         );
         if (activeOrder) {

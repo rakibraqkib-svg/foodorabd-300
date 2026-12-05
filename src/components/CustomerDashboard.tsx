@@ -70,7 +70,9 @@ export function CustomerDashboard({
           apiFetch<{ orders: OrderRecord[] }>('/api/customer/orders'),
           apiFetch<{ addresses: CustomerAddress[] }>('/api/customer/addresses'),
         ]);
-        const changes = detectOrderBatchChanges(orderSnapshotMapRef.current, ordRes.orders);
+        const safeOrders = Array.isArray(ordRes?.orders) ? ordRes.orders : [];
+        const safeAddresses = Array.isArray(addrRes?.addresses) ? addrRes.addresses : [];
+        const changes = detectOrderBatchChanges(orderSnapshotMapRef.current, safeOrders);
         orderSnapshotMapRef.current = changes.nextMap;
         if (silent && changes.updatedOrders.length > 0) {
           const changed = changes.updatedOrders[0];
@@ -93,8 +95,8 @@ export function CustomerDashboard({
             dedupKey: `order_created_${fresh.id}`,
           });
         }
-        setOrders(ordRes.orders);
-        setAddresses(addrRes.addresses);
+        setOrders(safeOrders);
+        setAddresses(safeAddresses);
       } catch (err) {
         console.error('Failed to load customer workspace:', err);
       } finally {

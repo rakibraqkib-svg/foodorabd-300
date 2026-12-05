@@ -5485,6 +5485,201 @@ function injectGoogleSiteVerificationMeta(html, rawToken) {
   }
   return html;
 }
+function resolveAbsoluteSeoUrl(origin, urlOrPath, fallbackPath = "/og-banner.jpg") {
+  const cleanOrigin = String(origin || "https://foodron.vercel.app").replace(/\/+$/, "");
+  const safeFallback = fallbackPath.startsWith("/") ? fallbackPath : `/${fallbackPath}`;
+  const raw = String(urlOrPath || "").trim();
+  if (!raw || raw.startsWith("/src/assets/") || raw.startsWith("data:")) {
+    return `${cleanOrigin}${safeFallback}`;
+  }
+  if (/^https?:\/\//i.test(raw)) {
+    return raw;
+  }
+  if (raw.startsWith("/")) {
+    return `${cleanOrigin}${raw}`;
+  }
+  return `${cleanOrigin}/${raw}`;
+}
+function escapeHtmlAttr(value) {
+  return String(value || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function upsertHeadTag(html, regex, replacement) {
+  if (regex.test(html)) {
+    return html.replace(regex, replacement);
+  }
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `    ${replacement}
+  </head>`);
+  }
+  return html;
+}
+function buildDefaultSeoJsonLdGraph(params) {
+  const cleanOrigin = String(params.origin || "https://foodron.vercel.app").replace(/\/+$/, "");
+  const brand = String(params.brandName || "Foodron BD").trim() || "Foodron BD";
+  const restaurantNodes = (params.restaurants || []).slice(0, 12).map((r) => ({
+    "@type": "Restaurant",
+    name: r.name,
+    url: `${cleanOrigin}/?restaurant=${encodeURIComponent(r.slug)}`,
+    servesCuisine: r.cuisine,
+    image: resolveAbsoluteSeoUrl(cleanOrigin, r.coverUrl, "/og-banner.jpg"),
+    address: {
+      "@type": "PostalAddress",
+      addressLocality: r.area || "Dhaka",
+      addressRegion: r.area || "Dhaka",
+      addressCountry: "BD"
+    },
+    aggregateRating: {
+      "@type": "AggregateRating",
+      ratingValue: Number(r.rating) || 4.7,
+      reviewCount: Math.max(1, Number(r.reviewCount) || 1)
+    }
+  }));
+  return [
+    {
+      "@type": "WebSite",
+      name: brand,
+      url: `${cleanOrigin}/`,
+      description: params.description,
+      inLanguage: ["en-BD", "bn-BD"],
+      potentialAction: {
+        "@type": "SearchAction",
+        target: `${cleanOrigin}/?q={search_term_string}`,
+        "query-input": "required name=search_term_string"
+      }
+    },
+    {
+      "@type": "Organization",
+      name: brand,
+      url: `${cleanOrigin}/`,
+      logo: `${cleanOrigin}/foodora-icon.svg`,
+      image: params.ogImageUrl,
+      areaServed: {
+        "@type": "Country",
+        name: "Bangladesh"
+      }
+    },
+    {
+      "@type": "FoodEstablishment",
+      name: brand,
+      url: `${cleanOrigin}/`,
+      image: params.ogImageUrl,
+      priceRange: "\u09F3\u09F3",
+      servesCuisine: ["Bangladeshi", "Kacchi Biriyani", "Burgers", "Pizza", "Kabab"],
+      areaServed: "Bangladesh",
+      description: params.description
+    },
+    {
+      "@type": "FAQPage",
+      mainEntity: [
+        {
+          "@type": "Question",
+          name: "How does food delivery work on Foodron BD?",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "Choose dishes from Dhaka or any Bangladesh restaurant, review your cart with instant Pathao Food, Foodron Express Rider, Steadfast, or RedX delivery fee calculation, and pay via bKash, Nagad, SSLCommerz, or Cash on Delivery."
+          }
+        },
+        {
+          "@type": "Question",
+          name: "Which areas in Bangladesh does Foodron BD deliver to?",
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: "Foodron BD delivers across Gulshan, Banani, Dhanmondi, Uttara, Mirpur, Bashundhara R/A, Motijheel, Chattogram, Sylhet, Rajshahi, Khulna, and nationwide districts in Bangladesh."
+          }
+        }
+      ]
+    },
+    ...restaurantNodes
+  ];
+}
+function injectDynamicSeoHead(html, params) {
+  const safeTitle = escapeHtmlAttr(params.title);
+  const safeDesc = escapeHtmlAttr(params.description);
+  const safeCanonical = escapeHtmlAttr(params.canonicalUrl);
+  const safeImage = escapeHtmlAttr(params.ogImageUrl);
+  const safeSiteName = escapeHtmlAttr(params.siteName || "Foodron BD");
+  let out = html;
+  out = upsertHeadTag(
+    out,
+    /<title>[\s\S]*?<\/title>/i,
+    `<title>${safeTitle}</title>`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']description["'][^>]*\/?>/i,
+    `<meta name="description" content="${safeDesc}" />`
+  );
+  if (params.keywords && params.keywords.trim()) {
+    out = upsertHeadTag(
+      out,
+      /<meta\b[^>]*name\s*=\s*["']keywords["'][^>]*\/?>/i,
+      `<meta name="keywords" content="${escapeHtmlAttr(params.keywords.trim())}" />`
+    );
+  }
+  out = upsertHeadTag(
+    out,
+    /<link\b[^>]*rel\s*=\s*["']canonical["'][^>]*\/?>/i,
+    `<link rel="canonical" href="${safeCanonical}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:site_name["'][^>]*\/?>/i,
+    `<meta property="og:site_name" content="${safeSiteName}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:url["'][^>]*\/?>/i,
+    `<meta property="og:url" content="${safeCanonical}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:title["'][^>]*\/?>/i,
+    `<meta property="og:title" content="${safeTitle}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:description["'][^>]*\/?>/i,
+    `<meta property="og:description" content="${safeDesc}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:image["'][^>]*\/?>/i,
+    `<meta property="og:image" content="${safeImage}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']twitter:url["'][^>]*\/?>/i,
+    `<meta name="twitter:url" content="${safeCanonical}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']twitter:title["'][^>]*\/?>/i,
+    `<meta name="twitter:title" content="${safeTitle}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']twitter:description["'][^>]*\/?>/i,
+    `<meta name="twitter:description" content="${safeDesc}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']twitter:image["'][^>]*\/?>/i,
+    `<meta name="twitter:image" content="${safeImage}" />`
+  );
+  if (Array.isArray(params.jsonLdGraph) && params.jsonLdGraph.length > 0) {
+    const jsonPayload = JSON.stringify({
+      "@context": "https://schema.org",
+      "@graph": params.jsonLdGraph
+    }).replace(/</g, "\\u003c");
+    out = upsertHeadTag(
+      out,
+      /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/i,
+      `<script type="application/ld+json">${jsonPayload}</script>`
+    );
+  }
+  out = injectGoogleSiteVerificationMeta(out, params.googleSiteVerification);
+  return out;
+}
 
 // src/db/queries.ts
 async function getApprovedRestaurants() {
@@ -6279,12 +6474,12 @@ var DEFAULT_STOREFRONT_CONFIG = {
   footerCopyright: "\xA9 2026 Foodron BD",
   maintenanceMode: false,
   maintenanceMessage: "Scheduled kitchen & courier maintenance is in progress. Ordering will resume shortly.",
-  seoTitleEn: "Foodron BD | Order Food Online in Dhaka \u2014 Biriyani, Burgers & Fast Delivery",
+  seoTitleEn: "Foodron BD \u2014 Order Food Online in Dhaka & Bangladesh",
   seoTitleBn: "\u09AB\u09C1\u09A1\u09B0\u09A8 \u09AC\u09BF\u09A1\u09BF | \u09A2\u09BE\u0995\u09BE\u09DF \u0985\u09A8\u09B2\u09BE\u0987\u09A8\u09C7 \u0996\u09BE\u09AC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8 \u2014 \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF",
-  seoDescriptionEn: "Order food online from top Dhaka restaurants & cloud kitchens. Fast delivery across Gulshan, Banani, Dhanmondi, Uttara & Mirpur with bKash, Nagad & SSLCommerz.",
+  seoDescriptionEn: "Order kacchi biriyani, burgers, pizza & kababs online across Dhaka & Bangladesh on Foodron BD with fast delivery, bKash & Nagad.",
   seoDescriptionBn: "\u0997\u09C1\u09B2\u09B6\u09BE\u09A8, \u09AC\u09A8\u09BE\u09A8\u09C0, \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF, \u0989\u09A4\u09CD\u09A4\u09B0\u09BE \u0993 \u09AE\u09BF\u09B0\u09AA\u09C1\u09B0\u09C7\u09B0 \u09B8\u09C7\u09B0\u09BE \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u09A5\u09C7\u0995\u09C7 \u09AC\u09BF\u0995\u09BE\u09B6, \u09A8\u0997\u09A6 \u0993 \u0995\u09BE\u09B0\u09CD\u09A1\u09C7 \u09A6\u09CD\u09B0\u09C1\u09A4 \u0996\u09BE\u09AC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8\u0964",
-  seoKeywords: "food delivery dhaka, online food order bangladesh, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh",
-  googleSiteVerification: "",
+  seoKeywords: "food delivery dhaka, online food order bangladesh, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh, foodronbd, foodron bd",
+  googleSiteVerification: "EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU",
   messengerUrl: "https://www.facebook.com/messages/t/mdrakib.roni.1",
   whatsappNumber: "+8801712345678",
   supportEmail: "support@foodronbd.com"
@@ -6300,7 +6495,9 @@ function mergeStorefrontConfig(raw) {
     if (typeof DEFAULT_STOREFRONT_CONFIG[key] === "boolean") {
       merged[key] = Boolean(val);
     } else if (typeof val === "string") {
-      if (key === "googleSiteVerification" || key === "featuredActiveOrderId") {
+      if (key === "googleSiteVerification") {
+        merged[key] = val.trim() || DEFAULT_STOREFRONT_CONFIG.googleSiteVerification;
+      } else if (key === "featuredActiveOrderId") {
         merged[key] = val.trim();
       } else {
         const trimmed = val.trim();
@@ -8687,7 +8884,7 @@ app.get("/robots.txt", (req, res) => {
   res.setHeader("Cache-Control", "public, max-age=3600");
   res.send(buildRobotsTxt(getRequestOrigin(req)));
 });
-app.get("/sitemap.xml", async (req, res) => {
+app.get(["/sitemap.xml", "/sitemap.xml/"], async (req, res) => {
   try {
     if (hasDatabaseConfig()) {
       await ensureDatabaseSeeded();
@@ -16990,14 +17187,131 @@ Live Open Restaurants: ${liveRestLine}` : systemInstruction;
     });
   }
 });
-async function injectGoogleVerificationIntoHtml(html) {
+async function injectDynamicSeoIntoHtml(html, req) {
   try {
+    const reqOrigin = getRequestOrigin(req);
+    const origin = reqOrigin && !/localhost|127\.0\.0\.1/i.test(reqOrigin) ? reqOrigin : (process.env.APP_URL || reqOrigin || "https://foodron.vercel.app").replace(/\/+$/, "");
     const settings = hasDatabaseConfig() ? await getPlatformSettingsRow().catch(() => null) : null;
     const sc = mergeStorefrontConfig(settings?.storefrontConfig);
     const rawToken = (sc.googleSiteVerification || process.env.GOOGLE_SITE_VERIFICATION || "").trim();
-    return injectGoogleSiteVerificationMeta(html, rawToken);
+    const restSlug = typeof req.query.restaurant === "string" ? req.query.restaurant.trim() : "";
+    const areaQuery = typeof req.query.area === "string" ? req.query.area.trim() : "";
+    const cuisineQuery = typeof req.query.cuisine === "string" ? req.query.cuisine.trim() : "";
+    if (restSlug && hasDatabaseConfig()) {
+      const restData = await getRestaurantBySlug(restSlug).catch(() => null);
+      if (restData?.restaurant) {
+        const r = restData.restaurant;
+        const canonicalUrl = `${origin}/?restaurant=${encodeURIComponent(r.slug)}`;
+        const ogImageUrl2 = resolveAbsoluteSeoUrl(origin, r.coverUrl, "/og-banner.jpg");
+        const title = `${r.name} \u2014 Menu & Online Order | Foodron BD`;
+        const description = `Order ${r.cuisine} online from ${r.name} in ${r.area}, Bangladesh. Fast delivery with bKash, Nagad & Cash on Delivery on Foodron BD.`;
+        return injectDynamicSeoHead(html, {
+          title,
+          description,
+          keywords: `${r.name}, ${r.cuisine}, ${r.area} food delivery, ${sc.seoKeywords}`,
+          canonicalUrl,
+          ogImageUrl: ogImageUrl2,
+          siteName: "Foodron BD",
+          googleSiteVerification: rawToken,
+          jsonLdGraph: [
+            {
+              "@type": "WebSite",
+              name: "Foodron BD",
+              url: `${origin}/`
+            },
+            {
+              "@type": "BreadcrumbList",
+              itemListElement: [
+                { "@type": "ListItem", position: 1, name: "Home", item: `${origin}/` },
+                { "@type": "ListItem", position: 2, name: r.area || "Dhaka", item: `${origin}/?area=${encodeURIComponent(r.area || "Dhaka")}` },
+                { "@type": "ListItem", position: 3, name: r.name, item: canonicalUrl }
+              ]
+            },
+            {
+              "@type": "Restaurant",
+              name: r.name,
+              url: canonicalUrl,
+              servesCuisine: r.cuisine,
+              image: ogImageUrl2,
+              priceRange: r.priceTier || "\u09F3\u09F3",
+              address: {
+                "@type": "PostalAddress",
+                streetAddress: r.address,
+                addressLocality: r.area,
+                addressRegion: r.area || "Dhaka",
+                addressCountry: "BD"
+              },
+              aggregateRating: {
+                "@type": "AggregateRating",
+                ratingValue: Number(r.rating) || 4.7,
+                reviewCount: Math.max(1, Number(r.reviewCount) || 1)
+              }
+            }
+          ]
+        });
+      }
+    }
+    const ogImageUrl = resolveAbsoluteSeoUrl(origin, sc.heroImageUrl, "/og-banner.jpg");
+    const approvedList = hasDatabaseConfig() ? await getApprovedRestaurants().catch(() => []) : [];
+    if (areaQuery || cuisineQuery) {
+      const topic = areaQuery || cuisineQuery;
+      const paramKey = areaQuery ? "area" : "cuisine";
+      const canonicalUrl = `${origin}/?${paramKey}=${encodeURIComponent(topic)}`;
+      const title = areaQuery ? `Food Delivery in ${areaQuery} \u2014 Restaurants | Foodron BD` : `${cuisineQuery} Delivery in Dhaka & Bangladesh | Foodron BD`;
+      const description = areaQuery ? `Order from top restaurants in ${areaQuery}, Bangladesh on Foodron BD with fast delivery, bKash, Nagad & live tracking.` : `Order authentic ${cuisineQuery} online from verified Bangladesh restaurants on Foodron BD with fast delivery & live tracking.`;
+      return injectDynamicSeoHead(html, {
+        title,
+        description,
+        keywords: `${topic}, ${sc.seoKeywords}`,
+        canonicalUrl,
+        ogImageUrl,
+        siteName: "Foodron BD",
+        googleSiteVerification: rawToken,
+        jsonLdGraph: [
+          {
+            "@type": "CollectionPage",
+            name: title,
+            description,
+            url: canonicalUrl
+          },
+          {
+            "@type": "BreadcrumbList",
+            itemListElement: [
+              { "@type": "ListItem", position: 1, name: "Home", item: `${origin}/` },
+              { "@type": "ListItem", position: 2, name: topic, item: canonicalUrl }
+            ]
+          },
+          ...buildDefaultSeoJsonLdGraph({
+            origin,
+            brandName: "Foodron BD",
+            description,
+            ogImageUrl,
+            restaurants: approvedList
+          })
+        ]
+      });
+    }
+    return injectDynamicSeoHead(html, {
+      title: sc.seoTitleEn || "Foodron BD \u2014 Order Food Online in Dhaka & Bangladesh",
+      description: sc.seoDescriptionEn || "Order kacchi biriyani, burgers, pizza & kababs online across Dhaka & Bangladesh on Foodron BD with fast delivery, bKash & Nagad.",
+      keywords: sc.seoKeywords,
+      canonicalUrl: `${origin}/`,
+      ogImageUrl,
+      siteName: "Foodron BD",
+      googleSiteVerification: rawToken,
+      jsonLdGraph: buildDefaultSeoJsonLdGraph({
+        origin,
+        brandName: "Foodron BD",
+        description: sc.seoDescriptionEn,
+        ogImageUrl,
+        restaurants: approvedList
+      })
+    });
   } catch {
-    return html;
+    return injectGoogleSiteVerificationMeta(
+      html,
+      process.env.GOOGLE_SITE_VERIFICATION || "EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU"
+    );
   }
 }
 function resolveProductionHtmlPath() {
@@ -17025,7 +17339,7 @@ if (isServerless) {
     }
     try {
       const rawHtml = fs2.readFileSync(indexPath, "utf8");
-      const html = await injectGoogleVerificationIntoHtml(rawHtml);
+      const html = await injectDynamicSeoIntoHtml(rawHtml, req);
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
       return res.send(html);
@@ -17051,7 +17365,7 @@ async function startServer() {
         const rootHtmlPath = path2.resolve(PROJECT_ROOT, "index.html");
         let html = fs2.readFileSync(rootHtmlPath, "utf8");
         html = await vite.transformIndexHtml(req.originalUrl, html);
-        html = await injectGoogleVerificationIntoHtml(html);
+        html = await injectDynamicSeoIntoHtml(html, req);
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         return res.status(200).send(html);
       } catch {
@@ -17063,11 +17377,11 @@ async function startServer() {
     const distPath = path2.resolve(PROJECT_ROOT, "dist");
     if (fs2.existsSync(distPath)) {
       app.use(express.static(distPath, { index: false }));
-      app.get("*", async (_req, res) => {
+      app.get("*", async (req, res) => {
         const indexPath = resolveProductionHtmlPath() || path2.join(distPath, "index.html");
         try {
           const rawHtml = fs2.readFileSync(indexPath, "utf8");
-          const html = await injectGoogleVerificationIntoHtml(rawHtml);
+          const html = await injectDynamicSeoIntoHtml(rawHtml, req);
           res.setHeader("Content-Type", "text/html; charset=utf-8");
           res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
           return res.send(html);

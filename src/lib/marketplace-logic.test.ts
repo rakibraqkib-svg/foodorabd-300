@@ -3370,3 +3370,82 @@ test('normalizeGoogleSiteVerificationToken and injectGoogleSiteVerificationMeta 
   assert.equal((updated.match(/google-site-verification/g) || []).length, 1);
   assert.ok(updated.includes('content="new_token_777"'));
 });
+
+test('parseApiJsonResponse rejects non-JSON 200 HTML payloads and extracts API errors cleanly', async () => {
+  const { parseApiJsonResponse } = await import('./marketplace-logic');
+
+  assert.deepEqual(parseApiJsonResponse('{"riders":[{"id":1}]}', true, 200), {
+    riders: [{ id: 1 }],
+  });
+  assert.deepEqual(parseApiJsonResponse('', true, 204), {});
+
+  assert.throws(
+    () => parseApiJsonResponse('<!doctype html><html><body>Restarting...</body></html>', true, 200),
+    /Unexpected non-JSON server response/
+  );
+  assert.throws(
+    () => parseApiJsonResponse('{"error":"Unauthorized access"}', false, 401),
+    /Unauthorized access/
+  );
+});
+
+test('resolveAbsoluteSeoUrl, buildDefaultSeoJsonLdGraph, and injectDynamicSeoHead produce valid absolute SEO metadata and JSON-LD', async () => {
+  const {
+    resolveAbsoluteSeoUrl,
+    buildDefaultSeoJsonLdGraph,
+    injectDynamicSeoHead,
+  } = await import('./marketplace-logic');
+
+  assert.equal(
+    resolveAbsoluteSeoUrl('https://foodron.vercel.app/', '/src/assets/images/hero.jpg'),
+    'https://foodron.vercel.app/og-banner.jpg'
+  );
+  assert.equal(
+    resolveAbsoluteSeoUrl('https://foodron.vercel.app', 'data:image/png;base64,AAA'),
+    'https://foodron.vercel.app/og-banner.jpg'
+  );
+  assert.equal(
+    resolveAbsoluteSeoUrl('https://foodron.vercel.app', 'https://cdn.example.com/photo.jpg'),
+    'https://cdn.example.com/photo.jpg'
+  );
+
+  const graph = buildDefaultSeoJsonLdGraph({
+    origin: 'https://foodron.vercel.app',
+    brandName: 'Foodron BD',
+    description: 'Order food online in Dhaka',
+    ogImageUrl: 'https://foodron.vercel.app/og-banner.jpg',
+    restaurants: [
+      {
+        name: "Sultan's Dine",
+        slug: 'sultans-dine-gulshan',
+        cuisine: 'Biriyani',
+        area: 'Gulshan 2',
+        rating: 4.9,
+        reviewCount: 42,
+      },
+    ],
+  });
+  assert.ok(graph.some((n) => n['@type'] === 'WebSite'));
+  assert.ok(graph.some((n) => n['@type'] === 'Organization'));
+  assert.ok(graph.some((n) => n['@type'] === 'FAQPage'));
+  assert.ok(graph.some((n) => n['@type'] === 'Restaurant' && n.name === "Sultan's Dine"));
+
+  const base =
+    '<html><head><title>Old</title><meta name="description" content="Old" /><link rel="canonical" href="http://old" /><meta property="og:title" content="Old" /><meta property="og:image" content="/bad" /><script type="application/ld+json">{}</script></head><body></body></html>';
+  const updated = injectDynamicSeoHead(base, {
+    title: 'Kacchi Bhai — Menu & Order | Foodron BD',
+    description: 'Order Kacchi Biriyani online in Banani, Dhaka.',
+    canonicalUrl: 'https://foodron.vercel.app/?restaurant=kacchi-bhai-banani',
+    ogImageUrl: 'https://foodron.vercel.app/og-banner.jpg',
+    googleSiteVerification: 'EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU',
+    jsonLdGraph: graph,
+  });
+
+  assert.ok(updated.includes('<title>Kacchi Bhai — Menu &amp; Order | Foodron BD</title>'));
+  assert.ok(updated.includes('href="https://foodron.vercel.app/?restaurant=kacchi-bhai-banani"'));
+  assert.ok(updated.includes('property="og:image" content="https://foodron.vercel.app/og-banner.jpg"'));
+  assert.ok(updated.includes('content="EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU"'));
+  assert.ok(updated.includes('"@type":"WebSite"'));
+});
+
+

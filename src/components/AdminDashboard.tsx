@@ -722,10 +722,22 @@ export function AdminDashboard({
         settings: PlatformSettings | null;
         adminPinEmails?: string[];
       }>('/api/admin/workspace');
-      setRestaurants(res.restaurants);
-      setProducts(res.products || []);
+      if (!res || typeof res !== 'object') {
+        throw new Error('Empty admin workspace response');
+      }
+      if (
+        silent &&
+        !Array.isArray(res.restaurants) &&
+        !Array.isArray(res.orders) &&
+        !Array.isArray(res.riders)
+      ) {
+        return;
+      }
+      setRestaurants(Array.isArray(res.restaurants) ? res.restaurants : []);
+      setProducts(Array.isArray(res.products) ? res.products : []);
 
-      const changes = detectOrderBatchChanges(orderSnapshotMapRef.current, res.orders);
+      const safeResOrders = Array.isArray(res.orders) ? res.orders : [];
+      const changes = detectOrderBatchChanges(orderSnapshotMapRef.current, safeResOrders);
       orderSnapshotMapRef.current = changes.nextMap;
       if (silent && changes.newOrders.length > 0) {
         const newest = changes.newOrders[0];
@@ -749,18 +761,18 @@ export function AdminDashboard({
         );
       }
 
-      setOrders(res.orders);
-      setUsers(res.users);
-      setLedger(res.ledger);
-      setPayouts(res.payouts);
-      setCoupons(res.coupons);
-      setRiders(res.riders);
-      setReviews(res.reviews || []);
-      setDhakaZoneCoverage(res.dhakaZoneCoverage || []);
-      setPaymentTransactions(res.paymentTransactions || []);
-      setRiderWalletLedger(res.riderWalletLedger || []);
-      setAuditLogs(res.auditLogs || []);
-      setSettings(res.settings);
+      setOrders(safeResOrders);
+      setUsers(Array.isArray(res.users) ? res.users : []);
+      setLedger(Array.isArray(res.ledger) ? res.ledger : []);
+      setPayouts(Array.isArray(res.payouts) ? res.payouts : []);
+      setCoupons(Array.isArray(res.coupons) ? res.coupons : []);
+      setRiders(Array.isArray(res.riders) ? res.riders : []);
+      setReviews(Array.isArray(res.reviews) ? res.reviews : []);
+      setDhakaZoneCoverage(Array.isArray(res.dhakaZoneCoverage) ? res.dhakaZoneCoverage : []);
+      setPaymentTransactions(Array.isArray(res.paymentTransactions) ? res.paymentTransactions : []);
+      setRiderWalletLedger(Array.isArray(res.riderWalletLedger) ? res.riderWalletLedger : []);
+      setAuditLogs(Array.isArray(res.auditLogs) ? res.auditLogs : []);
+      setSettings(res.settings ?? null);
       if (Array.isArray(res.adminPinEmails) && res.adminPinEmails.length > 0) {
         setAdminPinEmails(res.adminPinEmails);
       }
@@ -2611,25 +2623,30 @@ export function AdminDashboard({
     }
   };
 
-  const selectedRider = riders.find((r) => r.id === selectedRiderId) || riders[0] || null;
+  const safeRiders = Array.isArray(riders) ? riders : [];
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  const safeLedger = Array.isArray(ledger) ? ledger : [];
+  const safeRestaurants = Array.isArray(restaurants) ? restaurants : [];
+  const selectedRider =
+    safeRiders.find((r) => r.id === selectedRiderId) || safeRiders[0] || null;
   const activeDeliveryOrders = useMemo(
-    () => orders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled'),
-    [orders]
+    () => safeOrders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled'),
+    [safeOrders]
   );
   const assignableOrders = activeDeliveryOrders;
   const filteredOrders = useMemo(() => {
     if (orderFilter === 'active') return activeDeliveryOrders;
     if (orderFilter === 'closed') {
-      return orders.filter((o) => o.status === 'delivered' || o.status === 'cancelled');
+      return safeOrders.filter((o) => o.status === 'delivered' || o.status === 'cancelled');
     }
-    return orders;
-  }, [orders, orderFilter, activeDeliveryOrders]);
+    return safeOrders;
+  }, [safeOrders, orderFilter, activeDeliveryOrders]);
 
-  const gmv = orders
+  const gmv = safeOrders
     .filter((o) => o.status !== 'cancelled')
     .reduce((s, o) => s + o.totalAmount, 0);
-  const netCommission = ledger.reduce((s, l) => s + l.commissionAmount, 0);
-  const pendingCount = restaurants.filter((r) => r.status === 'pending').length;
+  const netCommission = safeLedger.reduce((s, l) => s + l.commissionAmount, 0);
+  const pendingCount = safeRestaurants.filter((r) => r.status === 'pending').length;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -8479,8 +8496,9 @@ export function AdminDashboard({
                 <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
                   <div>
                     <h3 className="text-sm font-bold text-[#2E3138]">
-                      {messageThreads.find((t) => t.restaurantId === selectedMessageRestId)
-                        ?.restaurantName || `Restaurant #${selectedMessageRestId}`}
+                      {(Array.isArray(messageThreads) ? messageThreads : []).find(
+                        (t) => t.restaurantId === selectedMessageRestId
+                      )?.restaurantName || `Restaurant #${selectedMessageRestId}`}
                     </h3>
                     <p className="text-[11px] text-neutral-500">
                       {lang === 'bn'
