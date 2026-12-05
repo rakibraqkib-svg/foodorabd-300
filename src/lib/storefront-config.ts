@@ -51,7 +51,7 @@ export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
     'গুলশান, বনানী, ধানমন্ডি, উত্তরা ও মিরপুরের সেরা রেস্টুরেন্ট থেকে বিকাশ, নগদ ও কার্ডে দ্রুত খাবার অর্ডার করুন।',
   seoKeywords:
     'food delivery dhaka, online food order bangladesh, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh',
-  googleSiteVerification: '',
+  googleSiteVerification: 'EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU',
   messengerUrl: 'https://www.facebook.com/messages/t/mdrakib.roni.1',
   whatsappNumber: '+8801712345678',
   supportEmail: 'support@foodronbd.com',
@@ -70,7 +70,10 @@ export function mergeStorefrontConfig(
     if (typeof DEFAULT_STOREFRONT_CONFIG[key] === 'boolean') {
       (merged as Record<string, unknown>)[key] = Boolean(val);
     } else if (typeof val === 'string') {
-      if (key === 'googleSiteVerification' || key === 'featuredActiveOrderId') {
+      if (key === 'googleSiteVerification') {
+        (merged as Record<string, unknown>)[key] =
+          val.trim() || DEFAULT_STOREFRONT_CONFIG.googleSiteVerification;
+      } else if (key === 'featuredActiveOrderId') {
         (merged as Record<string, unknown>)[key] = val.trim();
       } else {
         const trimmed = val.trim();
