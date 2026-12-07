@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Barcode,
   Bell,
   Bike,
   CheckCircle2,
@@ -10,15 +11,23 @@ import {
   Eye,
   LocateFixed,
   Mail,
+  MapPin,
+  Navigation,
   Phone,
+  QrCode,
   RefreshCw,
   Send,
   ShieldCheck,
   Star,
+  Store,
   Truck,
   X,
 } from 'lucide-react';
 import { apiFetch, getAuthToken } from '../lib/api';
+import { QRCodeModal } from './QRCodeModal';
+import { BarcodeGraphic } from './BarcodeGraphic';
+import { BarcodeModal } from './BarcodeModal';
+import { buildInvoiceBarcodeCode, buildOrderBarcodeEntries } from '../lib/barcode';
 import {
   buildOrderTrackingUrl,
   calculateLiveRiderEta,
@@ -32,6 +41,11 @@ import {
   normalizeGatewayCode,
   type LiveRouteTrafficSummary,
 } from '../lib/marketplace-logic';
+import {
+  computeBearingDegrees,
+  getCompassDirectionMeta,
+  shouldCruiseRiderAlongRoute,
+} from '../lib/rider-motion';
 import { playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import type {
@@ -80,6 +94,7 @@ export function OrderTrackingView({
   const [history, setHistory] = useState<
     Array<{ id: number; status: string; note: string; createdAt: string }>
   >([]);
+  const [publicRedacted, setPublicRedacted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [selectedDeliveryGateway, setSelectedDeliveryGateway] = useState<string>('bkash');
@@ -93,6 +108,8 @@ export function OrderTrackingView({
   const [emailNotice, setEmailNotice] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [previewLogId, setPreviewLogId] = useState<number | null>(null);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [barcodeModalOpen, setBarcodeModalOpen] = useState(false);
 
   // Review state
   const [rating, setRating] = useState(5);
@@ -103,6 +120,12 @@ export function OrderTrackingView({
     drivingMinutes: number;
   } | null>(null);
   const [liveRouteSummary, setLiveRouteSummary] = useState<LiveRouteTrafficSummary | null>(null);
+  const [vehicleMotionInfo, setVehicleMotionInfo] = useState<{
+    progress01: number;
+    isMoving: boolean;
+    speedKmh: number;
+    bearingDeg: number;
+  } | null>(null);
   const [liveStatusNotice, setLiveStatusNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const prevStatusRef = useRef<string | null>(null);
@@ -118,6 +141,7 @@ export function OrderTrackingView({
         emailLogs?: OrderEmailLog[];
         transactions?: PaymentTransactionRecord[];
         history: Array<{ id: number; status: string; note: string; createdAt: string }>;
+        publicRedacted?: boolean;
       }>(`/api/orders/${orderId}${qs}`);
       if (prevStatusRef.current && prevStatusRef.current !== res.order.status) {
         void playOrderAlertChime('status_update', {
@@ -137,6 +161,7 @@ export function OrderTrackingView({
       setEmailLogs(res.emailLogs ?? []);
       setTransactions(res.transactions ?? []);
       setHistory(res.history);
+      setPublicRedacted(Boolean(res.publicRedacted || !res.order.trackingToken));
       if (res.order.customerEmail && !trackEmailInput) {
         setTrackEmailInput(res.order.customerEmail);
       }
@@ -152,6 +177,7 @@ export function OrderTrackingView({
   useEffect(() => {
     prevStatusRef.current = null;
     setLiveStatusNotice(null);
+    setVehicleMotionInfo(null);
   }, [orderId]);
 
   useEffect(() => {
@@ -575,6 +601,7 @@ export function OrderTrackingView({
         )}
 
         {(() => {
+          if (publicRedacted) return null;
           const deliveryConversion = evaluateDeliveryOnlineConversion(order);
           if (!deliveryConversion.eligible || onlineGateways.length === 0) return null;
           const deliveryAmount = order.cashDueToRider ?? order.deliveryFee;
@@ -671,7 +698,7 @@ export function OrderTrackingView({
           );
         })()}
 
-        {order.paymentMethod !== 'cod' && order.paymentStatus === 'pending' && !isCancelled && (
+        {!publicRedacted && order.paymentMethod !== 'cod' && order.paymentStatus === 'pending' && !isCancelled && (
           <div className="mt-4 p-4 rounded-xl bg-[#FFF0F6] border border-[#E21B70]/20 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 text-sm text-[#2E3138]">
               <CreditCard className="w-4 h-4 text-[#E21B70]" />
@@ -915,14 +942,156 @@ export function OrderTrackingView({
                 : { lat: order.deliveryLat, lng: order.deliveryLng }
             }
             riderVehicleType={activeRiderVehicleType}
+            animateRiderVehicle={!isCancelled}
+            cruiseRiderAlongRoute={!isTerminal && shouldCruiseRiderAlongRoute(order.status)}
+            onVehicleProgressChange={setVehicleMotionInfo}
             liveDistanceKm={unifiedDistanceKm}
             liveEtaMinutes={unifiedEtaMinutes}
             trackingStatus={order.status}
             showTraffic
             showDirectionsSummary
             onRouteSummary={setLiveRouteSummary}
-            heightClass="h-[280px]"
+            heightClass="h-[310px]"
           />
+
+          {/* Live Vehicle Progress Track */}
+          {!isCancelled && (riderLocation || nearestRider) && (() => {
+            const rawProgress =
+              order.status === 'delivered'
+                ? 1
+                : vehicleMotionInfo
+                ? vehicleMotionInfo.progress01
+                : order.status === 'on_the_way' || order.status === 'picked_up'
+                ? 0.45
+                : order.status === 'rider_assigned'
+                ? 0.15
+                : 0.06;
+            const pct = Math.max(4, Math.min(100, Math.round(rawProgress * 100)));
+            const isMovingNow =
+              order.status !== 'delivered' &&
+              (vehicleMotionInfo?.isMoving ?? shouldCruiseRiderAlongRoute(order.status));
+            const speedKmh = Math.max(
+              0,
+              Math.round(vehicleMotionInfo?.speedKmh ?? (isMovingNow ? 22 : 0))
+            );
+            const goingToKitchen = order.status === 'rider_assigned';
+            const anchorOrigin = riderLocation || nearestRider;
+            const anchorTarget =
+              goingToKitchen && restaurant
+                ? { lat: restaurant.lat, lng: restaurant.lng }
+                : { lat: order.deliveryLat, lng: order.deliveryLng };
+            const fallbackBearing = anchorOrigin
+              ? computeBearingDegrees(
+                  { lat: anchorOrigin.lat, lng: anchorOrigin.lng },
+                  anchorTarget
+                )
+              : 90;
+            const bearingDeg = vehicleMotionInfo?.bearingDeg ?? fallbackBearing;
+            const dirMeta = getCompassDirectionMeta(bearingDeg);
+
+            return (
+              <div
+                data-testid="live-vehicle-progress-bar"
+                className="rounded-xl border border-neutral-200 bg-neutral-50/80 px-3.5 py-3 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 font-bold text-[#2E3138]">
+                    <span
+                      className={`inline-flex items-center justify-center w-6 h-6 rounded-lg text-white ${
+                        order.status === 'delivered'
+                          ? 'bg-emerald-600'
+                          : isMovingNow
+                          ? 'bg-[#E21B70]'
+                          : 'bg-neutral-700'
+                      }`}
+                    >
+                      <svg
+                        viewBox="0 0 16 16"
+                        className="w-3.5 h-3.5 transition-transform duration-200"
+                        style={{ transform: `rotate(${dirMeta.bearingDeg}deg)` }}
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M8 1.5L13.5 13.5L8 10.6L2.5 13.5Z"
+                          fill="currentColor"
+                        />
+                      </svg>
+                    </span>
+                    <span>
+                      {order.status === 'delivered'
+                        ? lang === 'bn'
+                          ? 'ডেলিভারি আপনার দরজায় পৌঁছেছে'
+                          : 'Vehicle arrived at your door'
+                        : goingToKitchen
+                        ? lang === 'bn'
+                          ? 'রাইডার রেস্টুরেন্টের দিকে যাচ্ছেন'
+                          : 'Rider heading to restaurant for pickup'
+                        : isMovingNow
+                        ? lang === 'bn'
+                          ? 'ডেলিভারি গাড়ি রুট ধরে এগোচ্ছে'
+                          : 'Delivery vehicle moving along route'
+                        : lang === 'bn'
+                        ? 'নিকটতম রাইডার স্ট্যান্ডবাই অবস্থায় আছেন'
+                        : 'Rider on standby near kitchen'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tabular-nums">
+                    {order.status !== 'delivered' && (
+                      <span
+                        data-testid="live-vehicle-direction-badge"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FFF0F6] text-[#E21B70] border border-[#E21B70]/25 font-bold"
+                      >
+                        <span aria-hidden="true">{dirMeta.arrow}</span>
+                        <span>
+                          {lang === 'bn'
+                            ? dirMeta.labelBn
+                            : `Heading ${dirMeta.labelEn}`}
+                        </span>
+                      </span>
+                    )}
+                    {isMovingNow && (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                        {lang === 'bn' ? `চলছে · ~${speedKmh} কিমি/ঘণ্টা` : `Moving · ~${speedKmh} km/h`}
+                      </span>
+                    )}
+                    <span className="text-[#E21B70] font-bold">{pct}%</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3.5">
+                  <div className="flex items-center gap-1 text-[11px] font-semibold text-neutral-600 shrink-0 max-w-[110px] truncate">
+                    <Store className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
+                    <span className="truncate">
+                      {lang === 'bn' ? 'কিচেন' : restaurant?.area || 'Kitchen'}
+                    </span>
+                  </div>
+
+                  <div className="relative flex-1 mx-1.5 h-3 rounded-full bg-neutral-200 overflow-visible">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#E21B70] to-emerald-500 transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                    <div
+                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-6 h-6 rounded-full bg-white border-2 border-[#E21B70] shadow-sm flex items-center justify-center transition-all duration-300"
+                      style={{ left: `${pct}%` }}
+                      title={lang === 'bn' ? activeVehicleMeta.labelBn : activeVehicleMeta.labelEn}
+                    >
+                      <Bike className="w-3.5 h-3.5 text-[#E21B70]" />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 text-[11px] font-semibold text-neutral-700 shrink-0 max-w-[110px] truncate">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">
+                      {lang === 'bn' ? 'আপনার ঠিকানা' : order.deliveryArea || 'Your Door'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Live Rider Telemetry Card */}
           {riderLocation ? (
@@ -1071,11 +1240,30 @@ export function OrderTrackingView({
 
         <div className="lg:col-span-5 space-y-6">
           <div className="bg-white rounded-2xl border border-neutral-200 p-5">
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <h2 className="text-sm font-bold text-[#2E3138]">
-                {lang === 'bn' ? 'অর্ডার ইনভয়েস ও রসিদ' : 'Order Invoice & Receipt'}
-              </h2>
-              <span className="px-2 py-0.5 rounded bg-[#FFF0F6] text-[#E21B70] border border-[#E21B70]/20 text-[11px] font-mono-nums font-bold">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-[#2E3138]">
+                  {lang === 'bn' ? 'অর্ডার ইনভয়েস ও রসিদ' : 'Order Invoice & Receipt'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setQrModalOpen(true)}
+                  className="px-2.5 py-1 rounded-lg bg-[#FFF0F6] text-[#E21B70] hover:bg-[#FFE3EF] text-[11px] font-bold inline-flex items-center gap-1"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'QR কোড' : 'QR Code'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBarcodeModalOpen(true)}
+                  data-testid="order-barcode-btn"
+                  className="px-2.5 py-1 rounded-lg bg-neutral-100 text-[#2E3138] hover:bg-neutral-200 text-[11px] font-bold inline-flex items-center gap-1"
+                >
+                  <Barcode className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'বারকোড' : 'Barcode'}</span>
+                </button>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-[#FFF0F6] text-[#E21B70] border border-[#E21B70]/20 text-[11px] font-mono-nums font-bold whitespace-nowrap shrink-0">
                 INV-{order.orderNumber}
               </span>
             </div>
@@ -1178,6 +1366,27 @@ export function OrderTrackingView({
                   </div>
                 )}
               </div>
+
+              <div className="pt-3 mt-3 border-t border-neutral-100">
+                <button
+                  type="button"
+                  onClick={() => setBarcodeModalOpen(true)}
+                  aria-label={lang === 'bn' ? 'ইনভয়েস বারকোড বড় করে দেখুন' : 'Open invoice barcode label'}
+                  className="w-full p-3 rounded-xl border border-dashed border-neutral-200 bg-neutral-50/70 hover:border-[#E21B70]/50 hover:bg-white transition-colors flex flex-col items-center"
+                >
+                  <BarcodeGraphic
+                    value={buildInvoiceBarcodeCode(order.orderNumber)}
+                    barHeight={42}
+                    testId="order-receipt-barcode"
+                    className="w-full max-w-[260px]"
+                  />
+                  <span className="text-[10px] text-neutral-500 mt-1">
+                    {lang === 'bn'
+                      ? 'প্রিন্ট বা ডাউনলোড করতে বারকোডে ক্লিক করুন'
+                      : 'Click barcode to download PNG or print parcel label'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1225,7 +1434,24 @@ export function OrderTrackingView({
             </div>
           )}
 
-          {/* Email Order Tracking & Notification Log Card */}
+          {/* Email Order Tracking & Notification Log Card (hidden on redacted public preview) */}
+          {publicRedacted ? (
+            <div className="bg-white rounded-2xl border border-neutral-200 p-5 text-xs text-neutral-600 space-y-2">
+              <p className="font-bold text-[#2E3138] flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <span>
+                  {lang === 'bn'
+                    ? 'নিরাপদ পাবলিক লাইভ ট্র্যাকিং প্রিভিউ'
+                    : 'Protected Live Delivery Preview'}
+                </span>
+              </p>
+              <p>
+                {lang === 'bn'
+                  ? 'গ্রাহকের ফোন নম্বর, ঠিকানা ও পেমেন্ট তথ্য নিরাপত্তার জন্য গোপন রাখা হয়েছে। সম্পূর্ণ ইনভয়েস ও পেমেন্ট অপশন দেখতে সাইন-ইন করুন অথবা আপনার ব্যক্তিগত ট্র্যাকিং লিংক ব্যবহার করুন।'
+                  : 'Personal phone, exact street address, and payment credentials are protected. Sign in or open your direct order tracking link for invoice & payment actions.'}
+              </p>
+            </div>
+          ) : (
           <div
             data-testid="email-order-tracking-card"
             className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-3"
@@ -1349,8 +1575,9 @@ export function OrderTrackingView({
               </div>
             )}
           </div>
+          )}
 
-          {order.status === 'delivered' && !reviewSubmitted && (
+          {!publicRedacted && order.status === 'delivered' && !reviewSubmitted && (
             <form
               onSubmit={handleSubmitReview}
               className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-3"
@@ -1401,6 +1628,33 @@ export function OrderTrackingView({
           )}
         </div>
       </div>
+
+      <QRCodeModal
+        open={qrModalOpen}
+        onClose={() => setQrModalOpen(false)}
+        title={lang === 'bn' ? `অর্ডার #${order.orderNumber} QR কোড` : `Order #${order.orderNumber} QR`}
+        subtitle={lang === 'bn' ? 'স্ক্যান করে লাইভ ট্র্যাকিং দেখুন' : 'Scan to open live tracking on mobile'}
+        value={`${window.location.origin}/?view=tracking&orderId=${order.id}${order.trackingToken ? `&token=${order.trackingToken}` : ''}`}
+        lang={lang}
+      />
+
+      <BarcodeModal
+        open={barcodeModalOpen}
+        onClose={() => setBarcodeModalOpen(false)}
+        title={lang === 'bn' ? `অর্ডার #${order.orderNumber} বারকোড` : `Order #${order.orderNumber} Barcode`}
+        subtitle={lang === 'bn' ? 'পার্সেল, ইনভয়েস ও কুরিয়ার ট্র্যাকিং কোড' : 'Code 128 parcel, invoice & consignment barcodes'}
+        codes={buildOrderBarcodeEntries(order).map((entry) => ({
+          id: entry.id,
+          label: lang === 'bn' ? entry.labelBn : entry.labelEn,
+          value: entry.value,
+          caption: lang === 'bn' ? entry.captionBn : entry.captionEn,
+        }))}
+        metaLines={[
+          `${order.restaurantName} · ${order.deliveryArea}`,
+          `Total: ${formatBdt(order.totalAmount, lang)} (${order.paymentMethod.toUpperCase()})`,
+        ]}
+        lang={lang}
+      />
     </div>
   );
 }

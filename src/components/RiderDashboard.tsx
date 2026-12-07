@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Barcode,
   Bell,
   Bike,
   Briefcase,
@@ -31,6 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, getAuthToken, setAuthToken } from '../lib/api';
+import { isValidMediaOrProofUrl } from '../lib/order-security';
 import { BANGLADESH_AREAS, DHAKA_DELIVERY_ZONES, getBangladeshAreaSelectPresets } from '../lib/i18n';
 import {
   advanceRiderAlongRoute,
@@ -58,6 +60,8 @@ import {
 import { emitLocalRealtimeSignal, playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
+import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
+import { buildOrderBarcodeEntries } from '../lib/barcode';
 import type {
   AppUser,
   DhakaZoneCoverageItem,
@@ -144,6 +148,12 @@ export function RiderDashboard({
   const [proofUploadError, setProofUploadError] = useState<string | null>(null);
   const [liveRouteSummary, setLiveRouteSummary] = useState<LiveRouteTrafficSummary | null>(null);
   const [sheetStepsOpen, setSheetStepsOpen] = useState(false);
+  const [barcodeTarget, setBarcodeTarget] = useState<{
+    title: string;
+    subtitle?: string;
+    codes: BarcodeCodeOption[];
+    metaLines?: string[];
+  } | null>(null);
   const proofFileInputRef = useRef<HTMLInputElement | null>(null);
   const riderSheetRef = useRef<HTMLDivElement | null>(null);
 
@@ -554,12 +564,18 @@ export function RiderDashboard({
       pickupRating?: 'good' | 'bad';
       proofPhotoUrl?: string;
       collectedCashAmount?: number;
+      cashCollectedConfirmed?: boolean;
       note?: string;
     }
   ) => {
     setUpdatingOrderId(orderId);
     setActionError(null);
     setActionSuccess(null);
+    if (extra?.proofPhotoUrl && !isValidMediaOrProofUrl(extra.proofPhotoUrl)) {
+      setActionError(lang === 'bn' ? 'সঠিক ছবির ফরম্যাট পাওয়া যায়নি।' : 'Invalid drop-off proof photo format.');
+      setUpdatingOrderId(null);
+      return;
+    }
     try {
       await apiFetch(`/api/rider/orders/${orderId}/status`, {
         method: 'PATCH',
@@ -2139,9 +2155,35 @@ export function RiderDashboard({
                           <span className="inline-block px-3 py-1 rounded-md bg-[#6B7280] text-white text-[11px] font-semibold">
                             {sheetBn ? 'প্রায় ২ মিনিটে প্রস্তুত হবে' : 'Ready in around 2 min'}
                           </span>
-                          <p className="text-2xl font-extrabold text-[#2E3138] tracking-tight tabular-nums">
-                            #{shortCode}
-                          </p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-2xl font-extrabold text-[#2E3138] tracking-tight tabular-nums">
+                              #{shortCode}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBarcodeTarget({
+                                  title: sheetBn ? `অর্ডার #${displayOrder.orderNumber} বারকোড` : `Order #${displayOrder.orderNumber} Barcode`,
+                                  subtitle: sheetBn ? 'কিচেন পিকআপ ও ডেলিভারি বারকোড' : 'Pickup & delivery parcel verification barcode',
+                                  codes: buildOrderBarcodeEntries(displayOrder).map((entry) => ({
+                                    id: entry.id,
+                                    label: sheetBn ? entry.labelBn : entry.labelEn,
+                                    value: entry.value,
+                                    caption: sheetBn ? entry.captionBn : entry.captionEn,
+                                  })),
+                                  metaLines: [
+                                    `${displayOrder.restaurantName} → ${displayOrder.customerName}`,
+                                    `${displayOrder.deliveryArea} · #${shortCode}`,
+                                  ],
+                                })
+                              }
+                              aria-label={`Show barcode for order ${displayOrder.orderNumber}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 hover:border-[#E21B70] text-xs font-bold text-[#2E3138]"
+                            >
+                              <Barcode className="w-3.5 h-3.5" />
+                              <span>{sheetBn ? 'বারকোড' : 'Barcode'}</span>
+                            </button>
+                          </div>
                           <p className="text-xs font-bold text-[#2E3138]">
                             {displayOrder.orderNumber} (#{shortCode}) • {displayOrder.customerName}
                           </p>
@@ -2349,9 +2391,35 @@ export function RiderDashboard({
 
                         {/* Order & Expandable Items */}
                         <div className="space-y-2">
-                          <p className="text-2xl font-extrabold text-[#2E3138] tracking-tight tabular-nums">
-                            #{shortCode}
-                          </p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-2xl font-extrabold text-[#2E3138] tracking-tight tabular-nums">
+                              #{shortCode}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBarcodeTarget({
+                                  title: sheetBn ? `অর্ডার #${displayOrder.orderNumber} বারকোড` : `Order #${displayOrder.orderNumber} Barcode`,
+                                  subtitle: sheetBn ? 'ডেলিভারি হ্যান্ডওভার বারকোড' : 'Delivery handover verification barcode',
+                                  codes: buildOrderBarcodeEntries(displayOrder).map((entry) => ({
+                                    id: entry.id,
+                                    label: sheetBn ? entry.labelBn : entry.labelEn,
+                                    value: entry.value,
+                                    caption: sheetBn ? entry.captionBn : entry.captionEn,
+                                  })),
+                                  metaLines: [
+                                    `${displayOrder.restaurantName} → ${displayOrder.customerName}`,
+                                    `${displayOrder.deliveryArea} · #${shortCode}`,
+                                  ],
+                                })
+                              }
+                              aria-label={`Show delivery barcode for order ${displayOrder.orderNumber}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 hover:border-[#E21B70] text-xs font-bold text-[#2E3138]"
+                            >
+                              <Barcode className="w-3.5 h-3.5" />
+                              <span>{sheetBn ? 'বারকোড' : 'Barcode'}</span>
+                            </button>
+                          </div>
                           <div className="flex items-center justify-between gap-2 text-xs">
                             <p className="font-bold text-[#2E3138] truncate">
                               {displayOrder.orderNumber} (#{shortCode}) •{' '}
@@ -2651,6 +2719,9 @@ export function RiderDashboard({
                                     proofPhotoUrl: uploadedProof,
                                     collectedCashAmount: collectCashRequired
                                       ? cashInfo.amountToCollect
+                                      : undefined,
+                                    cashCollectedConfirmed: collectCashRequired
+                                      ? Boolean(cashConfirmedByOrder[displayOrder.id])
                                       : undefined,
                                   })
                                 }
@@ -4009,6 +4080,18 @@ export function RiderDashboard({
             </div>
           </form>
         </div>
+      )}
+
+      {barcodeTarget && (
+        <BarcodeModal
+          open={Boolean(barcodeTarget)}
+          onClose={() => setBarcodeTarget(null)}
+          title={barcodeTarget.title}
+          subtitle={barcodeTarget.subtitle}
+          codes={barcodeTarget.codes}
+          metaLines={barcodeTarget.metaLines}
+          lang={lang}
+        />
       )}
     </div>
   );

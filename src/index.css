@@ -41,3 +41,55 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+@keyframes rider-vehicle-bob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes rider-halo-pulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.rider-vehicle-bob {
+  animation: rider-vehicle-bob 0.65s ease-in-out infinite;
+}
+
+.rider-halo-pulse {
+  animation: rider-halo-pulse 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #foodron-printable-barcode-label,
+  #foodron-printable-barcode-label * {
+    visibility: visible !important;
+  }
+  #foodron-printable-barcode-label {
+    position: fixed !important;
+    inset: 24px auto auto 50% !important;
+    transform: translateX(-50%) !important;
+    width: 360px !important;
+    background: #ffffff !important;
+    border: 2px dashed #2e3138 !important;
+    z-index: 99999 !important;
+  }
+}
+

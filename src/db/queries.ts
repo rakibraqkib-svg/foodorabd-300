@@ -742,8 +742,15 @@ export async function getAdminWorkspace() {
         ledgerByRider.set(entry.riderUid, list);
       }
 
+      const restaurantNameById = new Map<number, string>();
+      for (const rest of allRestaurants) {
+        restaurantNameById.set(rest.id, rest.name);
+      }
+
       const enrichedRiders = allRiders.map((r) => ({
         ...r,
+        restaurantName:
+          typeof r.restaurantId === 'number' ? restaurantNameById.get(r.restaurantId) || null : null,
         walletSummary: summarizeRiderWalletLedger(ledgerByRider.get(r.uid) || []),
       }));
 

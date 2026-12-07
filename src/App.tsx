@@ -5309,16 +5309,35 @@ function MarketplaceApp() {
               </label>
 
               <label className="block">
-                <span className="font-semibold text-neutral-700">
-                  {lang === 'bn' ? 'অর্ডার নম্বর (ঐচ্ছিক)' : 'Order Number (Optional)'}
-                </span>
-                <input
-                  type="text"
-                  value={trackOrderNumInput}
-                  onChange={(e) => setTrackOrderNumInput(e.target.value)}
-                  placeholder="e.g. FD-2026-1001"
-                  className="mt-1 w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:border-[#E21B70]"
-                />
+                {(() => {
+                  const signedInMatches =
+                    Boolean(user) &&
+                    (user?.role === 'admin' ||
+                      user?.role === 'super_admin' ||
+                      (Boolean(user?.email) &&
+                        user?.email?.trim().toLowerCase() === trackEmailInput.trim().toLowerCase()));
+                  return (
+                    <>
+                      <span className="font-semibold text-neutral-700">
+                        {signedInMatches
+                          ? lang === 'bn'
+                            ? 'অর্ডার নম্বর (ঐচ্ছিক)'
+                            : 'Order Number (Optional)'
+                          : lang === 'bn'
+                          ? 'অর্ডার নম্বর * (নিরাপত্তার জন্য প্রয়োজন)'
+                          : 'Order Number * (Required for guest verification)'}
+                      </span>
+                      <input
+                        type="text"
+                        required={!signedInMatches}
+                        value={trackOrderNumInput}
+                        onChange={(e) => setTrackOrderNumInput(e.target.value)}
+                        placeholder="e.g. FD-BD-100001"
+                        className="mt-1 w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:border-[#E21B70]"
+                      />
+                    </>
+                  );
+                })()}
               </label>
             </div>
 

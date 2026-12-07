@@ -38,6 +38,7 @@ import {
   toPublicPaymentGatewayView,
 } from '../lib/marketplace-logic';
 import { BANGLADESH_AREAS, getBangladeshAreaSelectPresets } from '../lib/i18n';
+import { isValidCoordinatePair, validateContactPhone } from '../lib/order-security';
 import { AddressSearchInput, saveRecentAddress } from './AddressSearchInput';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
@@ -378,8 +379,36 @@ export function CartCheckoutDrawer({
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cartItems.length === 0) return;
-    setSubmitting(true);
     setSubmitError(null);
+
+    const trimmedName = name.trim();
+    const trimmedAddress = addressLine.trim();
+    const trimmedArea = area.trim();
+    const trimmedEmail = email.trim();
+
+    if (trimmedName.length < 2) {
+      setSubmitError(lang === 'bn' ? 'সঠিক নাম লিখুন (কমপক্ষে ২ অক্ষর)।' : 'Please enter your full name (min 2 characters).');
+      return;
+    }
+    const phoneCheck = validateContactPhone(phone);
+    if (phoneCheck.valid === false) {
+      setSubmitError(phoneCheck.reason);
+      return;
+    }
+    if (trimmedAddress.length < 5) {
+      setSubmitError(lang === 'bn' ? 'সঠিক ডেলিভারি ঠিকানা লিখুন।' : 'Please enter your complete delivery address.');
+      return;
+    }
+    if (trimmedArea.length < 2) {
+      setSubmitError(lang === 'bn' ? 'ডেলিভারি এলাকা নির্বাচন করুন।' : 'Please select or enter a delivery area.');
+      return;
+    }
+    if (!isValidCoordinatePair(coords.lat, coords.lng)) {
+      setSubmitError(lang === 'bn' ? 'ম্যাপে সঠিক ডেলিভারি পিন নির্ধারণ করুন।' : 'Please pin a valid delivery location on the map.');
+      return;
+    }
+
+    setSubmitting(true);
 
     try {
       const restIds = Array.from(itemsByRestaurant.keys());
@@ -409,14 +438,14 @@ export function CartCheckoutDrawer({
           method: 'POST',
           body: JSON.stringify({
             restaurantId: restId,
-            customerName: name,
-            customerPhone: phone,
-            customerEmail: email.trim(),
-            deliveryAddress: addressLine,
-            deliveryArea: area.trim() || 'Bangladesh',
+            customerName: trimmedName,
+            customerPhone: phoneCheck.normalized,
+            customerEmail: trimmedEmail,
+            deliveryAddress: trimmedAddress,
+            deliveryArea: trimmedArea || 'Bangladesh',
             deliveryLat: coords.lat,
             deliveryLng: coords.lng,
-            deliveryInstructions: instructions,
+            deliveryInstructions: instructions.trim(),
             deliveryMode,
             deliveryServiceCode,
             paymentMethod,

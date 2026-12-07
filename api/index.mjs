@@ -13,7 +13,7 @@ import fs2 from "node:fs";
 import crypto4 from "node:crypto";
 import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
-import { and as and2, asc as asc2, desc as desc3, eq as eq5, inArray as inArray3, ne, notInArray, or as or2, sql as sql3 } from "drizzle-orm";
+import { and as and2, asc as asc2, desc as desc3, eq as eq5, inArray as inArray3, isNull, ne, notInArray, or as or2, sql as sql3 } from "drizzle-orm";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { z } from "zod";
 
@@ -6209,8 +6209,13 @@ async function getAdminWorkspace() {
         list.push(entry);
         ledgerByRider.set(entry.riderUid, list);
       }
+      const restaurantNameById = /* @__PURE__ */ new Map();
+      for (const rest of allRestaurants) {
+        restaurantNameById.set(rest.id, rest.name);
+      }
       const enrichedRiders = allRiders.map((r) => ({
         ...r,
+        restaurantName: typeof r.restaurantId === "number" ? restaurantNameById.get(r.restaurantId) || null : null,
         walletSummary: summarizeRiderWalletLedger(ledgerByRider.get(r.uid) || [])
       }));
       const dhakaZoneCoverage = summarizeDhakaZoneRiderCoverage(allRiders, deliveryFinancialConfig);
@@ -8735,7 +8740,248 @@ function validatePaymentGatewayConfiguration(row, envConfigured = false) {
   };
 }
 
+// src/lib/order-security.ts
+function isPositiveIntId(val) {
+  return typeof val === "number" && Number.isInteger(val) && val > 0 && Number.isSafeInteger(val);
+}
+function parsePositiveIntId(raw) {
+  if (typeof raw === "number") {
+    return isPositiveIntId(raw) ? raw : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const num = Number(trimmed);
+    return isPositiveIntId(num) ? num : null;
+  }
+  return null;
+}
+function validateContactPhone(raw) {
+  if (typeof raw !== "string") {
+    return { valid: false, reason: "Please enter a valid contact phone number." };
+  }
+  const trimmed = raw.trim().replace(/\s+/g, " ");
+  if (!trimmed || trimmed.length > 25) {
+    return { valid: false, reason: "Phone number must be between 7 and 25 characters." };
+  }
+  if (!/^[+\d\s\-()]+$/.test(trimmed)) {
+    return {
+      valid: false,
+      reason: "Phone number can only contain digits, +, spaces, hyphens, or parentheses."
+    };
+  }
+  const digitsOnly = trimmed.replace(/\D/g, "");
+  if (digitsOnly.length < 7 || digitsOnly.length > 15) {
+    return {
+      valid: false,
+      reason: "Phone number must include 7 to 15 digits (e.g. +8801XXXXXXXXX)."
+    };
+  }
+  if (/^(\d)\1+$/.test(digitsOnly)) {
+    return {
+      valid: false,
+      reason: "Please enter a real reachable phone number."
+    };
+  }
+  return { valid: true, normalized: trimmed };
+}
+function isValidCoordinatePair(lat, lng) {
+  if (typeof lat !== "number" || typeof lng !== "number") return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  if (lat === 0 && lng === 0) return false;
+  return true;
+}
+function isValidMediaOrProofUrl(raw) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2e6) return false;
+  if (trimmed.startsWith("/uploads/") || trimmed.startsWith("/src/assets/") || trimmed.startsWith("/assets/")) {
+    return !trimmed.includes("..") && !/[\s<>"'`]/.test(trimmed);
+  }
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+function validateCheckoutPaymentCompatibility(paymentMethod, paymentSplitMode) {
+  const normalizedMethod = String(paymentMethod || "").trim().toLowerCase();
+  if (!normalizedMethod) {
+    return { valid: false, reason: "Please select a valid payment method." };
+  }
+  if (normalizedMethod === "cod") {
+    if (paymentSplitMode === "full_online" || paymentSplitMode === "online_food_cash_delivery") {
+      return {
+        valid: false,
+        reason: "Cash on Delivery cannot be combined with an online payment split mode."
+      };
+    }
+    return {
+      valid: true,
+      normalizedMethod: "cod",
+      effectiveSplitMode: "legacy_cod"
+    };
+  }
+  if (paymentSplitMode === "legacy_cod") {
+    return {
+      valid: false,
+      reason: "Online payment gateways cannot use legacy Cash on Delivery mode."
+    };
+  }
+  return {
+    valid: true,
+    normalizedMethod,
+    effectiveSplitMode: paymentSplitMode === "full_online" ? "full_online" : "online_food_cash_delivery"
+  };
+}
+function constantTimeEqualStrings(a, b) {
+  const encoder = new TextEncoder();
+  const bytesA = encoder.encode(a);
+  const bytesB = encoder.encode(b);
+  const maxLen = Math.max(bytesA.length, bytesB.length, 1);
+  let diff = bytesA.length ^ bytesB.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    const byteA = i < bytesA.length ? bytesA[i] : 0;
+    const byteB = i < bytesB.length ? bytesB[i] : 0;
+    diff |= byteA ^ byteB;
+  }
+  return diff === 0 && bytesA.length === bytesB.length;
+}
+function canUserTrackFullOrder(ctx) {
+  const role = String(ctx.userRole || "").toLowerCase();
+  if (role === "admin" || role === "super_admin") return true;
+  if (ctx.userUid && ctx.orderCustomerUid && ctx.userUid === ctx.orderCustomerUid) return true;
+  if (ctx.userUid && ctx.orderRiderUid && ctx.userUid === ctx.orderRiderUid) return true;
+  if (ctx.userUid && ctx.restaurantOwnerUid && ctx.userUid === ctx.restaurantOwnerUid) return true;
+  const provided = String(ctx.providedToken || "").trim();
+  const expected = String(ctx.orderTrackingToken || "").trim();
+  if (provided && expected && constantTimeEqualStrings(provided, expected)) return true;
+  return false;
+}
+function sanitizeOrderDetailForPublicTracking(detail) {
+  const safeArea = String(detail.order?.deliveryArea || "Dhaka, Bangladesh").trim();
+  const sanitizedOrder = {
+    ...detail.order,
+    customerUid: "",
+    customerName: "Foodron Customer",
+    customerPhone: "",
+    customerEmail: "",
+    deliveryAddress: safeArea,
+    deliveryInstructions: "",
+    trackingToken: "",
+    paymentTxId: "",
+    riderUid: ""
+  };
+  const sanitizedRestaurant = detail.restaurant ? {
+    ...detail.restaurant,
+    ownerUid: "",
+    ownerName: "",
+    phone: "",
+    email: "",
+    tradeLicense: "",
+    nidNumber: "",
+    payoutMethod: "",
+    payoutAccount: ""
+  } : null;
+  const sanitizedRiderLocation = detail.riderLocation ? {
+    ...detail.riderLocation,
+    uid: "",
+    phone: ""
+  } : null;
+  const sanitizedNearestRider = detail.nearestRider ? {
+    ...detail.nearestRider,
+    uid: "",
+    phone: ""
+  } : null;
+  return {
+    ...detail,
+    order: sanitizedOrder,
+    restaurant: sanitizedRestaurant,
+    riderLocation: sanitizedRiderLocation,
+    nearestRider: sanitizedNearestRider,
+    emailLogs: [],
+    transactions: [],
+    publicRedacted: true
+  };
+}
+function canAccessTrackByEmailLookup(params) {
+  const email = String(params.targetEmail || "").trim().toLowerCase();
+  if (!email || !email.includes("@") || email.length > 160) {
+    return { allowed: false, statusCode: 400, reason: "Please provide a valid email address." };
+  }
+  const role = String(params.requesterRole || "").toLowerCase();
+  const isAdmin = role === "admin" || role === "super_admin";
+  const isSameAuthenticatedEmail = Boolean(
+    params.requesterUid && params.requesterEmail && params.requesterEmail.trim().toLowerCase() === email
+  );
+  const orderNumber = String(params.orderNumber || "").trim();
+  if (!orderNumber && !isAdmin && !isSameAuthenticatedEmail) {
+    return {
+      allowed: false,
+      statusCode: 400,
+      reason: "Please enter your Order Number (e.g. FD-BD-...) to verify guest tracking lookup, or sign in with this email."
+    };
+  }
+  return { allowed: true };
+}
+function consumeRateLimitSlot(buckets, key, maxRequests, windowMs, nowMs = Date.now()) {
+  const cutoff = nowMs - windowMs;
+  const existing = (buckets.get(key) || []).filter((ts) => ts > cutoff);
+  if (existing.length >= maxRequests) {
+    const oldest = existing[0] ?? nowMs;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1e3));
+    buckets.set(key, existing);
+    return { allowed: false, retryAfterSec, remaining: 0 };
+  }
+  existing.push(nowMs);
+  buckets.set(key, existing);
+  if (buckets.size > 5e3) {
+    for (const [k, list] of buckets.entries()) {
+      const fresh = list.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) buckets.delete(k);
+    }
+  }
+  return {
+    allowed: true,
+    retryAfterSec: 0,
+    remaining: Math.max(0, maxRequests - existing.length)
+  };
+}
+function sanitizeNoteText(raw, maxLen = 300) {
+  if (typeof raw !== "string") return "";
+  return raw.trim().slice(0, maxLen);
+}
+
 // server.ts
+var authRateLimitBuckets = /* @__PURE__ */ new Map();
+function createRateLimitMiddleware(scope, maxRequests, windowMs) {
+  return (req, res, next) => {
+    const clientIp = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.ip || req.socket.remoteAddress || "unknown";
+    const check = consumeRateLimitSlot(
+      authRateLimitBuckets,
+      `${scope}:${clientIp}`,
+      maxRequests,
+      windowMs
+    );
+    if (!check.allowed) {
+      res.setHeader("Retry-After", String(check.retryAfterSec));
+      return res.status(429).json({
+        error: `Too many requests. Please wait ${check.retryAfterSec}s before trying again.`
+      });
+    }
+    next();
+  };
+}
+function timingSafeSecretEquals(expected, provided) {
+  const a = crypto4.createHash("sha256").update(expected, "utf8").digest();
+  const b = crypto4.createHash("sha256").update(provided, "utf8").digest();
+  return crypto4.timingSafeEqual(a, b);
+}
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path2.dirname(__filename);
 var PROJECT_ROOT = path2.basename(__dirname) === "api" ? path2.resolve(__dirname, "..") : __dirname;
@@ -9054,7 +9300,6 @@ app.get("/api/public-config", async (_req, res) => {
       dhakaZoneCoverage,
       featuredActiveOrder: activeRow ? {
         orderId: activeRow.id,
-        trackingToken: activeRow.trackingToken,
         orderNumber: activeRow.orderNumber,
         restaurantName: activeRow.restaurantName,
         estimatedMinutes: activeRow.estimatedMinutes
@@ -9157,69 +9402,73 @@ async function verifyAdminPinForEmail(email, pin) {
   }
   return false;
 }
-app.post("/api/auth/admin-pin", async (req, res) => {
-  const schema = z.object({
-    pin: z.string().trim().min(4).max(16),
-    email: z.string().trim().email().optional()
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Please enter a valid Admin email and 4\u201316 character PIN." });
-  }
-  const targetEmail = (parsed.data.email || ADMIN_PIN_DEFAULT_EMAIL).trim().toLowerCase();
-  try {
-    const valid = await verifyAdminPinForEmail(targetEmail, parsed.data.pin);
-    if (!valid) {
-      return res.status(401).json({ error: "Incorrect Admin email or PIN. Please try again." });
-    }
-    const existingRows = await db.select().from(users).where(sql3`lower(${users.email}) = ${targetEmail}`).limit(1);
-    if (existingRows[0]?.status === "suspended") {
-      return res.status(403).json({ error: "This Admin account has been suspended." });
-    }
-    const assignedRole = isProtectedSuperAdminEmail(targetEmail) ? "super_admin" : existingRows[0]?.role === "super_admin" ? "super_admin" : "admin";
-    let dbUser = existingRows[0];
-    if (dbUser) {
-      if (dbUser.role !== assignedRole) {
-        const updated = await db.update(users).set({ role: assignedRole, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(users.id, dbUser.id)).returning();
-        dbUser = updated[0];
-      }
-    } else {
-      const uid = `adm-${crypto4.randomBytes(8).toString("hex")}`;
-      const defaultName = targetEmail === ADMIN_PIN_DEFAULT_EMAIL ? "Raqib Rony (Admin)" : targetEmail.split("@")[0];
-      dbUser = await getOrCreateUser(uid, targetEmail, defaultName, assignedRole);
-    }
-    const token = signSandboxToken({
-      uid: dbUser.uid,
-      email: dbUser.email,
-      fullName: dbUser.fullName,
-      role: assignedRole,
-      isSandbox: false
+app.post(
+  "/api/auth/admin-pin",
+  createRateLimitMiddleware("admin_pin", 12, 5 * 60 * 1e3),
+  async (req, res) => {
+    const schema = z.object({
+      pin: z.string().trim().min(4).max(16),
+      email: z.string().trim().email().optional()
     });
-    try {
-      await db.insert(auditLogs).values({
-        actorUid: dbUser.uid,
-        action: "admin_pin_unlock",
-        targetType: "auth",
-        targetId: dbUser.email,
-        details: `Admin workspace (${assignedRole}) unlocked via Admin PIN for ${dbUser.email}`
-      });
-    } catch {
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Please enter a valid Admin email and 4\u201316 character PIN." });
     }
-    return res.json({
-      token,
-      user: {
+    const targetEmail = (parsed.data.email || ADMIN_PIN_DEFAULT_EMAIL).trim().toLowerCase();
+    try {
+      const valid = await verifyAdminPinForEmail(targetEmail, parsed.data.pin);
+      if (!valid) {
+        return res.status(401).json({ error: "Incorrect Admin email or PIN. Please try again." });
+      }
+      const existingRows = await db.select().from(users).where(sql3`lower(${users.email}) = ${targetEmail}`).limit(1);
+      if (existingRows[0]?.status === "suspended") {
+        return res.status(403).json({ error: "This Admin account has been suspended." });
+      }
+      const assignedRole = isProtectedSuperAdminEmail(targetEmail) ? "super_admin" : existingRows[0]?.role === "super_admin" ? "super_admin" : "admin";
+      let dbUser = existingRows[0];
+      if (dbUser) {
+        if (dbUser.role !== assignedRole) {
+          const updated = await db.update(users).set({ role: assignedRole, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(users.id, dbUser.id)).returning();
+          dbUser = updated[0];
+        }
+      } else {
+        const uid = `adm-${crypto4.randomBytes(8).toString("hex")}`;
+        const defaultName = targetEmail === ADMIN_PIN_DEFAULT_EMAIL ? "Raqib Rony (Admin)" : targetEmail.split("@")[0];
+        dbUser = await getOrCreateUser(uid, targetEmail, defaultName, assignedRole);
+      }
+      const token = signSandboxToken({
         uid: dbUser.uid,
         email: dbUser.email,
         fullName: dbUser.fullName,
         role: assignedRole,
         isSandbox: false
+      });
+      try {
+        await db.insert(auditLogs).values({
+          actorUid: dbUser.uid,
+          action: "admin_pin_unlock",
+          targetType: "auth",
+          targetId: dbUser.email,
+          details: `Admin workspace (${assignedRole}) unlocked via Admin PIN for ${dbUser.email}`
+        });
+      } catch {
       }
-    });
-  } catch (error) {
-    console.error("Admin PIN unlock failed:", error);
-    return res.status(500).json({ error: error.message || "Failed to verify Admin PIN" });
+      return res.json({
+        token,
+        user: {
+          uid: dbUser.uid,
+          email: dbUser.email,
+          fullName: dbUser.fullName,
+          role: assignedRole,
+          isSandbox: false
+        }
+      });
+    } catch (error) {
+      console.error("Admin PIN unlock failed:", error);
+      return res.status(500).json({ error: error.message || "Failed to verify Admin PIN" });
+    }
   }
-});
+);
 app.post(
   "/api/admin/pin",
   requireAuth,
@@ -9291,271 +9540,283 @@ function isUniqueViolationError(err) {
   const code = err?.code || err?.cause?.code;
   return code === "23505";
 }
-app.post("/api/auth/register", async (req, res) => {
-  const schema = z.object({
-    fullName: z.string().trim().min(2).max(100),
-    email: z.string().trim().email(),
-    password: z.string().min(6).max(128),
-    role: z.enum(["customer", "restaurant_owner", "rider"]).optional()
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Please provide a valid name, email, and password (min 6 chars)." });
-  }
-  const emailLower = parsed.data.email.trim().toLowerCase();
-  const fullName = parsed.data.fullName.trim();
-  const requestedRole = parsed.data.role || "customer";
-  const attemptRegister = async () => {
-    const existingCred = await db.select({ uid: localCredentials.uid }).from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1);
-    if (existingCred.length > 0) {
-      return { status: 409, body: { error: "An account with this email already exists. Please sign in." } };
-    }
-    const existingUser = await db.select().from(users).where(sql3`lower(${users.email}) = ${emailLower}`).limit(1);
-    if (existingUser.length > 0) {
-      return {
-        status: 409,
-        body: {
-          error: "An account with this email already exists. Please sign in with Google or your existing credentials."
-        }
-      };
-    }
-    const uid = `usr-${crypto4.randomBytes(8).toString("hex")}`;
-    const role = isProtectedSuperAdminEmail(emailLower) ? "super_admin" : requestedRole;
-    const passwordHash = hashPasswordScrypt(parsed.data.password);
-    await db.transaction(async (tx) => {
-      await tx.insert(localCredentials).values({
-        email: emailLower,
-        uid,
-        passwordHash
-      });
-      await tx.insert(users).values({
-        uid,
-        email: emailLower,
-        fullName,
-        role
-      });
-      if (role === "rider") {
-        await tx.insert(riders).values({
-          uid,
-          fullName,
-          phone: "+8801700000000",
-          email: emailLower,
-          vehicleType: "Motorbike",
-          zone: "ZONE 01 \u2014 GULSHAN",
-          isAvailable: false,
-          status: "pending"
-        }).onConflictDoNothing();
-        await tx.insert(notifications).values({
-          recipientUid: "role-super_admin",
-          roleTarget: "super_admin",
-          title: "New Dhaka Zone Rider Pending Approval",
-          message: `${fullName} registered as a rider and awaits zone approval.`,
-          type: "system"
-        });
-      }
+app.post(
+  "/api/auth/register",
+  createRateLimitMiddleware("register", 10, 10 * 60 * 1e3),
+  async (req, res) => {
+    const schema = z.object({
+      fullName: z.string().trim().min(2).max(100),
+      email: z.string().trim().email(),
+      password: z.string().min(6).max(128),
+      role: z.enum(["customer", "restaurant_owner", "rider"]).optional()
     });
-    const token = signSandboxToken({ uid, email: emailLower, fullName, role, isSandbox: false });
-    return {
-      status: 201,
-      body: {
-        token,
-        user: { uid, email: emailLower, fullName, role, isSandbox: false }
-      }
-    };
-  };
-  try {
-    let result;
-    try {
-      result = await attemptRegister();
-    } catch (err) {
-      if (isMissingTableError(err)) {
-        await ensureSchemaTables();
-        result = await attemptRegister();
-      } else {
-        throw err;
-      }
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Please provide a valid name, email, and password (min 6 chars)." });
     }
-    return res.status(result.status).json(result.body);
-  } catch (error) {
-    if (isUniqueViolationError(error)) {
-      return res.status(409).json({ error: "An account with this email already exists. Please sign in." });
-    }
-    console.error("Register failed:", error);
-    return res.status(500).json({ error: error.message || "Registration failed" });
-  }
-});
-app.post("/api/auth/login", async (req, res) => {
-  const schema = z.object({
-    email: z.string().trim().email(),
-    password: z.string().min(1)
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Please enter a valid email and password." });
-  }
-  const emailLower = parsed.data.email.trim().toLowerCase();
-  const attemptLogin = async () => {
-    const credRows = await db.select().from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1);
-    if (credRows.length === 0) {
-      try {
-        const { data: supaAuth, error: supaErr } = await supabaseServer.auth.signInWithPassword({
-          email: emailLower,
-          password: parsed.data.password
-        });
-        if (!supaErr && supaAuth?.user) {
-          const meta = supaAuth.user.user_metadata || {};
-          const metaName = typeof meta.full_name === "string" && meta.full_name.trim() || typeof meta.name === "string" && meta.name.trim() || emailLower.split("@")[0];
-          const dbUser2 = await getOrCreateUser(supaAuth.user.id, emailLower, metaName, "customer");
-          if (dbUser2.status === "suspended") {
-            return { status: 403, body: { error: "This account has been suspended by an administrator." } };
+    const emailLower = parsed.data.email.trim().toLowerCase();
+    const fullName = parsed.data.fullName.trim();
+    const requestedRole = parsed.data.role || "customer";
+    const attemptRegister = async () => {
+      const existingCred = await db.select({ uid: localCredentials.uid }).from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1);
+      if (existingCred.length > 0) {
+        return { status: 409, body: { error: "An account with this email already exists. Please sign in." } };
+      }
+      const existingUser = await db.select().from(users).where(sql3`lower(${users.email}) = ${emailLower}`).limit(1);
+      if (existingUser.length > 0) {
+        return {
+          status: 409,
+          body: {
+            error: "An account with this email already exists. Please sign in with Google or your existing credentials."
           }
-          const role2 = dbUser2.role || "customer";
-          const token2 = signSandboxToken({
-            uid: dbUser2.uid,
-            email: dbUser2.email,
-            fullName: dbUser2.fullName,
-            role: role2,
-            isSandbox: false
+        };
+      }
+      const uid = `usr-${crypto4.randomBytes(8).toString("hex")}`;
+      const role = isProtectedSuperAdminEmail(emailLower) ? "super_admin" : requestedRole;
+      const passwordHash = hashPasswordScrypt(parsed.data.password);
+      await db.transaction(async (tx) => {
+        await tx.insert(localCredentials).values({
+          email: emailLower,
+          uid,
+          passwordHash
+        });
+        await tx.insert(users).values({
+          uid,
+          email: emailLower,
+          fullName,
+          role
+        });
+        if (role === "rider") {
+          await tx.insert(riders).values({
+            uid,
+            fullName,
+            phone: "+8801700000000",
+            email: emailLower,
+            vehicleType: "Motorbike",
+            zone: "ZONE 01 \u2014 GULSHAN",
+            isAvailable: false,
+            status: "pending"
+          }).onConflictDoNothing();
+          await tx.insert(notifications).values({
+            recipientUid: "role-super_admin",
+            roleTarget: "super_admin",
+            title: "New Dhaka Zone Rider Pending Approval",
+            message: `${fullName} registered as a rider and awaits zone approval.`,
+            type: "system"
           });
-          return {
-            status: 200,
-            body: {
-              token: token2,
-              user: { uid: dbUser2.uid, email: dbUser2.email, fullName: dbUser2.fullName, role: role2, isSandbox: false }
-            }
-          };
         }
-      } catch {
-      }
+      });
+      const token = signSandboxToken({ uid, email: emailLower, fullName, role, isSandbox: false });
       return {
-        status: 401,
-        body: { error: "No password account found for this email. Try Google Sign-In or Create Account." }
+        status: 201,
+        body: {
+          token,
+          user: { uid, email: emailLower, fullName, role, isSandbox: false }
+        }
       };
-    }
-    const { uid, passwordHash: storedHash } = credRows[0];
-    if (!verifyPasswordScrypt(parsed.data.password, storedHash)) {
-      return { status: 401, body: { error: "Incorrect password. Please try again." } };
-    }
-    const userRows = await db.select().from(users).where(eq5(users.uid, uid)).limit(1);
-    const dbUser = userRows[0];
-    if (dbUser?.status === "suspended") {
-      return { status: 403, body: { error: "This account has been suspended by an administrator." } };
-    }
-    const role = dbUser?.role || (isProtectedSuperAdminEmail(emailLower) ? "super_admin" : "customer");
-    const fullName = dbUser?.fullName || emailLower.split("@")[0];
-    const token = signSandboxToken({ uid, email: emailLower, fullName, role, isSandbox: false });
-    return {
-      status: 200,
-      body: {
-        token,
-        user: { uid, email: emailLower, fullName, role, isSandbox: false }
-      }
     };
-  };
-  try {
-    let result;
     try {
-      result = await attemptLogin();
-    } catch (err) {
-      if (isMissingTableError(err)) {
-        await ensureSchemaTables();
-        result = await attemptLogin();
-      } else {
-        throw err;
+      let result;
+      try {
+        result = await attemptRegister();
+      } catch (err) {
+        if (isMissingTableError(err)) {
+          await ensureSchemaTables();
+          result = await attemptRegister();
+        } else {
+          throw err;
+        }
       }
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      if (isUniqueViolationError(error)) {
+        return res.status(409).json({ error: "An account with this email already exists. Please sign in." });
+      }
+      console.error("Register failed:", error);
+      return res.status(500).json({ error: error.message || "Registration failed" });
     }
-    return res.status(result.status).json(result.body);
-  } catch (error) {
-    console.error("Login failed:", error);
-    return res.status(500).json({ error: error.message || "Sign in failed" });
   }
-});
+);
+app.post(
+  "/api/auth/login",
+  createRateLimitMiddleware("login", 20, 5 * 60 * 1e3),
+  async (req, res) => {
+    const schema = z.object({
+      email: z.string().trim().email(),
+      password: z.string().min(1)
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Please enter a valid email and password." });
+    }
+    const emailLower = parsed.data.email.trim().toLowerCase();
+    const attemptLogin = async () => {
+      const credRows = await db.select().from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1);
+      if (credRows.length === 0) {
+        try {
+          const { data: supaAuth, error: supaErr } = await supabaseServer.auth.signInWithPassword({
+            email: emailLower,
+            password: parsed.data.password
+          });
+          if (!supaErr && supaAuth?.user) {
+            const meta = supaAuth.user.user_metadata || {};
+            const metaName = typeof meta.full_name === "string" && meta.full_name.trim() || typeof meta.name === "string" && meta.name.trim() || emailLower.split("@")[0];
+            const dbUser2 = await getOrCreateUser(supaAuth.user.id, emailLower, metaName, "customer");
+            if (dbUser2.status === "suspended") {
+              return { status: 403, body: { error: "This account has been suspended by an administrator." } };
+            }
+            const role2 = dbUser2.role || "customer";
+            const token2 = signSandboxToken({
+              uid: dbUser2.uid,
+              email: dbUser2.email,
+              fullName: dbUser2.fullName,
+              role: role2,
+              isSandbox: false
+            });
+            return {
+              status: 200,
+              body: {
+                token: token2,
+                user: { uid: dbUser2.uid, email: dbUser2.email, fullName: dbUser2.fullName, role: role2, isSandbox: false }
+              }
+            };
+          }
+        } catch {
+        }
+        return {
+          status: 401,
+          body: { error: "No password account found for this email. Try Google Sign-In or Create Account." }
+        };
+      }
+      const { uid, passwordHash: storedHash } = credRows[0];
+      if (!verifyPasswordScrypt(parsed.data.password, storedHash)) {
+        return { status: 401, body: { error: "Incorrect password. Please try again." } };
+      }
+      const userRows = await db.select().from(users).where(eq5(users.uid, uid)).limit(1);
+      const dbUser = userRows[0];
+      if (dbUser?.status === "suspended") {
+        return { status: 403, body: { error: "This account has been suspended by an administrator." } };
+      }
+      const role = dbUser?.role || (isProtectedSuperAdminEmail(emailLower) ? "super_admin" : "customer");
+      const fullName = dbUser?.fullName || emailLower.split("@")[0];
+      const token = signSandboxToken({ uid, email: emailLower, fullName, role, isSandbox: false });
+      return {
+        status: 200,
+        body: {
+          token,
+          user: { uid, email: emailLower, fullName, role, isSandbox: false }
+        }
+      };
+    };
+    try {
+      let result;
+      try {
+        result = await attemptLogin();
+      } catch (err) {
+        if (isMissingTableError(err)) {
+          await ensureSchemaTables();
+          result = await attemptLogin();
+        } else {
+          throw err;
+        }
+      }
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      console.error("Login failed:", error);
+      return res.status(500).json({ error: error.message || "Sign in failed" });
+    }
+  }
+);
 var PW_RESET_EMAIL_PREFIX = "__pw_reset__:";
 function pwResetKeyForEmail(email) {
   return `${PW_RESET_EMAIL_PREFIX}${email.trim().toLowerCase()}`;
 }
-app.post("/api/auth/forgot-password", async (req, res) => {
-  const schema = z.object({
-    email: z.string().trim().email(),
-    redirectTo: z.string().url().optional()
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Please enter a valid email address." });
-  }
-  const emailLower = parsed.data.email.trim().toLowerCase();
-  try {
-    const [existingUsers, existingCreds] = await Promise.all([
-      db.select().from(users).where(sql3`lower(${users.email}) = ${emailLower}`).limit(1),
-      db.select().from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1)
-    ]);
-    const userRow = existingUsers[0];
-    if (!userRow && existingCreds.length === 0) {
-      return res.status(404).json({
-        error: "No account found with this email address. Please create an account first."
-      });
-    }
-    if (userRow?.status === "suspended") {
-      return res.status(403).json({ error: "This account has been suspended by an administrator." });
-    }
-    const isAdminAccount = isProtectedSuperAdminEmail(emailLower) || userRow?.role === "admin" || userRow?.role === "super_admin";
-    try {
-      await supabaseServer.auth.resetPasswordForEmail(
-        emailLower,
-        parsed.data.redirectTo ? { redirectTo: parsed.data.redirectTo } : void 0
-      );
-    } catch {
-    }
-    if (isAdminAccount) {
-      return res.json({
-        ok: true,
-        mode: "admin_pin_or_email",
-        isAdminAccount: true,
-        message: "Admin account verified. Enter your Admin PIN below (or open the password reset link in your email) to set a new password."
-      });
-    }
-    const otp = String(crypto4.randomInt(1e5, 1e6));
-    const expiresAt = Date.now() + 15 * 60 * 1e3;
-    const otpHash = hashPasswordScrypt(otp);
-    const resetKey = pwResetKeyForEmail(emailLower);
-    const resetUid = `pw-reset-${crypto4.createHash("sha256").update(emailLower).digest("hex").slice(0, 16)}`;
-    await db.insert(localCredentials).values({
-      email: resetKey,
-      uid: resetUid,
-      passwordHash: `${expiresAt}|${otpHash}`
-    }).onConflictDoUpdate({
-      target: localCredentials.email,
-      set: { passwordHash: `${expiresAt}|${otpHash}` }
+app.post(
+  "/api/auth/forgot-password",
+  createRateLimitMiddleware("forgot_password", 8, 10 * 60 * 1e3),
+  async (req, res) => {
+    const schema = z.object({
+      email: z.string().trim().email(),
+      redirectTo: z.string().url().optional()
     });
-    const emailTransport = await getEmailTransportStatus();
-    if (emailTransport.configured) {
-      const otpDispatch = await sendTransactionalEmail({
-        to: emailLower,
-        subject: "Foodron BD Password Reset Code",
-        html: `<p>Your Foodron BD password reset code is <strong>${otp}</strong>. It expires in 15 minutes.</p>`,
-        text: `Your Foodron BD password reset code is ${otp}. It expires in 15 minutes.`
-      });
-      if (otpDispatch.ok) {
-        return res.json({
-          ok: true,
-          mode: "email",
-          isAdminAccount: false,
-          message: "A 6-digit password reset code has been sent to your email address."
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Please enter a valid email address." });
+    }
+    const emailLower = parsed.data.email.trim().toLowerCase();
+    try {
+      const [existingUsers, existingCreds] = await Promise.all([
+        db.select().from(users).where(sql3`lower(${users.email}) = ${emailLower}`).limit(1),
+        db.select().from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1)
+      ]);
+      const userRow = existingUsers[0];
+      if (!userRow && existingCreds.length === 0) {
+        return res.status(404).json({
+          error: "No account found with this email address. Please create an account first."
         });
       }
+      if (userRow?.status === "suspended") {
+        return res.status(403).json({ error: "This account has been suspended by an administrator." });
+      }
+      const isAdminAccount = isProtectedSuperAdminEmail(emailLower) || userRow?.role === "admin" || userRow?.role === "super_admin";
+      try {
+        await supabaseServer.auth.resetPasswordForEmail(
+          emailLower,
+          parsed.data.redirectTo ? { redirectTo: parsed.data.redirectTo } : void 0
+        );
+      } catch {
+      }
+      if (isAdminAccount) {
+        return res.json({
+          ok: true,
+          mode: "admin_pin_or_email",
+          isAdminAccount: true,
+          message: "Admin account verified. Enter your Admin PIN below (or open the password reset link in your email) to set a new password."
+        });
+      }
+      const otp = String(crypto4.randomInt(1e5, 1e6));
+      const expiresAt = Date.now() + 15 * 60 * 1e3;
+      const otpHash = hashPasswordScrypt(otp);
+      const resetKey = pwResetKeyForEmail(emailLower);
+      const resetUid = `pw-reset-${crypto4.createHash("sha256").update(emailLower).digest("hex").slice(0, 16)}`;
+      await db.insert(localCredentials).values({
+        email: resetKey,
+        uid: resetUid,
+        passwordHash: `${expiresAt}|${otpHash}`
+      }).onConflictDoUpdate({
+        target: localCredentials.email,
+        set: { passwordHash: `${expiresAt}|${otpHash}` }
+      });
+      const emailTransport = await getEmailTransportStatus();
+      if (emailTransport.configured) {
+        const otpDispatch = await sendTransactionalEmail({
+          to: emailLower,
+          subject: "Foodron BD Password Reset Code",
+          html: `<p>Your Foodron BD password reset code is <strong>${otp}</strong>. It expires in 15 minutes.</p>`,
+          text: `Your Foodron BD password reset code is ${otp}. It expires in 15 minutes.`
+        });
+        if (otpDispatch.ok) {
+          return res.json({
+            ok: true,
+            mode: "email",
+            isAdminAccount: false,
+            message: "A 6-digit password reset code has been sent to your email address."
+          });
+        }
+      }
+      return res.json({
+        ok: true,
+        mode: "preview",
+        isAdminAccount: false,
+        previewCode: otp,
+        message: "Verification code ready. Enter the 6-digit code and your new password below (valid for 15 minutes)."
+      });
+    } catch (error) {
+      console.error("Forgot password error:", error);
+      return res.status(500).json({ error: error.message || "Failed to initiate password reset" });
     }
-    return res.json({
-      ok: true,
-      mode: "preview",
-      isAdminAccount: false,
-      previewCode: otp,
-      message: "Verification code ready. Enter the 6-digit code and your new password below (valid for 15 minutes)."
-    });
-  } catch (error) {
-    console.error("Forgot password error:", error);
-    return res.status(500).json({ error: error.message || "Failed to initiate password reset" });
   }
-});
+);
 app.post("/api/auth/reset-password", async (req, res) => {
   const schema = z.object({
     email: z.string().trim().email(),
@@ -9809,8 +10070,8 @@ app.post("/api/delivery/quote", async (req, res) => {
     deliveryServiceCode: z.string().trim().max(32).optional()
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid delivery quote parameters" });
+  if (!parsed.success || !isValidCoordinatePair(parsed.data.dropoffLat, parsed.data.dropoffLng)) {
+    return res.status(400).json({ error: "Invalid delivery quote coordinates or parameters" });
   }
   try {
     const [restRows, settingsRows] = await Promise.all([
@@ -9895,16 +10156,16 @@ app.get("/api/customer/addresses", requireAuth, async (req, res) => {
 });
 app.post("/api/customer/addresses", requireAuth, async (req, res) => {
   const schema = z.object({
-    label: z.string().min(1).max(60),
-    area: z.string().min(2).max(60),
-    addressLine: z.string().min(4).max(200),
+    label: z.string().trim().min(1).max(60),
+    area: z.string().trim().min(2).max(80),
+    addressLine: z.string().trim().min(4).max(240),
     lat: z.number(),
     lng: z.number(),
-    instructions: z.string().optional()
+    instructions: z.string().trim().max(300).optional()
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Please complete all required address fields" });
+  if (!parsed.success || !isValidCoordinatePair(parsed.data.lat, parsed.data.lng)) {
+    return res.status(400).json({ error: "Please complete all required address fields with a valid map pin" });
   }
   try {
     const inserted = await db.insert(customerAddresses).values({
@@ -9912,8 +10173,8 @@ app.post("/api/customer/addresses", requireAuth, async (req, res) => {
       label: parsed.data.label,
       area: parsed.data.area,
       addressLine: parsed.data.addressLine,
-      lat: parsed.data.lat,
-      lng: parsed.data.lng,
+      lat: Math.round(parsed.data.lat * 1e6) / 1e6,
+      lng: Math.round(parsed.data.lng * 1e6) / 1e6,
       instructions: parsed.data.instructions || "",
       isDefault: true
     }).returning();
@@ -9945,79 +10206,85 @@ app.get("/api/customer/orders", requireAuth, async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 });
-app.get("/api/orders/track-by-email", async (req, res) => {
-  const email = String(req.query.email || "").trim().toLowerCase();
-  const orderNumber = String(req.query.orderNumber || "").trim().toUpperCase();
-  if (!email || !email.includes("@")) {
-    return res.status(400).json({ error: "Please provide a valid email address." });
-  }
-  try {
-    let matched = [];
-    if (orderNumber) {
-      matched = await db.select().from(orders).where(sql3`upper(${orders.orderNumber}) = ${orderNumber}`).limit(1);
-      if (matched.length === 0) {
-        return res.status(404).json({ error: `Order ${orderNumber} was not found.` });
-      }
-      const ord = matched[0];
-      let matches = doesEmailMatchOrder(ord.customerEmail, email);
-      if (!matches && ord.customerUid) {
-        const custUsers = await db.select().from(users).where(eq5(users.uid, ord.customerUid)).limit(1);
-        if (custUsers[0] && doesEmailMatchOrder(custUsers[0].email, email)) {
-          matches = true;
-        }
-      }
-      if (!matches) {
-        return res.status(403).json({
-          error: "The email address does not match the tracking email on this order."
-        });
-      }
-    } else {
-      matched = await db.select().from(orders).where(sql3`lower(${orders.customerEmail}) = ${email}`).orderBy(desc3(orders.createdAt)).limit(1);
-      if (matched.length === 0) {
-        const custUsers = await db.select().from(users).where(sql3`lower(${users.email}) = ${email}`).limit(1);
-        if (custUsers[0]) {
-          matched = await db.select().from(orders).where(eq5(orders.customerUid, custUsers[0].uid)).orderBy(desc3(orders.createdAt)).limit(1);
-        }
-      }
-      if (matched.length === 0) {
-        return res.status(404).json({ error: `No orders found for ${email}.` });
-      }
+app.get(
+  "/api/orders/track-by-email",
+  createRateLimitMiddleware("track_by_email", 20, 5 * 60 * 1e3),
+  optionalAuth,
+  async (req, res) => {
+    const email = String(req.query.email || "").trim().toLowerCase();
+    const orderNumber = String(req.query.orderNumber || "").trim().toUpperCase();
+    const lookupAccess = canAccessTrackByEmailLookup({
+      requesterUid: req.user?.uid,
+      requesterRole: req.user?.role,
+      requesterEmail: req.user?.email,
+      targetEmail: email,
+      orderNumber
+    });
+    if (lookupAccess.allowed === false) {
+      return res.status(lookupAccess.statusCode).json({ error: lookupAccess.reason });
     }
-    const detail = await getOrderById(matched[0].id);
-    if (!detail) return res.status(404).json({ error: "Order not found" });
-    return res.json(detail);
-  } catch (error) {
-    return res.status(500).json({ error: error.message || "Failed to look up order by email" });
+    try {
+      let matched = [];
+      if (orderNumber) {
+        matched = await db.select().from(orders).where(sql3`upper(${orders.orderNumber}) = ${orderNumber}`).limit(1);
+        if (matched.length === 0) {
+          return res.status(404).json({ error: `Order ${orderNumber} was not found.` });
+        }
+        const ord = matched[0];
+        let matches = doesEmailMatchOrder(ord.customerEmail, email);
+        if (!matches && ord.customerUid) {
+          const custUsers = await db.select().from(users).where(eq5(users.uid, ord.customerUid)).limit(1);
+          if (custUsers[0] && doesEmailMatchOrder(custUsers[0].email, email)) {
+            matches = true;
+          }
+        }
+        if (!matches) {
+          return res.status(403).json({
+            error: "The email address does not match the tracking email on this order."
+          });
+        }
+      } else {
+        matched = await db.select().from(orders).where(sql3`lower(${orders.customerEmail}) = ${email}`).orderBy(desc3(orders.createdAt)).limit(1);
+        if (matched.length === 0) {
+          const custUsers = await db.select().from(users).where(sql3`lower(${users.email}) = ${email}`).limit(1);
+          if (custUsers[0]) {
+            matched = await db.select().from(orders).where(eq5(orders.customerUid, custUsers[0].uid)).orderBy(desc3(orders.createdAt)).limit(1);
+          }
+        }
+        if (matched.length === 0) {
+          return res.status(404).json({ error: `No orders found for ${email}.` });
+        }
+      }
+      const detail = await getOrderById(matched[0].id);
+      if (!detail) return res.status(404).json({ error: "Order not found" });
+      return res.json(detail);
+    } catch (error) {
+      return res.status(500).json({ error: error.message || "Failed to look up order by email" });
+    }
   }
-});
+);
 app.get("/api/orders/:id", optionalAuth, async (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
+  const id = parsePositiveIntId(req.params.id);
+  if (!id) {
     return res.status(400).json({ error: "Invalid order ID" });
   }
   try {
     const detail = await getOrderById(id);
     if (!detail) return res.status(404).json({ error: "Order not found" });
     const providedToken = String(req.query.token || "").trim();
-    const isAdmin = req.user?.role === "super_admin" || req.user?.role === "admin";
-    const isOwner = Boolean(req.user?.uid && req.user.uid === detail.order.customerUid);
-    const hasTokenAccess = Boolean(
-      providedToken && detail.order.trackingToken && providedToken === detail.order.trackingToken
-    );
-    if (!isAdmin && !isOwner && !hasTokenAccess) {
-      return res.json({
-        ...detail,
-        order: {
-          ...detail.order,
-          customerName: "Foodron Customer",
-          customerPhone: "",
-          customerEmail: "",
-          trackingToken: ""
-        },
-        emailLogs: []
-      });
+    const fullAccess = canUserTrackFullOrder({
+      userUid: req.user?.uid,
+      userRole: req.user?.role,
+      providedToken,
+      orderCustomerUid: detail.order.customerUid,
+      orderRiderUid: detail.order.riderUid,
+      orderTrackingToken: detail.order.trackingToken,
+      restaurantOwnerUid: detail.restaurant?.ownerUid
+    });
+    if (!fullAccess) {
+      return res.json(sanitizeOrderDetailForPublicTracking(detail));
     }
-    res.json(detail);
+    res.json({ ...detail, publicRedacted: false });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -10464,37 +10731,48 @@ app.post("/api/orders/:id/pay-delivery-online", optionalAuth, async (req, res) =
 app.post("/api/orders", requireAuth, async (req, res) => {
   const schema = z.object({
     restaurantId: z.number().int().positive(),
-    customerName: z.string().min(2),
-    customerPhone: z.string().min(6),
-    customerEmail: z.string().trim().email().optional().or(z.literal("")),
-    deliveryAddress: z.string().min(5),
-    deliveryArea: z.string().min(2),
-    deliveryLat: z.number(),
-    deliveryLng: z.number(),
-    deliveryInstructions: z.string().optional(),
+    customerName: z.string().trim().min(2).max(100),
+    customerPhone: z.string().trim().min(7).max(25),
+    customerEmail: z.string().trim().email().max(160).optional().or(z.literal("")),
+    deliveryAddress: z.string().trim().min(5).max(300),
+    deliveryArea: z.string().trim().min(2).max(120),
+    deliveryLat: z.number().finite(),
+    deliveryLng: z.number().finite(),
+    deliveryInstructions: z.string().trim().max(300).optional(),
     deliveryMode: z.enum(["platform", "restaurant", "third_party"]),
     deliveryServiceCode: z.string().trim().max(32).optional(),
-    paymentMethod: z.string().min(2).max(32),
+    paymentMethod: z.string().trim().min(2).max(32),
     paymentSplitMode: z.enum(["online_food_cash_delivery", "full_online", "legacy_cod"]).optional(),
-    couponCode: z.string().optional(),
+    couponCode: z.string().trim().max(40).optional(),
     items: z.array(
       z.object({
         foodItemId: z.number().int().positive(),
         quantity: z.number().int().min(1).max(50),
-        variationName: z.string().optional(),
-        addons: z.array(z.string()).default([]),
-        specialInstructions: z.string().optional()
+        variationName: z.string().trim().max(80).optional(),
+        addons: z.array(z.string().trim().max(80)).max(30).default([]),
+        specialInstructions: z.string().trim().max(250).optional()
       })
-    ).min(1)
+    ).min(1).max(60)
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: "Invalid order payload", details: parsed.error.flatten() });
   }
   const input = parsed.data;
+  const phoneCheck = validateContactPhone(input.customerPhone);
+  if (phoneCheck.valid === false) {
+    return res.status(400).json({ error: phoneCheck.reason });
+  }
+  if (!isValidCoordinatePair(input.deliveryLat, input.deliveryLng)) {
+    return res.status(400).json({ error: "Please select a valid delivery location pin on the map." });
+  }
+  const normalizedMethod = normalizeGatewayCode(input.paymentMethod);
+  const splitCompat = validateCheckoutPaymentCompatibility(normalizedMethod, input.paymentSplitMode);
+  if (splitCompat.valid === false) {
+    return res.status(400).json({ error: splitCompat.reason });
+  }
   const resolvedCustomerEmail = (input.customerEmail?.trim() || (req.user.email && req.user.email.includes("@") ? req.user.email : "")).trim().toLowerCase();
   const trackingToken = crypto4.randomBytes(12).toString("hex");
-  const normalizedMethod = normalizeGatewayCode(input.paymentMethod);
   try {
     const gatewayRows = await ensureDefaultPaymentGateways();
     const matchedGateway = gatewayRows.find(
@@ -10600,32 +10878,44 @@ app.post("/api/orders", requireAuth, async (req, res) => {
       let deliveryFeeAfterCoupon = zoneFeeCalc.deliveryFee;
       let appliedCouponCode = "";
       if (input.couponCode && input.couponCode.trim()) {
-        const cRows = await tx.select().from(coupons).where(eq5(coupons.code, input.couponCode.trim().toUpperCase())).limit(1);
-        if (cRows.length > 0) {
-          const c = cRows[0];
-          const evalRes = evaluateCoupon(
-            {
-              code: c.code,
-              type: c.type,
-              value: c.value,
-              minOrder: c.minOrder,
-              maxDiscount: c.maxDiscount,
-              restaurantId: c.restaurantId,
-              isActive: c.isActive,
-              usedCount: c.usedCount,
-              usageLimit: c.usageLimit
-            },
-            subtotal,
-            zoneFeeCalc.deliveryFee,
-            rest.id
-          );
-          if (evalRes.valid) {
-            discountAmount = evalRes.discountAmount;
-            deliveryFeeAfterCoupon = evalRes.deliveryFeeAfterCoupon;
-            appliedCouponCode = c.code;
-            await tx.update(coupons).set({ usedCount: sql3`${coupons.usedCount} + 1` }).where(eq5(coupons.id, c.id));
-          }
+        const cleanCode = input.couponCode.trim().toUpperCase();
+        const cRows = await tx.select().from(coupons).where(eq5(coupons.code, cleanCode)).limit(1);
+        if (cRows.length === 0) {
+          throw new Error(`Promo coupon "${cleanCode}" is invalid or expired.`);
         }
+        const c = cRows[0];
+        const evalRes = evaluateCoupon(
+          {
+            code: c.code,
+            type: c.type,
+            value: c.value,
+            minOrder: c.minOrder,
+            maxDiscount: c.maxDiscount,
+            restaurantId: c.restaurantId,
+            isActive: c.isActive,
+            usedCount: c.usedCount,
+            usageLimit: c.usageLimit
+          },
+          subtotal,
+          zoneFeeCalc.deliveryFee,
+          rest.id
+        );
+        if (!evalRes.valid) {
+          throw new Error(evalRes.reason || `Promo coupon "${cleanCode}" cannot be applied.`);
+        }
+        const incrementedCoupon = await tx.update(coupons).set({ usedCount: sql3`${coupons.usedCount} + 1` }).where(
+          and2(
+            eq5(coupons.id, c.id),
+            eq5(coupons.isActive, true),
+            sql3`${coupons.usedCount} < ${coupons.usageLimit}`
+          )
+        ).returning({ id: coupons.id });
+        if (incrementedCoupon.length === 0) {
+          throw new Error(`Promo coupon "${cleanCode}" usage limit has been reached.`);
+        }
+        discountAmount = evalRes.discountAmount;
+        deliveryFeeAfterCoupon = evalRes.deliveryFeeAfterCoupon;
+        appliedCouponCode = c.code;
       }
       const financials = calculateSplitOrderFinancials({
         subtotal,
@@ -10636,10 +10926,10 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         commissionRate: Number(rest.commissionRate) || 15,
         fixedCommission: rest.fixedCommission || 0,
         paymentMethod: normalizedMethod,
-        paymentSplitMode: input.paymentSplitMode,
+        paymentSplitMode: splitCompat.effectiveSplitMode,
         riderEarningRule: deliveryFinancialConfig.riderEarningRule
       });
-      const orderNumber = `FD-BD-${Math.floor(1e4 + Math.random() * 89999)}`;
+      const orderNumber = `FD-BD-${crypto4.randomInt(1e5, 999999)}`;
       const onlineChargeAmount = financials.paymentSplitMode === "online_food_cash_delivery" || financials.paymentSplitMode === "full_online" ? financials.onlineFoodPayable : financials.totalPayable;
       const paymentInit = initiatePaymentSession(
         normalizedMethod,
@@ -10665,8 +10955,8 @@ app.post("/api/orders", requireAuth, async (req, res) => {
       const insertedOrders = await tx.insert(orders).values({
         orderNumber,
         customerUid: req.user.uid,
-        customerName: input.customerName,
-        customerPhone: input.customerPhone,
+        customerName: input.customerName.trim(),
+        customerPhone: phoneCheck.normalized,
         customerEmail: resolvedCustomerEmail,
         trackingToken,
         restaurantId: rest.id,
@@ -10899,7 +11189,7 @@ app.post("/api/orders", requireAuth, async (req, res) => {
 app.post("/api/payments/verify", requireAuth, async (req, res) => {
   const schema = z.object({
     orderId: z.number().int().positive(),
-    transactionId: z.string().min(3)
+    transactionId: z.string().trim().min(3).max(120)
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid verification payload" });
@@ -10907,6 +11197,21 @@ app.post("/api/payments/verify", requireAuth, async (req, res) => {
     const orderRows = await db.select().from(orders).where(eq5(orders.id, parsed.data.orderId)).limit(1);
     if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
     const order = orderRows[0];
+    const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
+    const isOrderOwner = Boolean(
+      req.user.uid === order.customerUid || req.user.email && doesEmailMatchOrder(order.customerEmail, req.user.email)
+    );
+    if (!isAdmin && !isOrderOwner) {
+      return res.status(403).json({ error: "Forbidden: Only the order owner or an Admin can verify this payment." });
+    }
+    if (order.status === "cancelled" || order.paymentStatus === "refunded") {
+      return res.status(409).json({ error: "Cannot verify payment for a cancelled or refunded order." });
+    }
+    if (normalizeGatewayCode(order.paymentMethod) === "cod" && !isAdmin) {
+      return res.status(400).json({
+        error: "Cash on Delivery orders cannot be verified via an online transaction."
+      });
+    }
     if (order.paymentStatus === "paid") {
       return res.json({ verified: true, order, message: "Payment already verified" });
     }
@@ -10928,7 +11233,16 @@ app.post("/api/payments/verify", requireAuth, async (req, res) => {
       paymentStatus: "paid",
       paymentTxId: verification.transactionId,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq5(orders.id, order.id)).returning();
+    }).where(
+      and2(
+        eq5(orders.id, order.id),
+        ne(orders.status, "cancelled"),
+        ne(orders.paymentStatus, "refunded")
+      )
+    ).returning();
+    if (updated.length === 0) {
+      return res.status(409).json({ error: "Order payment state changed concurrently." });
+    }
     const foodPayKey = `food_pay:${order.orderNumber}`;
     const existingFoodTx = await db.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, foodPayKey)).limit(1);
     if (existingFoodTx.length > 0) {
@@ -11015,25 +11329,39 @@ app.post("/api/payments/verify", requireAuth, async (req, res) => {
     res.status(500).json({ error: error.message || "Payment verification failed" });
   }
 });
-app.post("/api/payments/webhook/:code", async (req, res) => {
+app.post("/api/payments/webhook/:code", optionalAuth, async (req, res) => {
   const code = normalizeGatewayCode(String(req.params.code || ""));
   if (!code) return res.status(400).json({ error: "Invalid gateway code" });
   try {
     const gwRows = await db.select().from(paymentGateways).where(eq5(paymentGateways.code, code)).limit(1);
     const gateway = gwRows[0];
     if (!gateway) return res.status(404).json({ error: `Payment gateway "${code}" not registered` });
-    const expectedSecret = String(gateway.webhookSecret || "").trim();
+    const expectedSecret = String(
+      gateway.webhookSecret || process.env.PAYMENT_WEBHOOK_SECRET || ""
+    ).trim();
+    const isAdminCaller = req.user?.role === "super_admin" || req.user?.role === "admin";
     if (expectedSecret) {
       const providedSecret = String(
         req.header("x-webhook-secret") || req.body?.webhookSecret || ""
       ).trim();
-      if (providedSecret !== expectedSecret) {
+      if (!providedSecret || !timingSafeSecretEquals(expectedSecret, providedSecret)) {
         return res.status(401).json({ error: "Invalid payment webhook secret" });
       }
+    } else if (gateway.mode === "live") {
+      return res.status(503).json({
+        error: `Webhook secret is not configured for live gateway "${code}".`
+      });
+    } else if (!isAdminCaller) {
+      return res.status(401).json({
+        error: "Webhook secret or Admin authorization is required for payment webhook callbacks."
+      });
     }
     const orderNumber = typeof req.body?.orderNumber === "string" ? req.body.orderNumber.trim() : "";
-    const txId = typeof req.body?.transactionId === "string" ? req.body.transactionId.trim() : "";
+    const txId = typeof req.body?.transactionId === "string" ? req.body.transactionId.trim().slice(0, 120) : "";
     const statusRaw = typeof req.body?.status === "string" ? req.body.status.trim().toLowerCase() : "paid";
+    if (statusRaw !== "paid" && statusRaw !== "failed") {
+      return res.status(400).json({ error: 'Webhook status must be "paid" or "failed".' });
+    }
     const nextPaymentStatus = statusRaw === "failed" ? "failed" : "paid";
     if (!orderNumber && !txId) {
       return res.status(400).json({ error: "orderNumber or transactionId is required" });
@@ -11043,11 +11371,30 @@ app.post("/api/payments/webhook/:code", async (req, res) => {
       return res.status(404).json({ error: "Matching order not found" });
     }
     const targetOrder = matchingOrders[0];
+    if (targetOrder.status === "cancelled" || targetOrder.paymentStatus === "refunded") {
+      return res.status(409).json({
+        error: "Cannot modify payment state of a cancelled or refunded order."
+      });
+    }
+    if (targetOrder.paymentMethod !== "cod" && normalizeGatewayCode(targetOrder.paymentMethod) !== code) {
+      return res.status(400).json({
+        error: `Order payment method (${targetOrder.paymentMethod}) does not match webhook gateway "${code}".`
+      });
+    }
     const updated = await db.update(orders).set({
       paymentStatus: nextPaymentStatus,
       paymentTxId: txId || targetOrder.paymentTxId,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq5(orders.id, targetOrder.id)).returning();
+    }).where(
+      and2(
+        eq5(orders.id, targetOrder.id),
+        ne(orders.status, "cancelled"),
+        ne(orders.paymentStatus, "refunded")
+      )
+    ).returning();
+    if (updated.length === 0) {
+      return res.status(409).json({ error: "Order state changed concurrently." });
+    }
     const webhookFoodKey = `food_pay:${targetOrder.orderNumber}`;
     const existingWebhookTx = await db.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, webhookFoodKey)).limit(1);
     const webhookTxStatus = nextPaymentStatus === "paid" ? "succeeded" : "failed";
@@ -11161,11 +11508,31 @@ app.post("/api/reviews", requireAuth, async (req, res) => {
     orderId: z.number().int().positive().optional(),
     rating: z.number().int().min(1).max(5),
     foodRating: z.number().int().min(1).max(5),
-    comment: z.string().min(2).max(500)
+    comment: z.string().trim().min(2).max(500)
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Please write a short review and rating" });
   try {
+    if (parsed.data.orderId) {
+      const orderRows = await db.select().from(orders).where(eq5(orders.id, parsed.data.orderId)).limit(1);
+      if (orderRows.length === 0) {
+        return res.status(404).json({ error: "Reviewed order not found." });
+      }
+      const ord = orderRows[0];
+      if (ord.customerUid !== req.user.uid) {
+        return res.status(403).json({ error: "You can only review your own delivered orders." });
+      }
+      if (ord.restaurantId !== parsed.data.restaurantId) {
+        return res.status(400).json({ error: "Order does not match the selected restaurant." });
+      }
+      if (ord.status !== "delivered") {
+        return res.status(400).json({ error: "You can review an order only after delivery." });
+      }
+      const existingReview = await db.select({ id: reviews.id }).from(reviews).where(eq5(reviews.orderId, parsed.data.orderId)).limit(1);
+      if (existingReview.length > 0) {
+        return res.status(409).json({ error: "A review has already been submitted for this order." });
+      }
+    }
     const inserted = await db.insert(reviews).values({
       restaurantId: parsed.data.restaurantId,
       orderId: parsed.data.orderId ?? null,
@@ -12163,13 +12530,13 @@ app.patch(
   requireAuth,
   requireRole(["restaurant_owner", "admin", "super_admin"]),
   async (req, res) => {
-    const orderId = Number(req.params.id);
+    const orderId = parsePositiveIntId(req.params.id);
     const schema = z.object({
       status: z.enum(["accepted", "preparing", "ready", "on_the_way", "delivered", "cancelled"]),
-      note: z.string().optional()
+      note: z.string().trim().max(300).optional()
     });
     const parsed = schema.safeParse(req.body);
-    if (!Number.isInteger(orderId) || !parsed.success) {
+    if (!orderId || !parsed.success) {
       return res.status(400).json({ error: "Invalid status update" });
     }
     try {
@@ -12195,29 +12562,36 @@ app.patch(
       if (!prepaidCheck.allowed) {
         return res.status(400).json({ error: prepaidCheck.reason });
       }
+      const cleanNote = sanitizeNoteText(parsed.data.note, 300);
       const updated = await db.transaction(async (tx) => {
         const nextPaymentStatus = parsed.data.status === "cancelled" ? order.paymentStatus === "paid" ? "refunded" : "failed" : order.paymentStatus;
         const rows = await tx.update(orders).set({
           status: parsed.data.status,
           paymentStatus: nextPaymentStatus,
-          cancelReason: parsed.data.status === "cancelled" ? parsed.data.note || "Cancelled by restaurant" : order.cancelReason,
+          cancelReason: parsed.data.status === "cancelled" ? cleanNote || "Cancelled by restaurant" : order.cancelReason,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(eq5(orders.id, order.id)).returning();
+        }).where(and2(eq5(orders.id, order.id), eq5(orders.status, order.status))).returning();
+        if (rows.length === 0) {
+          return null;
+        }
         await tx.insert(orderStatusHistory).values({
           orderId: order.id,
           status: parsed.data.status,
-          note: parsed.data.note || `Updated to ${parsed.data.status}`,
+          note: cleanNote || `Updated to ${parsed.data.status}`,
           actorUid: req.user.uid
         });
-        if (parsed.data.status === "cancelled") {
+        if (parsed.data.status === "cancelled" && order.status !== "cancelled") {
           await reverseOrderSplitFinancialsTx(
             tx,
             order,
-            parsed.data.note || "Cancelled by restaurant"
+            cleanNote || "Cancelled by restaurant"
           );
         }
         return rows;
       });
+      if (!updated || updated.length === 0) {
+        return res.status(409).json({ error: "Order status changed concurrently. Please refresh and retry." });
+      }
       if (parsed.data.status === "delivered") {
         await settleOrderCommissionIdempotent(order.id);
         await recordRiderDeliveryWalletIdempotent(order.id, void 0, req.user.uid);
@@ -12671,14 +13045,14 @@ app.post(
   requireAuth,
   requireRole(["restaurant_owner", "admin", "super_admin"]),
   async (req, res) => {
-    const orderId = Number(req.params.id);
+    const orderId = parsePositiveIntId(req.params.id);
     const schema = z.object({
-      riderUid: z.string().nullable().optional(),
+      riderUid: z.string().trim().max(120).nullable().optional(),
       autoAssignNearest: z.boolean().optional(),
-      note: z.string().max(240).optional()
+      note: z.string().trim().max(240).optional()
     });
     const parsed = schema.safeParse(req.body);
-    if (!Number.isInteger(orderId) || !parsed.success) {
+    if (!orderId || !parsed.success) {
       return res.status(400).json({ error: "Invalid rider assignment request" });
     }
     try {
@@ -12695,6 +13069,11 @@ app.post(
       if (order.status === "delivered" || order.status === "cancelled") {
         return res.status(400).json({
           error: `Cannot assign rider to a ${order.status} order.`
+        });
+      }
+      if (order.status === "picked_up" || order.status === "on_the_way") {
+        return res.status(409).json({
+          error: "Cannot reassign or unassign rider after food has already been picked up."
         });
       }
       const prepaidAssignCheck = canVendorProcessPrepaidOrder({
@@ -13596,13 +13975,13 @@ app.patch(
   requireRole(["rider", "admin", "super_admin"]),
   async (req, res) => {
     const schema = z.object({
-      lat: z.number().min(-90).max(90),
-      lng: z.number().min(-180).max(180),
+      lat: z.number().finite().min(-90).max(90),
+      lng: z.number().finite().min(-180).max(180),
       isAvailable: z.boolean().optional(),
-      zone: z.string().min(2).max(100).optional()
+      zone: z.string().trim().min(2).max(100).optional()
     });
     const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
+    if (!parsed.success || !isValidCoordinatePair(parsed.data.lat, parsed.data.lng)) {
       return res.status(400).json({ error: "Valid GPS latitude and longitude required." });
     }
     try {
@@ -13612,11 +13991,19 @@ app.patch(
         return res.status(404).json({ error: "Rider profile not found." });
       }
       const cur = existing[0];
+      const isAdminCaller = req.user.role === "super_admin" || req.user.role === "admin";
+      if (!isAdminCaller && cur.status === "suspended") {
+        return res.status(403).json({ error: "Your rider account is suspended and cannot broadcast location." });
+      }
+      if (!isAdminCaller && parsed.data.isAvailable === true && cur.status !== "approved") {
+        return res.status(403).json({ error: "Only Admin-approved riders can go online for deliveries." });
+      }
+      const nextIsAvailable = cur.status === "approved" && typeof parsed.data.isAvailable === "boolean" ? parsed.data.isAvailable : cur.status === "approved" ? cur.isAvailable : false;
       const updated = await db.update(riders).set({
         currentLat: Math.round(parsed.data.lat * 1e6) / 1e6,
         currentLng: Math.round(parsed.data.lng * 1e6) / 1e6,
         locationUpdatedAt: /* @__PURE__ */ new Date(),
-        isAvailable: typeof parsed.data.isAvailable === "boolean" ? parsed.data.isAvailable : cur.isAvailable,
+        isAvailable: nextIsAvailable,
         zone: parsed.data.zone ? parsed.data.zone.trim() : cur.zone
       }).where(eq5(riders.uid, riderUid)).returning();
       const activeRiderOrders = await db.select({
@@ -13673,14 +14060,22 @@ app.patch(
         return res.status(404).json({ error: "Rider profile not found." });
       }
       const cur = existing[0];
+      const isAdminCaller = req.user.role === "super_admin" || req.user.role === "admin";
+      if (!isAdminCaller && cur.status === "suspended") {
+        return res.status(403).json({ error: "Your rider account has been suspended by Admin." });
+      }
       const d = check.data;
+      if (!isAdminCaller && d.isAvailable === true && cur.status !== "approved") {
+        return res.status(403).json({ error: "Only Admin-approved riders can switch online availability on." });
+      }
+      const safeAvailability = cur.status === "approved" ? d.isAvailable : false;
       const updatedRows = await db.update(riders).set({
         fullName: d.fullName,
         phone: d.phone,
         vehicleType: d.vehicleType,
         zone: d.zone,
         nidNumber: d.nidNumber,
-        isAvailable: d.isAvailable
+        isAvailable: safeAvailability
       }).where(eq5(riders.uid, riderUid)).returning();
       const updatedUserRows = await db.update(users).set({
         fullName: d.fullName,
@@ -13725,13 +14120,16 @@ app.post(
   requireAuth,
   requireRole(["rider", "admin", "super_admin"]),
   async (req, res) => {
-    const orderId = Number(req.params.id);
-    if (!Number.isInteger(orderId)) return res.status(400).json({ error: "Invalid order ID" });
+    const orderId = parsePositiveIntId(req.params.id);
+    if (!orderId) return res.status(400).json({ error: "Invalid order ID" });
     try {
       const riderUid = req.user.role === "super_admin" || req.user.role === "admin" ? "demo-rider-uid" : req.user.uid;
       const orderRows = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
       if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
       const existingOrder = orderRows[0];
+      if (existingOrder.deliveryMode === "third_party") {
+        return res.status(400).json({ error: "Third-party courier orders cannot be claimed by Foodron riders." });
+      }
       if (["delivered", "cancelled"].includes(existingOrder.status)) {
         return res.status(409).json({ error: "Order is already closed and cannot be claimed." });
       }
@@ -13777,7 +14175,16 @@ app.post(
         riderName,
         status: "rider_assigned",
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(orders.id, orderId)).returning();
+      }).where(
+        and2(
+          eq5(orders.id, orderId),
+          notInArray(orders.status, ["delivered", "cancelled"]),
+          or2(isNull(orders.riderUid), eq5(orders.riderUid, ""), eq5(orders.riderUid, riderUid))
+        )
+      ).returning();
+      if (updated.length === 0) {
+        return res.status(409).json({ error: "Order was already claimed by another rider or closed." });
+      }
       await db.insert(orderStatusHistory).values({
         orderId,
         status: "rider_assigned",
@@ -13891,26 +14298,35 @@ app.patch(
   requireAuth,
   requireRole(["rider", "admin", "super_admin"]),
   async (req, res) => {
-    const orderId = Number(req.params.id);
+    const orderId = parsePositiveIntId(req.params.id);
     const schema = z.object({
       status: z.enum(["picked_up", "on_the_way", "delivered"]),
       note: z.string().trim().max(300).optional(),
       pickupRating: z.enum(["good", "bad"]).optional(),
       proofPhotoUrl: z.string().trim().max(2e6).optional(),
-      collectedCashAmount: z.number().nonnegative().optional(),
+      collectedCashAmount: z.number().finite().nonnegative().max(1e6).optional(),
       cashCollectedConfirmed: z.boolean().optional()
     });
     const parsed = schema.safeParse(req.body);
-    if (!Number.isInteger(orderId) || !parsed.success) {
+    if (!orderId || !parsed.success) {
       return res.status(400).json({ error: "Invalid rider status update" });
+    }
+    if (parsed.data.proofPhotoUrl && !isValidMediaOrProofUrl(parsed.data.proofPhotoUrl)) {
+      return res.status(400).json({ error: "Invalid drop-off proof photo format." });
     }
     try {
       const orderRows = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
       if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
       const order = orderRows[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
-      if (!isAdmin && order.riderUid !== req.user.uid) {
-        return res.status(403).json({ error: "Forbidden: Order is assigned to another rider" });
+      if (!isAdmin) {
+        if (order.riderUid !== req.user.uid) {
+          return res.status(403).json({ error: "Forbidden: Order is assigned to another rider" });
+        }
+        const riderRecord = await db.select({ status: riders.status }).from(riders).where(eq5(riders.uid, req.user.uid)).limit(1);
+        if (riderRecord[0]?.status === "suspended") {
+          return res.status(403).json({ error: "Your rider account is suspended by Admin." });
+        }
       }
       const allowAssignedPickup = parsed.data.status === "picked_up" && Boolean(order.riderUid) && ["confirmed", "accepted", "preparing", "ready", "rider_assigned"].includes(order.status);
       if (!allowAssignedPickup && !canTransitionOrderStatus(order.status, parsed.data.status)) {
@@ -13932,9 +14348,10 @@ app.patch(
         const requireCashConfirm = financialConfig.settlementRules?.requireCashConfirmation ?? true;
         const explicitlyDeclined = parsed.data.cashCollectedConfirmed === false;
         const missingConfirm = requireCashConfirm && parsed.data.cashCollectedConfirmed !== true && typeof parsed.data.collectedCashAmount !== "number";
-        if (expectedCashDue > 0 && (explicitlyDeclined || missingConfirm)) {
+        const insufficientCash = typeof parsed.data.collectedCashAmount === "number" && expectedCashDue > 0 && parsed.data.collectedCashAmount < expectedCashDue;
+        if (expectedCashDue > 0 && (explicitlyDeclined || missingConfirm || insufficientCash)) {
           return res.status(400).json({
-            error: "Please confirm cash delivery charge collection from the customer before marking delivered."
+            error: `Please confirm collection of ${expectedCashDue} BDT cash from the customer before marking delivered.`
           });
         }
       }
@@ -13942,7 +14359,10 @@ app.patch(
         status: parsed.data.status,
         paymentStatus: parsed.data.status === "delivered" && order.paymentMethod === "cod" ? "paid" : order.paymentStatus,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(orders.id, order.id)).returning();
+      }).where(and2(eq5(orders.id, order.id), notInArray(orders.status, ["delivered", "cancelled"]))).returning();
+      if (updated.length === 0) {
+        return res.status(409).json({ error: "Order has already been completed or cancelled." });
+      }
       const noteSegments = [
         `Rider updated status to ${parsed.data.status.replace(/_/g, " ")}`,
         parsed.data.pickupRating ? `pickup experience: ${parsed.data.pickupRating}` : "",
@@ -14489,7 +14909,7 @@ app.patch(
   requireAuth,
   requireRole(["admin", "super_admin"]),
   async (req, res) => {
-    const orderId = Number(req.params.id);
+    const orderId = parsePositiveIntId(req.params.id);
     const schema = z.object({
       status: z.enum([
         "confirmed",
@@ -14502,11 +14922,11 @@ app.patch(
         "delivered",
         "cancelled"
       ]),
-      riderUid: z.string().nullable().optional(),
-      note: z.string().optional()
+      riderUid: z.string().trim().max(120).nullable().optional(),
+      note: z.string().trim().max(300).optional()
     });
     const parsed = schema.safeParse(req.body);
-    if (!Number.isInteger(orderId) || !parsed.success) {
+    if (!orderId || !parsed.success) {
       return res.status(400).json({ error: "Invalid admin order status payload" });
     }
     try {
@@ -14521,10 +14941,17 @@ app.patch(
           nextRiderName = null;
         } else {
           const riderRows = await db.select().from(riders).where(eq5(riders.uid, parsed.data.riderUid)).limit(1);
-          nextRiderUid = parsed.data.riderUid;
-          nextRiderName = riderRows[0]?.fullName || parsed.data.riderUid;
+          if (riderRows.length === 0) {
+            return res.status(404).json({ error: "Selected rider not found" });
+          }
+          if (riderRows[0].status === "suspended") {
+            return res.status(400).json({ error: "Cannot assign a suspended rider to an order." });
+          }
+          nextRiderUid = riderRows[0].uid;
+          nextRiderName = riderRows[0].fullName;
         }
       }
+      const cleanNote = sanitizeNoteText(parsed.data.note, 300);
       const updated = await db.transaction(async (tx) => {
         const nextPaymentStatus = parsed.data.status === "delivered" && order.paymentMethod === "cod" ? "paid" : parsed.data.status === "cancelled" ? order.paymentStatus === "paid" ? "refunded" : "failed" : order.paymentStatus;
         const rows2 = await tx.update(orders).set({
@@ -14532,24 +14959,30 @@ app.patch(
           riderUid: nextRiderUid,
           riderName: nextRiderName,
           paymentStatus: nextPaymentStatus,
-          cancelReason: parsed.data.status === "cancelled" ? parsed.data.note || "Cancelled by Admin" : order.cancelReason,
+          cancelReason: parsed.data.status === "cancelled" ? cleanNote || "Cancelled by Admin" : order.cancelReason,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(eq5(orders.id, orderId)).returning();
+        }).where(and2(eq5(orders.id, orderId), eq5(orders.status, order.status))).returning();
+        if (rows2.length === 0) {
+          return null;
+        }
         await tx.insert(orderStatusHistory).values({
           orderId,
           status: parsed.data.status,
-          note: parsed.data.note || `Admin updated status to ${parsed.data.status.replace(/_/g, " ")}`,
+          note: cleanNote || `Admin updated status to ${parsed.data.status.replace(/_/g, " ")}`,
           actorUid: req.user.uid
         });
-        if (parsed.data.status === "cancelled") {
+        if (parsed.data.status === "cancelled" && order.status !== "cancelled") {
           await reverseOrderSplitFinancialsTx(
             tx,
             order,
-            parsed.data.note || "Cancelled by Admin"
+            cleanNote || "Cancelled by Admin"
           );
         }
         return rows2;
       });
+      if (!updated || updated.length === 0) {
+        return res.status(409).json({ error: "Order status changed concurrently. Please refresh." });
+      }
       if (parsed.data.status === "delivered") {
         await settleOrderCommissionIdempotent(orderId);
         await recordRiderDeliveryWalletIdempotent(orderId, void 0, req.user.uid);
@@ -14663,19 +15096,30 @@ app.patch(
   requireAuth,
   requireRole(["admin", "super_admin"]),
   async (req, res) => {
-    const orderId = Number(req.params.id);
-    if (!Number.isInteger(orderId)) return res.status(400).json({ error: "Invalid order ID" });
+    const orderId = parsePositiveIntId(req.params.id);
+    const schema = z.object({
+      reason: z.string().trim().max(300).optional()
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!orderId || !parsed.success) return res.status(400).json({ error: "Invalid refund request" });
+    const cleanReason = parsed.data.reason || "Cancelled & refunded by Super Admin";
     try {
       const result = await db.transaction(async (tx) => {
         const rows = await tx.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
-        if (rows.length === 0) throw new Error("Order not found");
+        if (rows.length === 0) return { kind: "not_found" };
         const order = rows[0];
+        if (order.status === "cancelled" && (order.paymentStatus === "refunded" || order.paymentStatus === "failed")) {
+          return { kind: "conflict" };
+        }
         const updated = await tx.update(orders).set({
           status: "cancelled",
           paymentStatus: order.paymentStatus === "paid" ? "refunded" : "failed",
-          cancelReason: req.body.reason || "Cancelled & refunded by Super Admin",
+          cancelReason: cleanReason,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(eq5(orders.id, order.id)).returning();
+        }).where(and2(eq5(orders.id, order.id), eq5(orders.status, order.status))).returning();
+        if (updated.length === 0) {
+          return { kind: "conflict" };
+        }
         const existingReversal = await tx.select().from(commissionLedger).where(
           and2(
             eq5(commissionLedger.orderId, order.id),
@@ -14700,11 +15144,7 @@ app.patch(
           note: "Order cancelled and commission reversed by Super Admin",
           actorUid: req.user.uid
         });
-        await reverseOrderSplitFinancialsTx(
-          tx,
-          order,
-          req.body.reason || "Cancelled & refunded by Super Admin"
-        );
+        await reverseOrderSplitFinancialsTx(tx, order, cleanReason);
         await tx.insert(auditLogs).values({
           actorUid: req.user.uid,
           action: "order_refund",
@@ -14712,98 +15152,103 @@ app.patch(
           targetId: String(order.id),
           details: JSON.stringify({ orderNumber: order.orderNumber })
         });
-        return updated[0];
+        return { kind: "ok", order: updated[0] };
       });
-      const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq5(restaurants.id, result.restaurantId)).limit(1);
+      if (result.kind === "not_found") return res.status(404).json({ error: "Order not found" });
+      if (result.kind === "conflict") {
+        return res.status(409).json({ error: "Order has already been cancelled and refunded." });
+      }
+      const refundedOrder = result.order;
+      const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq5(restaurants.id, refundedOrder.restaurantId)).limit(1);
       const refundRecipient = await resolveCustomerEmailForOrder(
-        result.customerEmail,
-        result.customerUid
+        refundedOrder.customerEmail,
+        refundedOrder.customerUid
       );
       if (refundRecipient) {
         await sendAndLogOrderTrackingEmail({
           origin: getRequestOrigin(req),
-          orderId: result.id,
-          orderNumber: result.orderNumber,
-          trackingToken: result.trackingToken,
-          customerName: result.customerName,
+          orderId: refundedOrder.id,
+          orderNumber: refundedOrder.orderNumber,
+          trackingToken: refundedOrder.trackingToken,
+          customerName: refundedOrder.customerName,
           customerEmail: refundRecipient,
-          restaurantName: result.restaurantName,
-          deliveryArea: result.deliveryArea,
-          deliveryAddress: result.deliveryAddress,
-          subtotal: result.subtotal,
-          discountAmount: result.discountAmount,
-          couponCode: result.couponCode,
-          deliveryFee: result.deliveryFee,
-          serviceFee: result.serviceFee,
-          taxAmount: result.taxAmount,
-          totalAmount: result.totalAmount,
-          paymentMethod: result.paymentMethod,
-          paymentStatus: result.paymentStatus,
-          paymentSplitMode: result.paymentSplitMode,
-          onlineFoodPaidAmount: result.onlineFoodPaidAmount,
-          cashDueToRider: result.cashDueToRider,
-          status: result.status,
+          restaurantName: refundedOrder.restaurantName,
+          deliveryArea: refundedOrder.deliveryArea,
+          deliveryAddress: refundedOrder.deliveryAddress,
+          subtotal: refundedOrder.subtotal,
+          discountAmount: refundedOrder.discountAmount,
+          couponCode: refundedOrder.couponCode,
+          deliveryFee: refundedOrder.deliveryFee,
+          serviceFee: refundedOrder.serviceFee,
+          taxAmount: refundedOrder.taxAmount,
+          totalAmount: refundedOrder.totalAmount,
+          paymentMethod: refundedOrder.paymentMethod,
+          paymentStatus: refundedOrder.paymentStatus,
+          paymentSplitMode: refundedOrder.paymentSplitMode,
+          onlineFoodPaidAmount: refundedOrder.onlineFoodPaidAmount,
+          cashDueToRider: refundedOrder.cashDueToRider,
+          status: refundedOrder.status,
           statusEvent: "cancelled",
-          statusNote: result.cancelReason || "Order cancelled & refunded by Admin",
-          riderName: result.riderName,
-          etaMinutes: result.estimatedMinutes,
-          createdAt: result.createdAt,
-          items: result.itemsSnapshotJson
+          statusNote: refundedOrder.cancelReason || "Order cancelled & refunded by Admin",
+          riderName: refundedOrder.riderName,
+          etaMinutes: refundedOrder.estimatedMinutes,
+          createdAt: refundedOrder.createdAt,
+          items: refundedOrder.itemsSnapshotJson
         });
       }
       await sendMerchantOrderAlertEmail({
         origin: getRequestOrigin(req),
-        orderId: result.id,
-        orderNumber: result.orderNumber,
-        trackingToken: result.trackingToken,
+        orderId: refundedOrder.id,
+        orderNumber: refundedOrder.orderNumber,
+        trackingToken: refundedOrder.trackingToken,
         eventKind: "status_update",
-        restaurantName: result.restaurantName,
+        restaurantName: refundedOrder.restaurantName,
         restaurantEmail: restOwnerRows[0]?.email || null,
-        customerName: result.customerName,
-        customerPhone: result.customerPhone,
-        deliveryArea: result.deliveryArea,
-        deliveryAddress: result.deliveryAddress,
-        totalAmount: result.totalAmount,
-        paymentMethod: result.paymentMethod,
-        paymentStatus: result.paymentStatus,
-        status: result.status,
-        statusNote: result.cancelReason || "Order cancelled & refunded by Admin",
-        riderName: result.riderName,
-        items: result.itemsSnapshotJson
+        customerName: refundedOrder.customerName,
+        customerPhone: refundedOrder.customerPhone,
+        deliveryArea: refundedOrder.deliveryArea,
+        deliveryAddress: refundedOrder.deliveryAddress,
+        totalAmount: refundedOrder.totalAmount,
+        paymentMethod: refundedOrder.paymentMethod,
+        paymentStatus: refundedOrder.paymentStatus,
+        status: refundedOrder.status,
+        statusNote: refundedOrder.cancelReason || "Order cancelled & refunded by Admin",
+        riderName: refundedOrder.riderName,
+        items: refundedOrder.itemsSnapshotJson
       }).catch(() => []);
       broadcastOrderEvent("order:updated", {
-        orderId: result.id,
-        orderNumber: result.orderNumber,
-        restaurantId: result.restaurantId,
-        restaurantName: result.restaurantName,
+        orderId: refundedOrder.id,
+        orderNumber: refundedOrder.orderNumber,
+        restaurantId: refundedOrder.restaurantId,
+        restaurantName: refundedOrder.restaurantName,
         restaurantOwnerUid: restOwnerRows[0]?.ownerUid || null,
-        customerUid: result.customerUid,
-        riderUid: result.riderUid,
-        riderName: result.riderName,
-        status: result.status,
-        deliveryMode: result.deliveryMode,
-        deliveryArea: result.deliveryArea,
-        totalAmount: result.totalAmount
+        customerUid: refundedOrder.customerUid,
+        riderUid: refundedOrder.riderUid,
+        riderName: refundedOrder.riderName,
+        status: refundedOrder.status,
+        deliveryMode: refundedOrder.deliveryMode,
+        deliveryArea: refundedOrder.deliveryArea,
+        totalAmount: refundedOrder.totalAmount
       });
       broadcastNotificationEvent({
-        recipientUid: result.customerUid,
+        recipientUid: refundedOrder.customerUid,
         roleTarget: "customer",
-        title: `Order ${result.orderNumber}: Cancelled & Refunded`,
-        message: result.cancelReason || `${result.restaurantName} order cancelled and refunded.`,
+        title: `Order ${refundedOrder.orderNumber}: Cancelled & Refunded`,
+        message: refundedOrder.cancelReason || `${refundedOrder.restaurantName} order cancelled and refunded.`,
         type: "order",
-        relatedOrderId: result.id
+        relatedOrderId: refundedOrder.id
       });
       if (restOwnerRows[0]?.ownerUid) {
         broadcastNotificationEvent({
           recipientUid: restOwnerRows[0].ownerUid,
           roleTarget: "restaurant_owner",
-          title: `Order ${result.orderNumber}: Cancelled`,
-          message: result.cancelReason || "Order cancelled and commission reversed by Admin.",
+          title: `Order ${refundedOrder.orderNumber}: Cancelled`,
+          message: refundedOrder.cancelReason || "Order cancelled and commission reversed by Admin.",
           type: "order",
-          relatedOrderId: result.id
+          relatedOrderId: refundedOrder.id
         });
       }
-      res.json({ order: result });
+      res.json({ order: refundedOrder });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -14814,15 +15259,15 @@ app.patch(
   requireAuth,
   requireRole(["admin", "super_admin"]),
   async (req, res) => {
-    const orderId = Number(req.params.id);
-    if (!Number.isInteger(orderId)) return res.status(400).json({ error: "Invalid order ID" });
+    const orderId = parsePositiveIntId(req.params.id);
+    if (!orderId) return res.status(400).json({ error: "Invalid order ID" });
     const schema = z.object({
       customerName: z.string().trim().min(2).max(120).optional(),
-      customerPhone: z.string().trim().min(4).max(40).optional(),
-      customerEmail: z.string().trim().max(120).optional(),
+      customerPhone: z.string().trim().min(7).max(25).optional(),
+      customerEmail: z.string().trim().email().max(160).optional().or(z.literal("")),
       deliveryAddress: z.string().trim().min(3).max(300).optional(),
       deliveryArea: z.string().trim().min(2).max(120).optional(),
-      deliveryInstructions: z.string().max(300).optional(),
+      deliveryInstructions: z.string().trim().max(300).optional(),
       estimatedMinutes: z.number().int().min(5).max(240).optional(),
       deliveryFee: z.number().int().min(0).max(2e3).optional(),
       serviceFee: z.number().int().min(0).max(1e3).optional(),
@@ -14832,16 +15277,32 @@ app.patch(
       paymentStatus: z.enum(["pending", "paid", "failed", "refunded"]).optional(),
       paymentSplitMode: z.enum(["online_food_cash_delivery", "full_online", "legacy_cod"]).optional(),
       cashCollectionStatus: z.enum(["pending", "collected", "reversed"]).optional(),
-      note: z.string().max(240).optional()
+      note: z.string().trim().max(240).optional()
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid admin order edit payload" });
     }
+    let normalizedAdminPhone;
+    if (parsed.data.customerPhone !== void 0) {
+      const pCheck = validateContactPhone(parsed.data.customerPhone);
+      if (pCheck.valid === false) {
+        return res.status(400).json({ error: pCheck.reason });
+      }
+      normalizedAdminPhone = pCheck.normalized;
+    }
     try {
       const existingRows = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
       if (existingRows.length === 0) return res.status(404).json({ error: "Order not found" });
       const cur = existingRows[0];
+      if (parsed.data.paymentMethod !== void 0) {
+        const normalizedPm = normalizeGatewayCode(parsed.data.paymentMethod);
+        const gatewayRows = await ensureDefaultPaymentGateways();
+        const known = normalizedPm === "cod" || gatewayRows.some((g) => normalizeGatewayCode(g.code) === normalizedPm);
+        if (!known) {
+          return res.status(400).json({ error: `Unsupported payment method "${parsed.data.paymentMethod}".` });
+        }
+      }
       const settingsRow = await getPlatformSettingsRow();
       const financialConfig = mergeDeliveryFinancialConfig(settingsRow?.deliveryFinancialConfig);
       const recalculated = recalculateAdminOrderTotals(
@@ -14862,7 +15323,7 @@ app.patch(
       );
       const updated = await db.update(orders).set({
         customerName: parsed.data.customerName ?? cur.customerName,
-        customerPhone: parsed.data.customerPhone ?? cur.customerPhone,
+        customerPhone: normalizedAdminPhone ?? cur.customerPhone,
         customerEmail: parsed.data.customerEmail !== void 0 ? parsed.data.customerEmail.trim() : cur.customerEmail,
         deliveryAddress: parsed.data.deliveryAddress ?? cur.deliveryAddress,
         deliveryArea: parsed.data.deliveryArea ?? cur.deliveryArea,
@@ -14924,8 +15385,8 @@ app.delete(
   requireAuth,
   requireRole(["admin", "super_admin"]),
   async (req, res) => {
-    const orderId = Number(req.params.id);
-    if (!Number.isInteger(orderId)) return res.status(400).json({ error: "Invalid order ID" });
+    const orderId = parsePositiveIntId(req.params.id);
+    if (!orderId) return res.status(400).json({ error: "Invalid order ID" });
     try {
       const existing = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Order not found" });
@@ -15082,6 +15543,28 @@ app.patch(
   requireAuth,
   requireRole(["admin", "super_admin"]),
   async (req, res) => {
+    const settingsSchema = z.object({
+      platformName: z.string().trim().min(2).max(120).optional(),
+      defaultCommissionPct: z.union([z.number().finite().min(0).max(50), z.string()]).optional(),
+      defaultDeliveryFee: z.number().finite().min(0).max(1e3).optional(),
+      serviceFee: z.number().finite().min(0).max(500).optional(),
+      minOrderDefault: z.number().finite().min(0).max(1e4).optional(),
+      pathaoEnabled: z.boolean().optional(),
+      pathaoSandbox: z.boolean().optional(),
+      bkashEnabled: z.boolean().optional(),
+      bkashSandbox: z.boolean().optional(),
+      sslcommerzEnabled: z.boolean().optional(),
+      sslcommerzSandbox: z.boolean().optional(),
+      storefrontConfig: z.record(z.string(), z.unknown()).optional()
+    });
+    const parsedSettings = settingsSchema.safeParse(req.body || {});
+    if (!parsedSettings.success) {
+      return res.status(400).json({ error: "Invalid platform settings values." });
+    }
+    const numericComm = parsedSettings.data.defaultCommissionPct !== void 0 ? Number(parsedSettings.data.defaultCommissionPct) : null;
+    if (numericComm !== null && (!Number.isFinite(numericComm) || numericComm < 0 || numericComm > 50)) {
+      return res.status(400).json({ error: "Commission percentage must be between 0 and 50." });
+    }
     try {
       const existing = await db.select().from(platformSettings).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Settings missing" });
@@ -15203,8 +15686,8 @@ app.patch(
   requireAuth,
   requireRole(["admin", "super_admin"]),
   async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid user ID" });
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) return res.status(400).json({ error: "Invalid user ID" });
     const allowedRoles = ["customer", "restaurant_owner", "rider", "admin", "super_admin"];
     try {
       const existing = await db.select().from(users).where(eq5(users.id, id)).limit(1);
@@ -15263,8 +15746,8 @@ app.delete(
   requireAuth,
   requireRole(["admin", "super_admin"]),
   async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid user ID" });
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) return res.status(400).json({ error: "Invalid user ID" });
     try {
       const existing = await db.select().from(users).where(eq5(users.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "User not found" });
@@ -15356,8 +15839,8 @@ app.patch(
   requireAuth,
   requireRole(["admin", "super_admin"]),
   async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid rider ID" });
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) return res.status(400).json({ error: "Invalid rider ID" });
     const schema = z.object({
       fullName: z.string().trim().min(2).max(120).optional(),
       phone: z.string().trim().min(4).max(40).optional(),
@@ -15490,8 +15973,8 @@ app.delete(
   requireAuth,
   requireRole(["admin", "super_admin"]),
   async (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid rider ID" });
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) return res.status(400).json({ error: "Invalid rider ID" });
     try {
       const existing = await db.select().from(riders).where(eq5(riders.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Rider not found" });
@@ -15522,6 +16005,54 @@ app.delete(
       res.json({ deleted: true, id });
     } catch (error) {
       res.status(500).json({ error: error.message });
+    }
+  }
+);
+app.post(
+  "/api/admin/riders/:id/contact",
+  requireAuth,
+  requireRole(["admin", "super_admin"]),
+  async (req, res) => {
+    const id = parsePositiveIntId(req.params.id);
+    if (!id) return res.status(400).json({ error: "Invalid rider ID" });
+    const schema = z.object({
+      title: z.string().trim().min(2).max(120).optional(),
+      message: z.string().trim().min(2).max(600)
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Please enter a valid message for the rider." });
+    }
+    try {
+      const existing = await db.select().from(riders).where(eq5(riders.id, id)).limit(1);
+      if (existing.length === 0) return res.status(404).json({ error: "Rider not found" });
+      const target = existing[0];
+      const title = parsed.data.title?.trim() || `Admin Dispatch Message \xB7 ${target.zone}`;
+      const message = parsed.data.message.trim();
+      const inserted = await db.insert(notifications).values({
+        recipientUid: target.uid,
+        roleTarget: "rider",
+        title,
+        message,
+        type: "system"
+      }).returning();
+      broadcastNotificationEvent({
+        recipientUid: target.uid,
+        roleTarget: "rider",
+        title,
+        message,
+        type: "system"
+      });
+      await db.insert(auditLogs).values({
+        actorUid: req.user.uid,
+        action: "admin_contacted_rider",
+        targetType: "rider",
+        targetId: String(id),
+        details: JSON.stringify({ riderUid: target.uid, title })
+      });
+      res.status(201).json({ notification: inserted[0] });
+    } catch (error) {
+      res.status(500).json({ error: error.message || "Failed to message rider" });
     }
   }
 );
@@ -16352,28 +16883,33 @@ async function addDirectoryToZip(zipFolder, fsDir, relBase = "") {
     }
   }
 }
-app.get("/api/export/project-zip", async (_req, res) => {
-  try {
-    const zip = new JSZip();
-    const rootFolder = zip.folder("foodora-bd");
-    if (!rootFolder) {
-      return res.status(500).json({ error: "Failed to initialize ZIP archive" });
+app.get(
+  "/api/export/project-zip",
+  requireAuth,
+  requireRole(["admin", "super_admin"]),
+  async (_req, res) => {
+    try {
+      const zip = new JSZip();
+      const rootFolder = zip.folder("foodora-bd");
+      if (!rootFolder) {
+        return res.status(500).json({ error: "Failed to initialize ZIP archive" });
+      }
+      await addDirectoryToZip(rootFolder, PROJECT_ROOT);
+      const buffer = await zip.generateAsync({
+        type: "nodebuffer",
+        compression: "DEFLATE",
+        compressionOptions: { level: 6 }
+      });
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", 'attachment; filename="foodora-bd-project.zip"');
+      res.setHeader("Content-Length", String(buffer.byteLength));
+      res.send(buffer);
+    } catch (error) {
+      console.error("Project ZIP export failed:", error);
+      res.status(500).json({ error: error.message || "Failed to generate ZIP file" });
     }
-    await addDirectoryToZip(rootFolder, PROJECT_ROOT);
-    const buffer = await zip.generateAsync({
-      type: "nodebuffer",
-      compression: "DEFLATE",
-      compressionOptions: { level: 6 }
-    });
-    res.setHeader("Content-Type", "application/zip");
-    res.setHeader("Content-Disposition", 'attachment; filename="foodora-bd-project.zip"');
-    res.setHeader("Content-Length", String(buffer.byteLength));
-    res.send(buffer);
-  } catch (error) {
-    console.error("Project ZIP export failed:", error);
-    res.status(500).json({ error: error.message || "Failed to generate ZIP file" });
   }
-});
+);
 app.get("/api/notifications", requireAuth, async (req, res) => {
   const list = await getNotificationsForUser(req.user.uid, req.user.role);
   res.json({ notifications: list });

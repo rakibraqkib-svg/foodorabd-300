@@ -6,6 +6,7 @@ import {
   APIProvider,
   APILoadingStatus,
   Map as GoogleMap,
+  useAdvancedMarkerRef,
   useApiLoadingStatus,
   useMap,
   useMapsLibrary,
@@ -18,11 +19,13 @@ import {
   ChevronUp,
   Clock,
   CornerUpRight,
+  Crosshair,
   ExternalLink,
   Info,
   Layers,
   LocateFixed,
   MapPin,
+  Maximize2,
   Navigation,
   Radio,
   Satellite,
@@ -50,6 +53,15 @@ import {
   type RouteDirectionStep,
   type TrafficSeverity,
 } from '../lib/marketplace-logic';
+import {
+  buildRouteCumulativeDistances,
+  computeAnimatedVehicleSnapshot,
+  getCompassDirectionMeta,
+  haversineMeters,
+  smoothBearingDegrees,
+  type LatLngPoint,
+  type RouteDistanceIndex,
+} from '../lib/rider-motion';
 import type { Lang } from '../types/marketplace';
 
 const GMP_BLOCK_KEY = 'foodora_gmp_quota_blocked_until';
@@ -270,6 +282,14 @@ interface DhakaMapPickerProps {
   riderPoint?: { lat: number; lng: number; label: string };
   riderTarget?: { lat: number; lng: number };
   riderVehicleType?: string | null;
+  animateRiderVehicle?: boolean;
+  cruiseRiderAlongRoute?: boolean;
+  onVehicleProgressChange?: (info: {
+    progress01: number;
+    isMoving: boolean;
+    speedKmh: number;
+    bearingDeg: number;
+  }) => void;
   liveDistanceKm?: number | null;
   liveEtaMinutes?: number | null;
   trackingStatus?: string;
@@ -358,6 +378,116 @@ function VehicleModeIcon({
       <path d="M9.5 9.5l5 1" />
     </svg>
   );
+}
+
+function DeliveryVehicleSideSvg({
+  mode,
+  className = 'w-6 h-6',
+}: {
+  mode: DeliveryVehicleMode;
+  className?: string;
+}) {
+  if (mode === 'bicycle') {
+    return (
+      <svg viewBox="0 0 36 28" fill="none" className={className} aria-hidden="true">
+        <circle cx="9" cy="20" r="5" stroke="#ffffff" strokeWidth="2.2" fill="#065F46" />
+        <circle cx="27" cy="20" r="5" stroke="#ffffff" strokeWidth="2.2" fill="#065F46" />
+        <path d="M9 20l6-8h7l5 8M15 12l2-4h-3M22 12l2-3h3" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="6" y="7" width="7" height="5" rx="1.2" fill="#E21B70" stroke="#ffffff" strokeWidth="1.2" />
+      </svg>
+    );
+  }
+  if (mode === 'auto') {
+    return (
+      <svg viewBox="0 0 36 28" fill="none" className={className} aria-hidden="true">
+        <path d="M6 19V10a5 5 0 0 1 5-5h9l6 6v8H6z" fill="#10B981" stroke="#ffffff" strokeWidth="1.8" strokeLinejoin="round" />
+        <path d="M18 7h3l4 4h-7V7z" fill="#A7F3D0" />
+        <circle cx="10" cy="21" r="3.4" fill="#111827" stroke="#ffffff" strokeWidth="1.8" />
+        <circle cx="26" cy="21" r="3.4" fill="#111827" stroke="#ffffff" strokeWidth="1.8" />
+        <rect x="8" y="10" width="7" height="5" rx="1" fill="#E21B70" />
+      </svg>
+    );
+  }
+  if (mode === 'car') {
+    return (
+      <svg viewBox="0 0 36 28" fill="none" className={className} aria-hidden="true">
+        <path d="M7 14l3.5-6h12l4.5 6" fill="#059669" stroke="#ffffff" strokeWidth="1.8" strokeLinejoin="round" />
+        <rect x="4" y="13.5" width="28" height="7" rx="2.5" fill="#10B981" stroke="#ffffff" strokeWidth="1.8" />
+        <circle cx="10.5" cy="21" r="3.2" fill="#111827" stroke="#ffffff" strokeWidth="1.8" />
+        <circle cx="25.5" cy="21" r="3.2" fill="#111827" stroke="#ffffff" strokeWidth="1.8" />
+        <rect x="13" y="5" width="7" height="3.2" rx="1" fill="#E21B70" stroke="#ffffff" strokeWidth="1" />
+      </svg>
+    );
+  }
+  // Default: Food Delivery Motorbike / Scooter with pink hot-box on rear rack
+  return (
+    <svg viewBox="0 0 38 28" fill="none" className={className} aria-hidden="true">
+      <circle cx="9.5" cy="20.5" r="4.3" fill="#111827" stroke="#ffffff" strokeWidth="2" />
+      <circle cx="28.5" cy="20.5" r="4.3" fill="#111827" stroke="#ffffff" strokeWidth="2" />
+      <rect x="4.5" y="7" width="9" height="7" rx="1.6" fill="#E21B70" stroke="#ffffff" strokeWidth="1.4" />
+      <path d="M13.5 14h6l4-5h3.5l2 5.5-2.5 4.5H12.5" stroke="#ffffff" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="23.5" cy="6.5" r="2" fill="#FDE68A" />
+      <path d="M29.5 12l3.5-1" stroke="#FDE047" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function buildDeliveryVehicleSvgString(mode: DeliveryVehicleMode): string {
+  if (mode === 'bicycle') {
+    return '<svg width="24" height="19" viewBox="0 0 36 28" fill="none"><circle cx="9" cy="20" r="5" stroke="#fff" stroke-width="2.2" fill="#065F46"/><circle cx="27" cy="20" r="5" stroke="#fff" stroke-width="2.2" fill="#065F46"/><path d="M9 20l6-8h7l5 8M15 12l2-4h-3M22 12l2-3h3" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><rect x="6" y="7" width="7" height="5" rx="1.2" fill="#E21B70" stroke="#fff" stroke-width="1.2"/></svg>';
+  }
+  if (mode === 'auto') {
+    return '<svg width="24" height="19" viewBox="0 0 36 28" fill="none"><path d="M6 19V10a5 5 0 0 1 5-5h9l6 6v8H6z" fill="#10B981" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/><path d="M18 7h3l4 4h-7V7z" fill="#A7F3D0"/><circle cx="10" cy="21" r="3.4" fill="#111827" stroke="#fff" stroke-width="1.8"/><circle cx="26" cy="21" r="3.4" fill="#111827" stroke="#fff" stroke-width="1.8"/><rect x="8" y="10" width="7" height="5" rx="1" fill="#E21B70"/></svg>';
+  }
+  if (mode === 'car') {
+    return '<svg width="24" height="19" viewBox="0 0 36 28" fill="none"><path d="M7 14l3.5-6h12l4.5 6" fill="#059669" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/><rect x="4" y="13.5" width="28" height="7" rx="2.5" fill="#10B981" stroke="#fff" stroke-width="1.8"/><circle cx="10.5" cy="21" r="3.2" fill="#111827" stroke="#fff" stroke-width="1.8"/><circle cx="25.5" cy="21" r="3.2" fill="#111827" stroke="#fff" stroke-width="1.8"/><rect x="13" y="5" width="7" height="3.2" rx="1" fill="#E21B70" stroke="#fff" stroke-width="1"/></svg>';
+  }
+  return '<svg width="26" height="20" viewBox="0 0 38 28" fill="none"><circle cx="9.5" cy="20.5" r="4.3" fill="#111827" stroke="#fff" stroke-width="2"/><circle cx="28.5" cy="20.5" r="4.3" fill="#111827" stroke="#fff" stroke-width="2"/><rect x="4.5" y="7" width="9" height="7" rx="1.6" fill="#E21B70" stroke="#fff" stroke-width="1.4"/><path d="M13.5 14h6l4-5h3.5l2 5.5-2.5 4.5H12.5" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.5" cy="6.5" r="2" fill="#FDE68A"/><path d="M29.5 12l3.5-1" stroke="#FDE047" stroke-width="1.8" stroke-linecap="round"/></svg>';
+}
+
+function buildAnimatedLeafletRiderHtml(
+  label: string,
+  vehicleMode: DeliveryVehicleMode,
+  lang: Lang,
+  facingRight: boolean,
+  tiltDeg: number,
+  bearingDeg: number,
+  isMoving: boolean
+): string {
+  const shortLabel = label.replace(/\s*\((Live|Standby|স্ট্যান্ডবাই)\)$/i, '').trim();
+  const dir = getCompassDirectionMeta(bearingDeg);
+  const statusTag = isMoving
+    ? lang === 'bn'
+      ? `চলছে ${dir.arrow}`
+      : `Moving ${dir.arrow}`
+    : lang === 'bn'
+    ? `প্রস্তুত ${dir.arrow}`
+    : `Ready ${dir.arrow}`;
+  const flipScale = facingRight ? 1 : -1;
+  const normalizedBearing = ((Math.round(bearingDeg) % 360) + 360) % 360;
+  return `
+    <div data-testid="map-rider-vehicle-marker" data-moving="${isMoving ? 'true' : 'false'}" data-bearing="${normalizedBearing}" data-direction="${dir.code}" style="transform:translate(-50%,-56%);display:flex;flex-direction:column;align-items:center;pointer-events:auto;">
+      <div style="position:relative;display:flex;align-items:center;justify-content:center;width:58px;height:58px;">
+        <span class="rider-halo-pulse" style="position:absolute;inset:7px;border-radius:9999px;background:rgba(16,185,129,0.34);"></span>
+        <div data-vehicle-heading="1" style="position:absolute;inset:0;pointer-events:none;transform:rotate(${normalizedBearing}deg);transition:transform 140ms linear;">
+          <div style="position:absolute;top:1px;left:50%;transform:translateX(-50%);width:22px;height:20px;background:linear-gradient(to top, rgba(16,185,129,0.0), rgba(226,27,112,0.38));clip-path:polygon(50% 0%, 100% 100%, 0% 100%);opacity:${isMoving ? 0.95 : 0.45};"></div>
+          <svg width="16" height="14" viewBox="0 0 16 14" style="position:absolute;top:-2px;left:50%;transform:translateX(-50%);filter:drop-shadow(0 1px 2px rgba(0,0,0,0.45));">
+            <path d="M8 0.8L14.6 12.2L8 9.2L1.4 12.2Z" fill="#E21B70" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div class="${isMoving ? 'rider-vehicle-bob' : ''}" style="position:relative;width:38px;height:38px;border-radius:9999px;background:#059669;border:2.5px solid #ffffff;box-shadow:0 4px 12px rgba(5,150,105,0.45);display:flex;align-items:center;justify-content:center;">
+          <div data-vehicle-orient="1" style="display:flex;align-items:center;justify-content:center;transform:scaleX(${flipScale}) rotate(${tiltDeg}deg);transition:transform 180ms ease-out;">
+            ${buildDeliveryVehicleSvgString(vehicleMode)}
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:-6px;display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:9999px;background:#111827;color:#ffffff;border:1.5px solid #ffffff;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.32);">
+        <span data-vehicle-dot="1" style="width:6px;height:6px;border-radius:9999px;background:${isMoving ? '#34D399' : '#FBBF24'};display:inline-block;"></span>
+        <span>${escapeHtml(shortLabel)}</span>
+        <span data-vehicle-status="1" style="color:${isMoving ? '#6EE7B7' : '#FDE68A'};font-size:9px;">· ${escapeHtml(statusTag)}</span>
+      </div>
+    </div>
+  `;
 }
 
 function getTrafficBadgeClasses(severity?: TrafficSeverity): {
@@ -568,6 +698,7 @@ function RouteOverlay({
   isSecondaryContext = false,
   onRouteSummary,
   onRouteMidpoint,
+  onRoutePath,
 }: {
   origin: { lat: number; lng: number };
   destination: { lat: number; lng: number };
@@ -576,6 +707,7 @@ function RouteOverlay({
   isSecondaryContext?: boolean;
   onRouteSummary?: (summary: LiveRouteTrafficSummary | null) => void;
   onRouteMidpoint?: (pt: { lat: number; lng: number } | null) => void;
+  onRoutePath?: (path: LatLngPoint[]) => void;
 }) {
   const map = useMap();
   const routesLib = useMapsLibrary('routes');
@@ -585,6 +717,8 @@ function RouteOverlay({
   onRouteSummaryRef.current = onRouteSummary;
   const onRouteMidpointRef = useRef(onRouteMidpoint);
   onRouteMidpointRef.current = onRouteMidpoint;
+  const onRoutePathRef = useRef(onRoutePath);
+  onRoutePathRef.current = onRoutePath;
 
   const originLat = origin.lat;
   const originLng = origin.lng;
@@ -668,6 +802,7 @@ function RouteOverlay({
             if (!isSecondaryContext) {
               const mid = r.coordinates[Math.floor(r.coordinates.length / 2)];
               onRouteMidpointRef.current?.(mid || null);
+              onRoutePathRef.current?.(r.coordinates);
             }
           }
         })
@@ -752,6 +887,12 @@ function RouteOverlay({
 
       if (!isSecondaryContext) {
         const pathArr = Array.isArray(primary.path) ? primary.path : [];
+        const extractedPath = pathArr
+          .map((pt: unknown) => extractLatLngPoint(pt))
+          .filter((pt: LatLngPoint | null): pt is LatLngPoint => Boolean(pt));
+        if (extractedPath.length > 1) {
+          onRoutePathRef.current?.(extractedPath);
+        }
         const midPt = pathArr.length > 0 ? extractLatLngPoint(pathArr[Math.floor(pathArr.length / 2)]) : null;
         onRouteMidpointRef.current?.(
           midPt || {
@@ -931,6 +1072,250 @@ function RouteOverlay({
   ]);
 
   return null;
+}
+
+function AnimatedGoogleRiderMarker({
+  riderPoint,
+  targetPoint,
+  routePath,
+  vehicleMode,
+  status,
+  cruiseEnabled,
+  followRider,
+  lang,
+  onProgressChange,
+}: {
+  riderPoint: { lat: number; lng: number; label: string };
+  targetPoint: LatLngPoint;
+  routePath: LatLngPoint[];
+  vehicleMode: DeliveryVehicleMode;
+  status?: string;
+  cruiseEnabled: boolean;
+  followRider: boolean;
+  lang: Lang;
+  onProgressChange?: (info: {
+    progress01: number;
+    isMoving: boolean;
+    speedKmh: number;
+    bearingDeg: number;
+  }) => void;
+}) {
+  const map = useMap();
+  const [markerRef, marker] = useAdvancedMarkerRef();
+  const rootElRef = useRef<HTMLDivElement | null>(null);
+  const orientElRef = useRef<HTMLDivElement | null>(null);
+  const headingElRef = useRef<HTMLDivElement | null>(null);
+  const coneElRef = useRef<HTMLDivElement | null>(null);
+  const bobElRef = useRef<HTMLDivElement | null>(null);
+  const statusElRef = useRef<HTMLSpanElement | null>(null);
+  const dotElRef = useRef<HTMLSpanElement | null>(null);
+
+  const currentPosRef = useRef<LatLngPoint>({ lat: riderPoint.lat, lng: riderPoint.lng });
+  const smoothBearingRef = useRef<number | null>(null);
+  const tweenFromRef = useRef<LatLngPoint | null>(null);
+  const tweenStartMsRef = useRef<number>(0);
+  const prevAnchorRef = useRef<LatLngPoint>({ lat: riderPoint.lat, lng: riderPoint.lng });
+  const cruiseStartMsRef = useRef<number>(performance.now());
+  const lastPanMsRef = useRef<number>(0);
+  const lastProgressEmitMsRef = useRef<number>(0);
+  const onProgressRef = useRef(onProgressChange);
+  onProgressRef.current = onProgressChange;
+
+  const routeIndexRef = useRef<RouteDistanceIndex | null>(null);
+  useEffect(() => {
+    routeIndexRef.current =
+      routePath.length >= 2 ? buildRouteCumulativeDistances(routePath) : null;
+  }, [routePath]);
+
+  useEffect(() => {
+    const movedMeters = haversineMeters(prevAnchorRef.current, riderPoint);
+    if (movedMeters > 1.5) {
+      tweenFromRef.current = { ...currentPosRef.current };
+      tweenStartMsRef.current = performance.now();
+      cruiseStartMsRef.current = performance.now();
+      prevAnchorRef.current = { lat: riderPoint.lat, lng: riderPoint.lng };
+    }
+  }, [riderPoint.lat, riderPoint.lng]);
+
+  useEffect(() => {
+    let rafId = 0;
+    const tick = (now: number) => {
+      const snap = computeAnimatedVehicleSnapshot({
+        anchorPoint: { lat: riderPoint.lat, lng: riderPoint.lng },
+        targetPoint,
+        routeIndex: routeIndexRef.current,
+        status,
+        vehicleMode,
+        cruiseEnabled,
+        cruiseElapsedMs: now - cruiseStartMsRef.current,
+        gpsTweenFrom: tweenFromRef.current,
+        gpsTweenElapsedMs: tweenFromRef.current ? now - tweenStartMsRef.current : 0,
+      });
+
+      currentPosRef.current = { lat: snap.lat, lng: snap.lng };
+      const nextBearing =
+        smoothBearingRef.current === null
+          ? snap.bearingDeg
+          : smoothBearingDegrees(smoothBearingRef.current, snap.bearingDeg, 0.24);
+      smoothBearingRef.current = nextBearing;
+      const dirMeta = getCompassDirectionMeta(nextBearing);
+
+      if (marker) {
+        marker.position = { lat: snap.lat, lng: snap.lng };
+      }
+      if (rootElRef.current) {
+        rootElRef.current.dataset.lat = snap.lat.toFixed(5);
+        rootElRef.current.dataset.lng = snap.lng.toFixed(5);
+        rootElRef.current.dataset.moving = snap.isMoving ? 'true' : 'false';
+        rootElRef.current.dataset.bearing = String(dirMeta.bearingDeg);
+        rootElRef.current.dataset.direction = dirMeta.code;
+      }
+      if (headingElRef.current) {
+        headingElRef.current.style.transform = `rotate(${nextBearing.toFixed(1)}deg)`;
+      }
+      if (coneElRef.current) {
+        coneElRef.current.style.opacity = snap.isMoving ? '0.95' : '0.45';
+      }
+      if (orientElRef.current) {
+        orientElRef.current.style.transform = `scaleX(${snap.facingRight ? 1 : -1}) rotate(${snap.tiltDeg}deg)`;
+      }
+      if (bobElRef.current) {
+        bobElRef.current.classList.toggle('rider-vehicle-bob', snap.isMoving);
+      }
+      if (dotElRef.current) {
+        dotElRef.current.style.backgroundColor = snap.isMoving ? '#34D399' : '#FBBF24';
+      }
+      if (statusElRef.current) {
+        statusElRef.current.textContent = snap.isMoving
+          ? lang === 'bn'
+            ? `· চলছে ${dirMeta.arrow}`
+            : `· Moving ${dirMeta.arrow}`
+          : lang === 'bn'
+          ? `· প্রস্তুত ${dirMeta.arrow}`
+          : `· Ready ${dirMeta.arrow}`;
+        statusElRef.current.style.color = snap.isMoving ? '#6EE7B7' : '#FDE68A';
+      }
+
+      if (followRider && map && now - lastPanMsRef.current > 650) {
+        lastPanMsRef.current = now;
+        map.panTo({ lat: snap.lat, lng: snap.lng });
+      }
+
+      if (now - lastProgressEmitMsRef.current > 450) {
+        lastProgressEmitMsRef.current = now;
+        onProgressRef.current?.({
+          progress01: snap.progress01,
+          isMoving: snap.isMoving,
+          speedKmh: snap.speedKmh,
+          bearingDeg: nextBearing,
+        });
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [
+    marker,
+    map,
+    riderPoint.lat,
+    riderPoint.lng,
+    targetPoint.lat,
+    targetPoint.lng,
+    status,
+    vehicleMode,
+    cruiseEnabled,
+    followRider,
+    lang,
+  ]);
+
+  const shortLabel = riderPoint.label
+    .replace(/\s*\((Live|Standby|স্ট্যান্ডবাই)\)$/i, '')
+    .trim();
+
+  return (
+    <AdvancedMarker
+      ref={markerRef}
+      position={{ lat: riderPoint.lat, lng: riderPoint.lng }}
+      title={riderPoint.label}
+      zIndex={120}
+    >
+      <div
+        ref={rootElRef}
+        data-testid="map-rider-vehicle-marker"
+        className="flex flex-col items-center pointer-events-auto select-none"
+      >
+        <div className="relative flex items-center justify-center w-[58px] h-[58px]">
+          <span className="rider-halo-pulse absolute inset-[7px] rounded-full bg-emerald-500/35" />
+          <div
+            ref={headingElRef}
+            data-testid="map-rider-heading-arrow"
+            className="pointer-events-none absolute inset-0"
+          >
+            <div
+              ref={coneElRef}
+              style={{
+                position: 'absolute',
+                top: 1,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                width: 22,
+                height: 20,
+                background:
+                  'linear-gradient(to top, rgba(16,185,129,0), rgba(226,27,112,0.38))',
+                clipPath: 'polygon(50% 0%, 100% 100%, 0% 100%)',
+              }}
+            />
+            <svg
+              width="16"
+              height="14"
+              viewBox="0 0 16 14"
+              style={{
+                position: 'absolute',
+                top: -2,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.45))',
+              }}
+              aria-hidden="true"
+            >
+              <path
+                d="M8 0.8L14.6 12.2L8 9.2L1.4 12.2Z"
+                fill="#E21B70"
+                stroke="#ffffff"
+                strokeWidth="1.6"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+          <div
+            ref={bobElRef}
+            className="relative w-9 h-9 rounded-full bg-emerald-600 border-2 border-white shadow-lg flex items-center justify-center"
+          >
+            <div
+              ref={orientElRef}
+              className="flex items-center justify-center transition-transform duration-150 ease-out"
+            >
+              <DeliveryVehicleSideSvg mode={vehicleMode} className="w-6 h-5" />
+            </div>
+          </div>
+        </div>
+        <div className="-mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#111827] text-white border border-white text-[10px] font-extrabold whitespace-nowrap shadow-md">
+          <span
+            ref={dotElRef}
+            className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"
+          />
+          <span>{shortLabel}</span>
+          <span ref={statusElRef} className="text-[9px] text-emerald-300">
+            · {lang === 'bn' ? 'চলছে ↗' : 'Moving ↗'}
+          </span>
+        </div>
+      </div>
+    </AdvancedMarker>
+  );
 }
 
 function TrackingBoundsAndRiderVector({
@@ -1388,6 +1773,9 @@ function GoogleMapInner({
   riderPoint,
   riderTarget,
   vehicleMode = 'motorbike',
+  animateRiderVehicle = false,
+  cruiseRiderAlongRoute = false,
+  onVehicleProgressChange,
   liveDistanceKm,
   liveEtaMinutes,
   trackingStatus,
@@ -1426,6 +1814,9 @@ function GoogleMapInner({
   const lastPinClickRef = useRef<{ id: number; at: number } | null>(null);
   const [resolving, setResolving] = useState(false);
   const [routeMidpoint, setRouteMidpoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [googleRoutePath, setGoogleRoutePath] = useState<LatLngPoint[]>([]);
+  const [followRider, setFollowRider] = useState(false);
+  const [fitResetTick, setFitResetTick] = useState(0);
   const triggerRestaurantPinSelect = (id: number) => {
     const now = Date.now();
     if (lastPinClickRef.current && lastPinClickRef.current.id === id && now - lastPinClickRef.current.at < 250) {
@@ -1544,6 +1935,9 @@ function GoogleMapInner({
         riderPoint={riderPoint}
         riderTarget={riderTarget}
         vehicleMode={vehicleMode}
+        animateRiderVehicle={animateRiderVehicle}
+        cruiseRiderAlongRoute={cruiseRiderAlongRoute}
+        onVehicleProgressChange={onVehicleProgressChange}
         liveDistanceKm={liveDistanceKm}
         liveEtaMinutes={liveEtaMinutes}
         trackingStatus={trackingStatus}
@@ -1803,16 +2197,30 @@ function GoogleMapInner({
           </AdvancedMarker>
         )}
         {isGoogleMapsReady && riderPoint && (
-          <AdvancedMarker
-            position={{ lat: riderPoint.lat, lng: riderPoint.lng }}
-            title={riderPoint.label}
-          >
-            <div className="relative flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-bold shadow-lg border-2 border-white">
-              <span className="w-2 h-2 rounded-full bg-emerald-200 animate-ping absolute -top-0.5 -right-0.5" />
-              <VehicleModeIcon mode={vehicleMode} className="w-3.5 h-3.5 shrink-0" />
-              <span>{riderPoint.label}</span>
-            </div>
-          </AdvancedMarker>
+          animateRiderVehicle ? (
+            <AnimatedGoogleRiderMarker
+              riderPoint={riderPoint}
+              targetPoint={riderTarget || center}
+              routePath={googleRoutePath}
+              vehicleMode={vehicleMode}
+              status={trackingStatus}
+              cruiseEnabled={Boolean(cruiseRiderAlongRoute)}
+              followRider={followRider}
+              lang={lang}
+              onProgressChange={onVehicleProgressChange}
+            />
+          ) : (
+            <AdvancedMarker
+              position={{ lat: riderPoint.lat, lng: riderPoint.lng }}
+              title={riderPoint.label}
+            >
+              <div className="relative flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-bold shadow-lg border-2 border-white">
+                <span className="w-2 h-2 rounded-full bg-emerald-200 animate-ping absolute -top-0.5 -right-0.5" />
+                <VehicleModeIcon mode={vehicleMode} className="w-3.5 h-3.5 shrink-0" />
+                <span>{riderPoint.label}</span>
+              </div>
+            </AdvancedMarker>
+          )
         )}
         {isGoogleMapsReady &&
           extraRiders?.map((er) => (
@@ -1853,6 +2261,7 @@ function GoogleMapInner({
             skipFitBounds={Boolean(riderPoint)}
             onRouteSummary={onRouteSummary}
             onRouteMidpoint={setRouteMidpoint}
+            onRoutePath={setGoogleRoutePath}
           />
         )}
         {isGoogleMapsReady &&
@@ -1874,6 +2283,7 @@ function GoogleMapInner({
           )}
         {isGoogleMapsReady && (
           <TrackingBoundsAndRiderVector
+            key={`tbounds-${fitResetTick}`}
             center={center}
             secondaryPoint={secondaryPoint}
             riderPoint={riderPoint}
@@ -1882,6 +2292,36 @@ function GoogleMapInner({
           />
         )}
       </GoogleMap>
+      {animateRiderVehicle && riderPoint && (
+        <div className="absolute top-14 left-2.5 sm:top-2.5 sm:left-auto sm:right-14 z-[425] flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="map-follow-rider-btn"
+            aria-pressed={followRider}
+            onClick={() => setFollowRider((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-md transition-colors ${
+              followRider
+                ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                : 'bg-white/95 text-[#2E3138] border-neutral-200 hover:border-[#E21B70]'
+            }`}
+          >
+            <Crosshair className="w-3.5 h-3.5" />
+            <span>{lang === 'bn' ? 'গাড়ি ফলো করুন' : 'Follow Rider'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="map-fit-route-btn"
+            onClick={() => {
+              setFollowRider(false);
+              setFitResetTick((t) => t + 1);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/95 text-[#2E3138] border border-neutral-200 hover:border-[#E21B70] shadow-md transition-colors"
+          >
+            <Maximize2 className="w-3 h-3" />
+            <span>{lang === 'bn' ? 'পুরো রুট' : 'Fit Route'}</span>
+          </button>
+        </div>
+      )}
       {typeof displayDistanceKm === 'number' && typeof displayEtaMinutes === 'number' && (
         <MapLiveTelemetryBadge
           lang={lang}
@@ -2110,6 +2550,9 @@ function FallbackDhakaMap({
   riderPoint,
   riderTarget,
   vehicleMode = 'motorbike',
+  animateRiderVehicle = false,
+  cruiseRiderAlongRoute = false,
+  onVehicleProgressChange,
   liveDistanceKm,
   liveEtaMinutes,
   trackingStatus,
@@ -2145,6 +2588,17 @@ function FallbackDhakaMap({
   const mapRef = useRef<L.Map | null>(null);
   const layersRef = useRef<L.LayerGroup | null>(null);
   const fittedKeyRef = useRef<string>('');
+  const animatedRiderMarkerRef = useRef<L.Marker | null>(null);
+  const animatedRiderPosRef = useRef<LatLngPoint | null>(null);
+  const animatedRiderAnchorRef = useRef<LatLngPoint | null>(null);
+  const animatedRiderTweenFromRef = useRef<LatLngPoint | null>(null);
+  const animatedRiderTweenStartRef = useRef<number>(0);
+  const animatedRiderCruiseStartRef = useRef<number>(
+    typeof performance !== 'undefined' ? performance.now() : 0
+  );
+  const animatedRiderBearingRef = useRef<number | null>(null);
+  const onVehicleProgressRef = useRef(onVehicleProgressChange);
+  onVehicleProgressRef.current = onVehicleProgressChange;
   const onSelectRef = useRef(onSelectLocation);
   const onSelectRiderRef = useRef(onSelectRiderPin);
   const onSelectZoneRef = useRef(onSelectZoneOverlay);
@@ -2161,6 +2615,7 @@ function FallbackDhakaMap({
   const reverseSeqRef = useRef(0);
   const [resolving, setResolving] = useState(false);
   const [osmRouteCoords, setOsmRouteCoords] = useState<Array<[number, number]>>([]);
+  const [followRider, setFollowRider] = useState(false);
 
   const pinAppearance = resolveMapPinAppearance({
     pinType,
@@ -2560,7 +3015,7 @@ function FallbackDhakaMap({
       }).addTo(group);
     }
 
-    if (riderPoint) {
+    if (riderPoint && !animateRiderVehicle) {
       const riderIcon = L.divIcon({
         className: 'foodora-osm-rider-wrapper !bg-transparent !border-0',
         html: buildLeafletRiderHtml(riderPoint.label, false, true, vehicleMode),
@@ -2679,7 +3134,208 @@ function FallbackDhakaMap({
     hideUserMarker,
     lang,
     interactive,
+    animateRiderVehicle,
   ]);
+
+  // Dedicated 60fps animated vehicle marker for OpenStreetMap / Leaflet (avoids layer rebuild flicker)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !animateRiderVehicle || !riderPoint) {
+      if (animatedRiderMarkerRef.current) {
+        animatedRiderMarkerRef.current.remove();
+        animatedRiderMarkerRef.current = null;
+      }
+      animatedRiderAnchorRef.current = null;
+      animatedRiderPosRef.current = null;
+      return;
+    }
+
+    const nextAnchor: LatLngPoint = { lat: riderPoint.lat, lng: riderPoint.lng };
+    if (!animatedRiderAnchorRef.current) {
+      animatedRiderAnchorRef.current = nextAnchor;
+      animatedRiderPosRef.current = nextAnchor;
+      animatedRiderCruiseStartRef.current = performance.now();
+    } else if (haversineMeters(animatedRiderAnchorRef.current, nextAnchor) > 1.5) {
+      animatedRiderTweenFromRef.current = animatedRiderPosRef.current || animatedRiderAnchorRef.current;
+      animatedRiderTweenStartRef.current = performance.now();
+      animatedRiderCruiseStartRef.current = performance.now();
+      animatedRiderAnchorRef.current = nextAnchor;
+    }
+
+    const targetPt: LatLngPoint = riderTarget
+      ? { lat: riderTarget.lat, lng: riderTarget.lng }
+      : { lat: center.lat, lng: center.lng };
+    const routePts: LatLngPoint[] =
+      osmRouteCoords.length >= 2
+        ? osmRouteCoords.map(([lat, lng]) => ({ lat, lng }))
+        : [nextAnchor, targetPt];
+    const routeIndex = buildRouteCumulativeDistances(routePts);
+
+    const initialSnap = computeAnimatedVehicleSnapshot({
+      anchorPoint: nextAnchor,
+      targetPoint: targetPt,
+      routeIndex,
+      status: trackingStatus,
+      vehicleMode,
+      cruiseEnabled: Boolean(cruiseRiderAlongRoute),
+      cruiseElapsedMs: 0,
+    });
+
+    const riderIcon = L.divIcon({
+      className: 'foodora-osm-animated-rider !bg-transparent !border-0',
+      html: buildAnimatedLeafletRiderHtml(
+        riderPoint.label,
+        vehicleMode,
+        lang,
+        initialSnap.facingRight,
+        initialSnap.tiltDeg,
+        initialSnap.bearingDeg,
+        initialSnap.isMoving
+      ),
+      iconSize: [0, 0],
+      iconAnchor: [0, 0],
+    });
+
+    if (!animatedRiderMarkerRef.current) {
+      animatedRiderMarkerRef.current = L.marker([initialSnap.lat, initialSnap.lng], {
+        icon: riderIcon,
+        zIndexOffset: 900,
+        title: riderPoint.label,
+      }).addTo(map);
+    } else {
+      animatedRiderMarkerRef.current.setIcon(riderIcon);
+    }
+
+    let rafId = 0;
+    let lastPanMs = 0;
+    let lastEmitMs = 0;
+
+    const tick = (now: number) => {
+      const marker = animatedRiderMarkerRef.current;
+      if (!marker) return;
+
+      const snap = computeAnimatedVehicleSnapshot({
+        anchorPoint: nextAnchor,
+        targetPoint: targetPt,
+        routeIndex,
+        status: trackingStatus,
+        vehicleMode,
+        cruiseEnabled: Boolean(cruiseRiderAlongRoute),
+        cruiseElapsedMs: now - animatedRiderCruiseStartRef.current,
+        gpsTweenFrom: animatedRiderTweenFromRef.current,
+        gpsTweenElapsedMs: animatedRiderTweenFromRef.current
+          ? now - animatedRiderTweenStartRef.current
+          : 0,
+      });
+
+      animatedRiderPosRef.current = { lat: snap.lat, lng: snap.lng };
+      const nextBearing =
+        animatedRiderBearingRef.current === null
+          ? snap.bearingDeg
+          : smoothBearingDegrees(animatedRiderBearingRef.current, snap.bearingDeg, 0.24);
+      animatedRiderBearingRef.current = nextBearing;
+      const dirMeta = getCompassDirectionMeta(nextBearing);
+
+      marker.setLatLng([snap.lat, snap.lng]);
+
+      const el = marker.getElement();
+      if (el) {
+        const rootNode = el.querySelector<HTMLElement>('[data-testid="map-rider-vehicle-marker"]');
+        if (rootNode) {
+          rootNode.dataset.lat = snap.lat.toFixed(5);
+          rootNode.dataset.lng = snap.lng.toFixed(5);
+          rootNode.dataset.moving = snap.isMoving ? 'true' : 'false';
+          rootNode.dataset.bearing = String(dirMeta.bearingDeg);
+          rootNode.dataset.direction = dirMeta.code;
+        }
+        const headingNode = el.querySelector<HTMLElement>('[data-vehicle-heading="1"]');
+        if (headingNode) {
+          headingNode.style.transform = `rotate(${nextBearing.toFixed(1)}deg)`;
+        }
+        const orientNode = el.querySelector<HTMLElement>('[data-vehicle-orient="1"]');
+        if (orientNode) {
+          orientNode.style.transform = `scaleX(${snap.facingRight ? 1 : -1}) rotate(${snap.tiltDeg}deg)`;
+        }
+        const dotNode = el.querySelector<HTMLElement>('[data-vehicle-dot="1"]');
+        if (dotNode) {
+          dotNode.style.backgroundColor = snap.isMoving ? '#34D399' : '#FBBF24';
+        }
+        const statusNode = el.querySelector<HTMLElement>('[data-vehicle-status="1"]');
+        if (statusNode) {
+          statusNode.textContent = snap.isMoving
+            ? lang === 'bn'
+              ? `· চলছে ${dirMeta.arrow}`
+              : `· Moving ${dirMeta.arrow}`
+            : lang === 'bn'
+            ? `· প্রস্তুত ${dirMeta.arrow}`
+            : `· Ready ${dirMeta.arrow}`;
+          statusNode.style.color = snap.isMoving ? '#6EE7B7' : '#FDE68A';
+        }
+      }
+
+      if (followRider && now - lastPanMs > 650) {
+        lastPanMs = now;
+        map.panTo([snap.lat, snap.lng], { animate: true, duration: 0.45 });
+      }
+
+      if (now - lastEmitMs > 450) {
+        lastEmitMs = now;
+        onVehicleProgressRef.current?.({
+          progress01: snap.progress01,
+          isMoving: snap.isMoving,
+          speedKmh: snap.speedKmh,
+          bearingDeg: nextBearing,
+        });
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [
+    animateRiderVehicle,
+    cruiseRiderAlongRoute,
+    riderPoint?.lat,
+    riderPoint?.lng,
+    riderPoint?.label,
+    riderTarget?.lat,
+    riderTarget?.lng,
+    center.lat,
+    center.lng,
+    osmRouteCoords,
+    trackingStatus,
+    vehicleMode,
+    followRider,
+    lang,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (animatedRiderMarkerRef.current) {
+        animatedRiderMarkerRef.current.remove();
+        animatedRiderMarkerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleFitTrackingRoute = () => {
+    setFollowRider(false);
+    const map = mapRef.current;
+    if (!map) return;
+    const pts: Array<[number, number]> = [[center.lat, center.lng]];
+    if (secondaryPoint) pts.push([secondaryPoint.lat, secondaryPoint.lng]);
+    if (animatedRiderPosRef.current) {
+      pts.push([animatedRiderPosRef.current.lat, animatedRiderPosRef.current.lng]);
+    } else if (riderPoint) {
+      pts.push([riderPoint.lat, riderPoint.lng]);
+    }
+    if (pts.length > 1) {
+      map.fitBounds(L.latLngBounds(pts), { padding: [42, 42], maxZoom: 15 });
+    }
+  };
 
   const pinButtons = allInsideDhaka
     ? DHAKA_AREAS.slice(0, 6)
@@ -2691,6 +3347,40 @@ function FallbackDhakaMap({
       className={`relative w-full overflow-hidden rounded-xl border border-neutral-200 bg-[#EEF2F6] ${heightClass || 'h-[260px]'}`}
     >
       <div ref={containerRef} className="w-full h-full z-0" />
+
+      {animateRiderVehicle && riderPoint && (
+        <div className="absolute top-2 left-12 z-[425] flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="map-follow-rider-btn"
+            aria-pressed={followRider}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              setFollowRider((prev) => !prev);
+            }}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-md transition-colors ${
+              followRider
+                ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                : 'bg-white/95 text-[#2E3138] border-neutral-200 hover:border-[#E21B70]'
+            }`}
+          >
+            <Crosshair className="w-3.5 h-3.5" />
+            <span>{lang === 'bn' ? 'গাড়ি ফলো করুন' : 'Follow Rider'}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="map-fit-route-btn"
+            onClick={(ev) => {
+              ev.stopPropagation();
+              handleFitTrackingRoute();
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/95 text-[#2E3138] border border-neutral-200 hover:border-[#E21B70] shadow-md transition-colors"
+          >
+            <Maximize2 className="w-3 h-3" />
+            <span>{lang === 'bn' ? 'পুরো রুট' : 'Fit Route'}</span>
+          </button>
+        </div>
+      )}
 
       <span className="pointer-events-none absolute top-2 right-2 z-[400] px-2 py-0.5 rounded-md bg-white/95 border border-emerald-200 text-[10px] font-bold text-emerald-700 shadow-xs">
         🌍 OpenStreetMap · Free
@@ -3082,6 +3772,9 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
         riderPoint={props.riderPoint}
         riderTarget={props.riderTarget}
         vehicleMode={selectedVehicleMode}
+        animateRiderVehicle={props.animateRiderVehicle}
+        cruiseRiderAlongRoute={props.cruiseRiderAlongRoute}
+        onVehicleProgressChange={props.onVehicleProgressChange}
         liveDistanceKm={props.liveDistanceKm}
         liveEtaMinutes={props.liveEtaMinutes}
         trackingStatus={props.trackingStatus}
@@ -3131,6 +3824,9 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
             riderPoint={props.riderPoint}
             riderTarget={props.riderTarget}
             vehicleMode={selectedVehicleMode}
+            animateRiderVehicle={props.animateRiderVehicle}
+            cruiseRiderAlongRoute={props.cruiseRiderAlongRoute}
+            onVehicleProgressChange={props.onVehicleProgressChange}
             liveDistanceKm={props.liveDistanceKm}
             liveEtaMinutes={props.liveEtaMinutes}
             trackingStatus={props.trackingStatus}

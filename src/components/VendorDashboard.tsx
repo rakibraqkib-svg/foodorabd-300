@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   BarChart3,
+  Barcode,
   Bell,
   Briefcase,
   Check,
@@ -81,6 +82,8 @@ import {
 } from '../lib/marketplace-logic';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
+import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
+import { buildOrderBarcodeEntries } from '../lib/barcode';
 import type {
   AppUser,
   Coupon,
@@ -188,6 +191,12 @@ export function VendorDashboard({
   const [riderSelectionByOrder, setRiderSelectionByOrder] = useState<Record<number, string>>({});
   const [dispatchingOrderId, setDispatchingOrderId] = useState<number | null>(null);
   const [busyActions, setBusyActions] = useState<Record<string, boolean>>({});
+  const [barcodeTarget, setBarcodeTarget] = useState<{
+    title: string;
+    subtitle?: string;
+    codes: BarcodeCodeOption[];
+    metaLines?: string[];
+  } | null>(null);
 
   const withBusy = useCallback(async (key: string, fn: () => Promise<void>) => {
     setBusyActions((prev) => ({ ...prev, [key]: true }));
@@ -3423,6 +3432,30 @@ export function VendorDashboard({
                                     <span>{lang === 'bn' ? 'লাইভ ট্র্যাক' : 'Track Live'}</span>
                                   </button>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBarcodeTarget({
+                                      title: lang === 'bn' ? `অর্ডার #${ord.orderNumber} বারকোড` : `Order #${ord.orderNumber} Barcode`,
+                                      subtitle: lang === 'bn' ? 'কিচেন প্যাকিং ও রাইডার হ্যান্ডওভার স্টিকার' : 'Kitchen parcel & rider handover Code 128 label',
+                                      codes: buildOrderBarcodeEntries(ord).map((entry) => ({
+                                        id: entry.id,
+                                        label: lang === 'bn' ? entry.labelBn : entry.labelEn,
+                                        value: entry.value,
+                                        caption: lang === 'bn' ? entry.captionBn : entry.captionEn,
+                                      })),
+                                      metaLines: [
+                                        `${ord.restaurantName} · ${ord.customerName}`,
+                                        `${ord.deliveryArea} · Total: ${formatBdt(ord.totalAmount, lang)}`,
+                                      ],
+                                    })
+                                  }
+                                  aria-label={`Barcode for order ${ord.orderNumber}`}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 hover:border-[#E21B70] text-xs font-semibold text-[#2E3138] bg-neutral-50"
+                                >
+                                  <Barcode className="w-3.5 h-3.5 text-[#2E3138]" />
+                                  <span>{lang === 'bn' ? 'বারকোড' : 'Barcode'}</span>
+                                </button>
                               </div>
 
                               {/* Rider Dispatch Box */}
@@ -7432,6 +7465,18 @@ export function VendorDashboard({
             </div>
           )}
         </>
+      )}
+
+      {barcodeTarget && (
+        <BarcodeModal
+          open={Boolean(barcodeTarget)}
+          onClose={() => setBarcodeTarget(null)}
+          title={barcodeTarget.title}
+          subtitle={barcodeTarget.subtitle}
+          codes={barcodeTarget.codes}
+          metaLines={barcodeTarget.metaLines}
+          lang={lang}
+        />
       )}
     </div>
   );
