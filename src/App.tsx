@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   Bell,
+  BellRing,
   Bike,
   Check,
   ChevronDown,
@@ -29,6 +30,7 @@ import {
   Star,
   Store,
   Tag,
+  Trash2,
   User,
   UserPlus,
   Volume2,
@@ -53,10 +55,17 @@ import { BANGLADESH_AREAS, CUISINE_CATEGORIES, DHAKA_DELIVERY_ZONES, localizeCou
 import {
   emitLocalRealtimeSignal,
   playOrderAlertChime,
+  triggerBrowserPushNotification,
   useAudioUnlockPrompt,
+  useBrowserPushSetting,
   useOrderSoundSetting,
   useRealtimeEvents,
 } from './lib/realtime';
+import {
+  filterNotificationsByTab,
+  getNotificationTypeLabel,
+  type NotificationFilterTab,
+} from './lib/notifications-logic';
 import {
   buildDhakaZoneMapOverlays,
   buildMessengerUrl,
@@ -316,7 +325,14 @@ function MarketplaceApp() {
   const knownNotifIdsRef = useRef<Set<number>>(new Set());
   const hasHydratedNotifsRef = useRef<boolean>(false);
   const { needsUnlock: audioNeedsUnlock, unlockAudio } = useAudioUnlockPrompt();
+  const {
+    supported: pushSupported,
+    permission: pushPermission,
+    enabled: pushEnabled,
+    togglePush,
+  } = useBrowserPushSetting();
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifTab, setNotifTab] = useState<NotificationFilterTab>('all');
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot'>('login');
@@ -935,19 +951,24 @@ function MarketplaceApp() {
       setFavoriteIds(safeFavs.map((f) => f.restaurantId));
 
       if (hasHydratedNotifsRef.current) {
-        const freshOrderNotif = safeNotifs.find(
-          (n) => !n.isRead && !knownNotifIdsRef.current.has(n.id) && n.type === 'order'
+        const freshNotif = safeNotifs.find(
+          (n) => !n.isRead && !knownNotifIdsRef.current.has(n.id)
         );
-        if (freshOrderNotif) {
-          const isNewOrder = freshOrderNotif.title.toLowerCase().includes('new order');
+        if (freshNotif) {
+          const isNewOrder = freshNotif.title.toLowerCase().includes('new order');
           const dKey =
-            isNewOrder && freshOrderNotif.relatedOrderId
-              ? `order_created_${freshOrderNotif.relatedOrderId}`
-              : `notif_${freshOrderNotif.id}`;
+            isNewOrder && freshNotif.relatedOrderId
+              ? `order_created_${freshNotif.relatedOrderId}`
+              : `notif_${freshNotif.id}`;
           void playOrderAlertChime(isNewOrder ? 'new_order' : 'status_update', {
             dedupKey: dKey,
           });
-          showToast(freshOrderNotif.title);
+          triggerBrowserPushNotification({
+            title: freshNotif.title,
+            body: freshNotif.message,
+            tag: dKey,
+          });
+          showToast(freshNotif.title);
         }
       }
       knownNotifIdsRef.current = new Set(safeNotifs.map((n) => n.id));
@@ -1000,14 +1021,19 @@ function MarketplaceApp() {
           user?.role === 'admin' ||
           user?.role === 'super_admin'
         ) {
+          const newOrderMsg =
+            lang === 'bn'
+              ? `নতুন অর্ডার এসেছে: ${String(ev.payload.orderNumber || '')}`
+              : `New order arrived: ${String(ev.payload.orderNumber || '')}`;
           void playOrderAlertChime('new_order', {
             dedupKey: `order_created_${String(ev.payload.orderId || ev.payload.orderNumber || '')}`,
           });
-          showToast(
-            lang === 'bn'
-              ? `নতুন অর্ডার এসেছে: ${String(ev.payload.orderNumber || '')}`
-              : `New order arrived: ${String(ev.payload.orderNumber || '')}`
-          );
+          triggerBrowserPushNotification({
+            title: newOrderMsg,
+            body: String(ev.payload.restaurantName || 'Foodron BD'),
+            tag: `order_created_${String(ev.payload.orderId || ev.payload.orderNumber || '')}`,
+          });
+          showToast(newOrderMsg);
         }
         void loadUserSignals();
         void refreshPublicBanner();
@@ -1018,14 +1044,19 @@ function MarketplaceApp() {
           (lastTrackedOrder?.orderId && lastTrackedOrder.orderId === Number(ev.payload.orderId)) ||
           (user?.uid && ev.payload.customerUid === user.uid);
         if (ordNum && st && isMyTrackedOrder) {
+          const statusMsg =
+            lang === 'bn'
+              ? `অর্ডার ${ordNum} আপডেট: ${st}`
+              : `Order ${ordNum} updated: ${st}`;
           void playOrderAlertChime('status_update', {
             dedupKey: `order_status_${String(ev.payload.orderId || '')}_${String(ev.payload.status || '')}`,
           });
-          showToast(
-            lang === 'bn'
-              ? `অর্ডার ${ordNum} আপডেট: ${st}`
-              : `Order ${ordNum} updated: ${st}`
-          );
+          triggerBrowserPushNotification({
+            title: statusMsg,
+            body: String(ev.payload.restaurantName || 'Foodron BD'),
+            tag: `order_status_${String(ev.payload.orderId || '')}_${String(ev.payload.status || '')}`,
+          });
+          showToast(statusMsg);
         }
         if (ev.payload.status === 'delivered' && lastTrackedOrder?.orderId === Number(ev.payload.orderId)) {
           setLastTrackedOrder(null);
@@ -1035,12 +1066,19 @@ function MarketplaceApp() {
       } else if (ev.type === 'notification:created') {
         if (ev.payload.title) {
           const titleStr = String(ev.payload.title);
+          const bodyStr = String(ev.payload.message || '');
           const isNewOrder = titleStr.toLowerCase().includes('new order');
+          const dKey =
+            isNewOrder && ev.payload.relatedOrderId
+              ? `order_created_${String(ev.payload.relatedOrderId)}`
+              : `notif_rt_${titleStr}`;
           void playOrderAlertChime(isNewOrder ? 'new_order' : 'status_update', {
-            dedupKey:
-              isNewOrder && ev.payload.relatedOrderId
-                ? `order_created_${String(ev.payload.relatedOrderId)}`
-                : `notif_rt_${titleStr}`,
+            dedupKey: dKey,
+          });
+          triggerBrowserPushNotification({
+            title: titleStr,
+            body: bodyStr,
+            tag: dKey,
           });
           showToast(titleStr);
         }
@@ -1636,6 +1674,11 @@ function MarketplaceApp() {
 
   const totalCartItems = cartItems.reduce((s, i) => s + i.quantity, 0);
   const unreadNotifs = notifications.filter((n) => !n.isRead).length;
+  const readNotifsCount = notifications.length - unreadNotifs;
+  const filteredNotifications = useMemo(
+    () => filterNotificationsByTab(notifications, notifTab),
+    [notifications, notifTab]
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#2E3138]">
@@ -2026,7 +2069,7 @@ function MarketplaceApp() {
             </div>
 
             {/* Notifications (Click-outside closes + Clickable navigation links) */}
-            <div ref={notifContainerRef} className="relative">
+            <div ref={notifContainerRef} className="sm:relative">
               <button
                 type="button"
                 aria-label="Notifications"
@@ -2054,28 +2097,154 @@ function MarketplaceApp() {
                   role="region"
                   aria-label="Notifications menu"
                   data-testid="notifications-popover"
-                  className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl border border-neutral-200 shadow-2xl p-3 z-50"
+                  className="absolute inset-x-3 top-full mt-2 sm:inset-x-auto sm:right-0 sm:w-[400px] bg-white rounded-2xl border border-neutral-200 shadow-2xl p-3 z-50 space-y-2"
                 >
-                  <div className="flex items-center justify-between pb-2.5 border-b border-neutral-100">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-neutral-100">
                     <span className="text-xs font-bold text-[#2E3138] flex items-center gap-1.5">
                       <Bell className="w-3.5 h-3.5 text-[#E21B70]" />
                       <span>{lang === 'bn' ? 'বিজ্ঞপ্তি ও আপডেট' : 'Notifications & Updates'}</span>
                     </span>
-                    {unreadNotifs > 0 && (
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={async () => {
-                          await apiFetch('/api/notifications/read-all', { method: 'POST' });
-                          setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-                        }}
-                        className="text-[11px] font-semibold text-[#E21B70] hover:underline"
+                        data-testid="notif-sound-toggle"
+                        onClick={() => setOrderSoundEnabled(!orderSoundEnabled)}
+                        aria-label={orderSoundEnabled ? 'Mute alert sound' : 'Enable alert sound'}
+                        title={
+                          orderSoundEnabled
+                            ? lang === 'bn'
+                              ? 'অ্যালার্ট সাউন্ড চালু'
+                              : 'Alert sound on'
+                            : lang === 'bn'
+                            ? 'অ্যালার্ট সাউন্ড বন্ধ'
+                            : 'Alert sound muted'
+                        }
+                        className={`px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                          orderSoundEnabled
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : 'border-neutral-200 bg-neutral-50 text-neutral-500'
+                        }`}
                       >
-                        {lang === 'bn' ? 'সব পড়া হয়েছে' : 'Mark all read'}
+                        {orderSoundEnabled ? (
+                          <Volume2 className="w-3 h-3" />
+                        ) : (
+                          <VolumeX className="w-3 h-3" />
+                        )}
+                        <span>{lang === 'bn' ? 'সাউন্ড' : 'Sound'}</span>
                       </button>
-                    )}
+
+                      {pushSupported && (
+                        <button
+                          type="button"
+                          data-testid="notif-push-toggle"
+                          onClick={async () => {
+                            const ok = await togglePush();
+                            if (!ok && window.Notification?.permission === 'denied') {
+                              showToast(
+                                lang === 'bn'
+                                  ? 'ব্রাউজার সেটিংস থেকে Notification পারমিশন Allow করুন'
+                                  : 'Please allow browser notifications in site settings'
+                              );
+                            } else if (ok) {
+                              showToast(
+                                lang === 'bn'
+                                  ? 'ডেস্কটপ পুশ নোটিফিকেশন চালু হয়েছে'
+                                  : 'Desktop push alerts enabled'
+                              );
+                            }
+                          }}
+                          aria-pressed={pushEnabled}
+                          title={
+                            pushPermission === 'denied'
+                              ? 'Blocked in browser settings'
+                              : pushEnabled
+                              ? 'Desktop push enabled'
+                              : 'Enable desktop push notifications'
+                          }
+                          className={`px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                            pushEnabled
+                              ? 'border-[#E21B70]/40 bg-[#FFF0F6] text-[#E21B70]'
+                              : 'border-neutral-200 bg-white text-neutral-600 hover:border-[#E21B70]'
+                          }`}
+                        >
+                          <BellRing className="w-3 h-3" />
+                          <span>{lang === 'bn' ? 'পুশ' : 'Push'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="max-h-72 overflow-y-auto divide-y divide-neutral-100 py-1">
+                  {/* Segmented Filter Tabs + Bulk Actions */}
+                  {user && notifications.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1 p-1 bg-neutral-100 rounded-xl border border-neutral-200/70">
+                        {(
+                          [
+                            { id: 'all' as const, en: `All (${notifications.length})`, bn: `সব (${notifications.length})` },
+                            { id: 'unread' as const, en: `Unread (${unreadNotifs})`, bn: `অপঠিত (${unreadNotifs})` },
+                            { id: 'order' as const, en: 'Orders', bn: 'অর্ডার' },
+                            { id: 'system' as const, en: 'Alerts', bn: 'সিস্টেম' },
+                          ] as const
+                        ).map((tabItem) => (
+                          <button
+                            key={tabItem.id}
+                            type="button"
+                            data-testid={`notif-filter-${tabItem.id}`}
+                            onClick={() => setNotifTab(tabItem.id)}
+                            className={`flex-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                              notifTab === tabItem.id
+                                ? 'bg-white text-[#2E3138] shadow-xs'
+                                : 'text-neutral-600 hover:text-[#2E3138]'
+                            }`}
+                          >
+                            {lang === 'bn' ? tabItem.bn : tabItem.en}
+                          </button>
+                        ))}
+                      </div>
+
+                      {(unreadNotifs > 0 || readNotifsCount > 0) && (
+                        <div className="flex items-center justify-between px-0.5 text-[11px]">
+                          {unreadNotifs > 0 ? (
+                            <button
+                              type="button"
+                              data-testid="notif-mark-all-read"
+                              onClick={async () => {
+                                setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+                                await apiFetch('/api/notifications/read-all', { method: 'POST' }).catch(
+                                  () => {}
+                                );
+                              }}
+                              className="font-semibold text-[#E21B70] hover:underline"
+                            >
+                              {lang === 'bn' ? 'সব পড়া হয়েছে' : 'Mark all read'}
+                            </button>
+                          ) : (
+                            <span className="text-neutral-400">
+                              {lang === 'bn' ? 'সব বিজ্ঞপ্তি পড়া হয়েছে' : 'All caught up'}
+                            </span>
+                          )}
+
+                          {readNotifsCount > 0 && (
+                            <button
+                              type="button"
+                              data-testid="notif-clear-read"
+                              onClick={async () => {
+                                setNotifications((prev) => prev.filter((n) => !n.isRead));
+                                await apiFetch('/api/notifications/clear-read', {
+                                  method: 'DELETE',
+                                }).catch(() => {});
+                              }}
+                              className="font-semibold text-neutral-500 hover:text-red-600 transition-colors"
+                            >
+                              {lang === 'bn' ? 'পড়া মুছুন' : 'Clear read'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="max-h-72 overflow-y-auto divide-y divide-neutral-100">
                     {!user ? (
                       <button
                         type="button"
@@ -2094,66 +2263,106 @@ function MarketplaceApp() {
                           <ExternalLink className="w-3 h-3" />
                         </p>
                       </button>
-                    ) : notifications.length === 0 ? (
+                    ) : filteredNotifications.length === 0 ? (
                       <button
                         type="button"
                         onClick={() => {
+                          if (notifications.length > 0 && notifTab !== 'all') {
+                            setNotifTab('all');
+                            return;
+                          }
                           setNotifOpen(false);
                           setView({ type: 'customer' });
                         }}
                         className="w-full text-center py-6 px-3 rounded-xl hover:bg-[#FFF0F6]/60 transition-colors space-y-1.5"
                       >
                         <p className="text-xs text-neutral-500">
-                          {lang === 'bn' ? 'কোনো নতুন বিজ্ঞপ্তি নেই' : 'No new notifications right now'}
+                          {notifications.length > 0 && notifTab !== 'all'
+                            ? lang === 'bn'
+                              ? 'এই ক্যাটাগরিতে কোনো বিজ্ঞপ্তি নেই'
+                              : 'No notifications in this filter'
+                            : lang === 'bn'
+                            ? 'কোনো নতুন বিজ্ঞপ্তি নেই'
+                            : 'No new notifications right now'}
                         </p>
                         <p className="text-[11px] font-semibold text-[#E21B70] inline-flex items-center gap-1">
-                          <span>{lang === 'bn' ? 'আমার অর্ডার দেখুন →' : 'View My Orders & Activity →'}</span>
+                          <span>
+                            {notifications.length > 0 && notifTab !== 'all'
+                              ? lang === 'bn'
+                                ? 'সব বিজ্ঞপ্তি দেখুন →'
+                                : 'Show All Notifications →'
+                              : lang === 'bn'
+                              ? 'আমার অর্ডার দেখুন →'
+                              : 'View My Orders & Activity →'}
+                          </span>
                         </p>
                       </button>
                     ) : (
-                      notifications.map((n) => (
-                        <button
+                      filteredNotifications.map((n) => (
+                        <div
                           key={n.id}
-                          type="button"
-                          onClick={() => handleNotificationClick(n)}
-                          className={`w-full text-left px-2.5 py-2.5 rounded-xl hover:bg-[#FFF0F6]/80 transition-colors flex items-start gap-2.5 group ${
+                          className={`px-2 py-2 rounded-xl hover:bg-[#FFF0F6]/70 transition-colors flex items-start gap-2 group ${
                             n.isRead ? 'opacity-80' : 'bg-[#FFF9FB]'
                           }`}
                         >
-                          <span
-                            className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
-                              n.isRead ? 'bg-neutral-300' : 'bg-[#E21B70]'
-                            }`}
-                          />
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <p className="text-xs font-bold text-[#2E3138] group-hover:text-[#E21B70] transition-colors">
-                              {n.title}
-                            </p>
-                            <p className="text-[11px] text-neutral-600 leading-relaxed">{n.message}</p>
-                            <div className="flex items-center justify-between gap-2 pt-0.5">
-                              <span className="text-[10px] text-neutral-400 tabular-nums">
-                                {new Date(n.createdAt).toLocaleString([], {
-                                  month: 'short',
-                                  day: 'numeric',
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
-                              </span>
-                              <span className="text-[11px] font-bold text-[#E21B70] inline-flex items-center gap-1 group-hover:underline">
-                                <span>
-                                  {n.relatedOrderId
-                                    ? lang === 'bn'
-                                      ? 'অর্ডার ট্র্যাক করুন'
-                                      : 'Track Order'
-                                    : lang === 'bn'
-                                    ? 'পোর্টাল খুলুন'
-                                    : 'Open Details'}
+                          <button
+                            type="button"
+                            onClick={() => handleNotificationClick(n)}
+                            className="flex-1 min-w-0 text-left flex items-start gap-2.5"
+                          >
+                            <span
+                              className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
+                                n.isRead ? 'bg-neutral-300' : 'bg-[#E21B70]'
+                              }`}
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="text-xs font-bold text-[#2E3138] group-hover:text-[#E21B70] transition-colors">
+                                {n.title}
+                              </p>
+                              <p className="text-[11px] text-neutral-600 leading-relaxed">
+                                {n.message}
+                              </p>
+                              <div className="flex items-center justify-between gap-2 pt-0.5">
+                                <span className="text-[10px] text-neutral-400 tabular-nums">
+                                  {getNotificationTypeLabel(n.type, lang)} ·{' '}
+                                  {new Date(n.createdAt).toLocaleString([], {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
                                 </span>
-                                <ExternalLink className="w-3 h-3" />
-                              </span>
+                                <span className="text-[11px] font-bold text-[#E21B70] inline-flex items-center gap-1 group-hover:underline">
+                                  <span>
+                                    {n.relatedOrderId
+                                      ? lang === 'bn'
+                                        ? 'অর্ডার ট্র্যাক'
+                                        : 'Track Order'
+                                      : lang === 'bn'
+                                      ? 'পোর্টাল খুলুন'
+                                      : 'Open Details'}
+                                  </span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </span>
+                              </div>
                             </div>
-                          </div>
-                        </button>
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid={`notif-delete-${n.id}`}
+                            aria-label={`Delete notification: ${n.title}`}
+                            onClick={async () => {
+                              setNotifications((prev) => prev.filter((item) => item.id !== n.id));
+                              await apiFetch(`/api/notifications/${n.id}`, {
+                                method: 'DELETE',
+                              }).catch(() => {});
+                            }}
+                            className="p-1 rounded-lg text-neutral-300 hover:text-red-600 hover:bg-white transition-colors shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       ))
                     )}
                   </div>
@@ -3725,10 +3934,32 @@ function MarketplaceApp() {
 
             <div className="space-y-1.5">
               <p className="font-bold text-[#2E3138] text-sm">
-                {lang === 'bn' ? 'সারাদেশে ডেলিভারি জোন' : 'All Bangladesh Delivery Zones'}
+                {lang === 'bn' ? 'অফিসিয়াল লোগো ফাইল' : 'Official Brand Logo'}
               </p>
-              <p>Dhaka, Chattogram, Sylhet, Rajshahi, Khulna</p>
-              <p>Barishal, Rangpur, Mymensingh &amp; All 64 Districts</p>
+              <a
+                href="/foodron-brand-emblem.svg"
+                download="foodron-bd-logo.svg"
+                className="block text-xs text-neutral-600 hover:text-[#E21B70] transition-colors"
+              >
+                {lang === 'bn' ? '⬇️ ভেক্টর লোগো (SVG ডাউনলোড)' : '⬇️ Vector Logo (SVG Download)'}
+              </a>
+              <a
+                href="/src/assets/images/foodron_own_fd_crest_1796800110217.jpg"
+                download="foodron-bd-crest.jpg"
+                className="block text-xs text-neutral-600 hover:text-[#E21B70] transition-colors"
+              >
+                {lang === 'bn' ? '⬇️ হাই-রেস লোগো (JPG ডাউনলোড)' : '⬇️ High-Res Logo (JPG Download)'}
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setView({ type: 'admin' });
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="block text-xs font-semibold text-[#E21B70] hover:underline pt-1 text-left cursor-pointer"
+              >
+                {lang === 'bn' ? '⚙️ অ্যাডমিন প্যানেল (ব্র্যান্ডিং)' : '⚙️ Admin Panel Branding'}
+              </button>
             </div>
 
             <div className="space-y-1.5">

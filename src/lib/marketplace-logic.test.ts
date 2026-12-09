@@ -1425,6 +1425,7 @@ test('validateRiderJobPayload validates restaurant job inputs and supports rider
     title: '  Evening Delivery Rider  ',
     zone: 'Gulshan 2',
     vacancies: 3,
+    description: 'Shift benefits: '.repeat(50),
   });
   assert.equal(valid.valid, true);
   if (valid.valid) {
@@ -1432,6 +1433,7 @@ test('validateRiderJobPayload validates restaurant job inputs and supports rider
     assert.equal(valid.data.title, 'Evening Delivery Rider');
     assert.equal(valid.data.titleBn, 'Evening Delivery Rider');
     assert.equal(valid.data.vacancies, 3);
+    assert.ok(valid.data.description.length > 600);
   }
 
   assert.equal(canTransitionOrderStatus('confirmed', 'rider_assigned'), true);

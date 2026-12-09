@@ -6,6 +6,11 @@ import {
   shouldPlayDedupedOrderChime,
 } from './marketplace-logic';
 
+import {
+  BROWSER_PUSH_STORAGE_KEY,
+  parseBrowserPushPreference,
+} from './notifications-logic';
+
 export interface ClientRealtimeMessage {
   type:
     | 'connected'
@@ -19,9 +24,106 @@ export interface ClientRealtimeMessage {
 }
 
 const ORDER_SOUND_CHANGED_EVENT = 'foodora:order-sound-changed';
+const BROWSER_PUSH_CHANGED_EVENT = 'foodora:browser-push-changed';
 const AUDIO_UNLOCK_STATE_EVENT = 'foodora:audio-unlock-state';
 const LOCAL_REALTIME_CHANNEL = 'foodora_bd_realtime_v1';
 const LOCAL_REALTIME_STORAGE_KEY = 'foodora_bd_realtime_ping_v1';
+
+export function isBrowserPushSupported(): boolean {
+  return typeof window !== 'undefined' && typeof window.Notification !== 'undefined';
+}
+
+export function isBrowserPushEnabled(): boolean {
+  if (!isBrowserPushSupported()) return false;
+  try {
+    return (
+      window.Notification.permission === 'granted' &&
+      parseBrowserPushPreference(window.localStorage.getItem(BROWSER_PUSH_STORAGE_KEY))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function useBrowserPushSetting(): {
+  supported: boolean;
+  permission: NotificationPermission | 'unsupported';
+  enabled: boolean;
+  togglePush: () => Promise<boolean>;
+} {
+  const supported = isBrowserPushSupported();
+  const [enabled, setEnabled] = useState<boolean>(() => isBrowserPushEnabled());
+  const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    supported ? window.Notification.permission : 'unsupported'
+  );
+
+  useEffect(() => {
+    if (!supported) return;
+    const sync = () => {
+      setPermission(window.Notification.permission);
+      setEnabled(isBrowserPushEnabled());
+    };
+    window.addEventListener(BROWSER_PUSH_CHANGED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(BROWSER_PUSH_CHANGED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, [supported]);
+
+  const togglePush = useCallback(async () => {
+    if (!supported) return false;
+    try {
+      if (enabled) {
+        window.localStorage.setItem(BROWSER_PUSH_STORAGE_KEY, 'false');
+        setEnabled(false);
+        window.dispatchEvent(new CustomEvent(BROWSER_PUSH_CHANGED_EVENT));
+        return false;
+      }
+      const nextPerm =
+        window.Notification.permission === 'granted'
+          ? 'granted'
+          : await window.Notification.requestPermission();
+      setPermission(nextPerm);
+      const ok = nextPerm === 'granted';
+      window.localStorage.setItem(BROWSER_PUSH_STORAGE_KEY, ok ? 'true' : 'false');
+      setEnabled(ok);
+      window.dispatchEvent(new CustomEvent(BROWSER_PUSH_CHANGED_EVENT));
+      if (ok) {
+        new window.Notification('Foodron BD Alerts Enabled', {
+          body: 'You will now receive live order, rider & store alerts.',
+          icon: '/foodron-brand-emblem.svg',
+        });
+      }
+      return ok;
+    } catch {
+      return false;
+    }
+  }, [enabled, supported]);
+
+  return { supported, permission, enabled, togglePush };
+}
+
+export function triggerBrowserPushNotification(opts: {
+  title: string;
+  body?: string;
+  tag?: string;
+}): void {
+  if (!isBrowserPushEnabled()) return;
+  try {
+    const n = new window.Notification(opts.title, {
+      body: opts.body || '',
+      icon: '/foodron-brand-emblem.svg',
+      tag: opts.tag,
+    });
+    n.onclick = () => {
+      window.focus();
+      n.close();
+    };
+  } catch {
+    // ignore browser notification errors
+  }
+}
 
 export function isOrderSoundEnabled(): boolean {
   if (typeof window === 'undefined') return true;

@@ -40,6 +40,7 @@ import {
 import { ensureSchemaTables } from './src/db/ensure-schema.ts';
 import { ensureDatabaseSeeded, IMG_BANGLA } from './src/db/seed.ts';
 import {
+  buildNotificationRecipientFilter,
   ensureDefaultAiProviders,
   ensureDefaultPaymentGateways,
   getActiveCoupons,
@@ -57,6 +58,11 @@ import {
   getVendorWorkspace,
   toggleCustomerFavorite,
 } from './src/db/queries.ts';
+import {
+  buildPayoutNotificationForOwner,
+  buildRestaurantStatusNotification,
+  buildReviewNotificationForOwner,
+} from './src/lib/notifications-logic.ts';
 import {
   type AuthRequest,
   getOrCreateUser,
@@ -3546,13 +3552,39 @@ app.post('/api/reviews', requireAuth, async (req: AuthRequest, res) => {
     const avg =
       allReviews.reduce((s, r) => s + r.rating, 0) / Math.max(1, allReviews.length);
 
-    await db
+    const updatedRestRows = await db
       .update(restaurants)
       .set({
         rating: avg.toFixed(1),
         reviewCount: sql`${restaurants.reviewCount} + 1`,
       })
-      .where(eq(restaurants.id, parsed.data.restaurantId));
+      .where(eq(restaurants.id, parsed.data.restaurantId))
+      .returning({ ownerUid: restaurants.ownerUid, name: restaurants.name });
+
+    if (updatedRestRows[0]?.ownerUid) {
+      const reviewNotif = buildReviewNotificationForOwner({
+        restaurantName: updatedRestRows[0].name,
+        customerName: req.user!.fullName,
+        rating: parsed.data.rating,
+        comment: parsed.data.comment,
+      });
+      await db.insert(notifications).values({
+        recipientUid: updatedRestRows[0].ownerUid,
+        roleTarget: 'restaurant_owner',
+        title: reviewNotif.title,
+        message: reviewNotif.message,
+        type: 'system',
+        relatedOrderId: parsed.data.orderId ?? null,
+      });
+      broadcastNotificationEvent({
+        recipientUid: updatedRestRows[0].ownerUid,
+        roleTarget: 'restaurant_owner',
+        title: reviewNotif.title,
+        message: reviewNotif.message,
+        type: 'system',
+        relatedOrderId: parsed.data.orderId ?? null,
+      });
+    }
 
     res.status(201).json({ review: inserted[0] });
   } catch (error: any) {
@@ -3878,8 +3910,8 @@ app.post(
       category: z.string().min(2),
       name: z.string().min(2),
       nameBn: z.string().min(2),
-      description: z.string().default(''),
-      imageUrl: z.string().default(IMG_BANGLA),
+      description: z.string().max(4000).default(''),
+      imageUrl: z.string().max(900000).default(IMG_BANGLA),
       price: z.number().int().positive(),
       discountPrice: z.number().int().positive().nullable().optional(),
       isPopular: z.boolean().default(false),
@@ -3944,8 +3976,8 @@ app.patch(
       category: z.string().trim().min(1).max(60).optional(),
       name: z.string().trim().min(1).max(120).optional(),
       nameBn: z.string().trim().min(1).max(120).optional(),
-      description: z.string().max(600).optional(),
-      imageUrl: z.string().max(600).optional(),
+      description: z.string().max(4000, 'Description must be 4000 characters or fewer.').optional(),
+      imageUrl: z.string().max(900000, 'Image URL or uploaded image data is too large.').optional(),
       inStock: z.boolean().optional(),
       isAvailable: z.boolean().optional(),
       isPopular: z.boolean().optional(),
@@ -3961,7 +3993,11 @@ app.patch(
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid menu item update' });
+      const issue = parsed.error.issues[0];
+      const fieldPrefix = issue?.path?.length ? `${issue.path.join('.')}: ` : '';
+      return res.status(400).json({
+        error: `${fieldPrefix}${issue?.message || 'Invalid menu item update'}`,
+      });
     }
 
     try {
@@ -5996,7 +6032,7 @@ app.patch(
       salaryRange: z.string().trim().min(2).max(80).optional(),
       shiftHours: z.string().trim().min(2).max(80).optional(),
       vacancies: z.number().int().min(1).max(100).optional(),
-      description: z.string().max(600).optional(),
+      description: z.string().max(2000).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid job update' });
@@ -6468,6 +6504,23 @@ app.post(
           status: 'pending',
         })
         .returning();
+
+      const payoutReqTitle = `Payout Request · ৳${parsed.data.amount.toLocaleString('en-US')}`;
+      const payoutReqMsg = `${rest.name} requested ৳${parsed.data.amount.toLocaleString('en-US')} payout via ${rest.payoutMethod.toUpperCase()}.`;
+      await db.insert(notifications).values({
+        recipientUid: 'demo-admin-uid',
+        roleTarget: 'super_admin',
+        title: payoutReqTitle,
+        message: payoutReqMsg,
+        type: 'system',
+      });
+      broadcastNotificationEvent({
+        recipientUid: 'role-super_admin',
+        roleTarget: 'super_admin',
+        title: payoutReqTitle,
+        message: payoutReqMsg,
+        type: 'system',
+      });
 
       res.status(201).json({ payout: inserted[0] });
     } catch (error: any) {
@@ -7631,7 +7684,7 @@ app.post(
             phone: z.string().min(6).max(40),
             deliveryFee: z.number().int().min(0).max(500).optional().default(49),
             minOrder: z.number().int().min(0).max(10000).optional().default(180),
-            coverUrl: z.string().max(400).optional(),
+            coverUrl: z.string().max(900000).optional(),
           })
         )
         .max(40)
@@ -7910,6 +7963,30 @@ app.patch(
         targetId: String(id),
         details: JSON.stringify(parsed.data),
       });
+
+      const statusAlert = parsed.data.status
+        ? buildRestaurantStatusNotification({
+            restaurantName: updated[0].name,
+            nextStatus: parsed.data.status,
+            previousStatus: current.status,
+          })
+        : null;
+      if (statusAlert && updated[0].ownerUid) {
+        await db.insert(notifications).values({
+          recipientUid: updated[0].ownerUid,
+          roleTarget: 'restaurant_owner',
+          title: statusAlert.title,
+          message: statusAlert.message,
+          type: 'system',
+        });
+        broadcastNotificationEvent({
+          recipientUid: updated[0].ownerUid,
+          roleTarget: 'restaurant_owner',
+          title: statusAlert.title,
+          message: statusAlert.message,
+          type: 'system',
+        });
+      }
 
       res.json({ restaurant: updated[0] });
     } catch (error: any) {
@@ -8806,6 +8883,35 @@ app.patch(
         details: JSON.stringify({ amount: updated[0].amount }),
       });
 
+      const ownerRows = await db
+        .select({ ownerUid: restaurants.ownerUid })
+        .from(restaurants)
+        .where(eq(restaurants.id, updated[0].restaurantId))
+        .limit(1);
+      const ownerUid = ownerRows[0]?.ownerUid;
+      if (ownerUid) {
+        const payoutNotif = buildPayoutNotificationForOwner({
+          restaurantName: updated[0].restaurantName,
+          amount: updated[0].amount,
+          status: status === 'paid' ? 'paid' : 'rejected',
+          referenceId: updated[0].referenceId || undefined,
+        });
+        await db.insert(notifications).values({
+          recipientUid: ownerUid,
+          roleTarget: 'restaurant_owner',
+          title: payoutNotif.title,
+          message: payoutNotif.message,
+          type: 'system',
+        });
+        broadcastNotificationEvent({
+          recipientUid: ownerUid,
+          roleTarget: 'restaurant_owner',
+          title: payoutNotif.title,
+          message: payoutNotif.message,
+          type: 'system',
+        });
+      }
+
       res.json({ payout: updated[0] });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -9622,7 +9728,7 @@ app.post(
 
     const schema = z.object({
       title: z.string().trim().min(2).max(120).optional(),
-      message: z.string().trim().min(2).max(600),
+      message: z.string().trim().min(2).max(1500),
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -9683,7 +9789,7 @@ app.patch(
     const schema = z.object({
       rating: z.number().int().min(1).max(5).optional(),
       foodRating: z.number().int().min(1).max(5).optional(),
-      comment: z.string().max(600).optional(),
+      comment: z.string().max(1500).optional(),
       customerName: z.string().trim().min(1).max(120).optional(),
     });
     const parsed = schema.safeParse(req.body || {});
@@ -10685,35 +10791,41 @@ app.get('/api/notifications', requireAuth, async (req: AuthRequest, res) => {
 });
 
 app.post('/api/notifications/read-all', requireAuth, async (req: AuthRequest, res) => {
-  await db
-    .update(notifications)
-    .set({ isRead: true })
-    .where(
-      or(
-        eq(notifications.recipientUid, req.user!.uid),
-        eq(notifications.roleTarget, req.user!.role),
-        eq(notifications.roleTarget, 'all')
-      )
-    );
+  const filter = buildNotificationRecipientFilter(req.user!.uid, req.user!.role);
+  if (!filter) return res.json({ ok: true });
+  await db.update(notifications).set({ isRead: true }).where(filter);
   res.json({ ok: true });
 });
 
 app.post('/api/notifications/:id/read', requireAuth, async (req: AuthRequest, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid notification ID' });
+  const filter = buildNotificationRecipientFilter(req.user!.uid, req.user!.role);
+  if (!filter) return res.json({ ok: true });
   await db
     .update(notifications)
     .set({ isRead: true })
-    .where(
-      and(
-        eq(notifications.id, id),
-        or(
-          eq(notifications.recipientUid, req.user!.uid),
-          eq(notifications.roleTarget, req.user!.role),
-          eq(notifications.roleTarget, 'all')
-        )
-      )
-    );
+    .where(and(eq(notifications.id, id), filter));
+  res.json({ ok: true });
+});
+
+app.delete('/api/notifications/clear-read', requireAuth, async (req: AuthRequest, res) => {
+  const filter = buildNotificationRecipientFilter(req.user!.uid, req.user!.role);
+  if (!filter) return res.json({ ok: true });
+  await db
+    .delete(notifications)
+    .where(and(eq(notifications.isRead, true), filter));
+  res.json({ ok: true });
+});
+
+app.delete('/api/notifications/:id', requireAuth, async (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid notification ID' });
+  const filter = buildNotificationRecipientFilter(req.user!.uid, req.user!.role);
+  if (!filter) return res.json({ ok: true });
+  await db
+    .delete(notifications)
+    .where(and(eq(notifications.id, id), filter));
   res.json({ ok: true });
 });
 

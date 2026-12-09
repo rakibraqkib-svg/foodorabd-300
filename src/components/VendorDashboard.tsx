@@ -4,6 +4,7 @@ import {
   BarChart3,
   Barcode,
   Bell,
+  BookOpen,
   Briefcase,
   Check,
   CheckCircle2,
@@ -94,7 +95,9 @@ import {
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
+import { OnboardingGuidePanel } from './OnboardingGuidePanel';
 import { buildOrderBarcodeEntries } from '../lib/barcode';
+import { getGuideStorageKey, shouldAutoShowOnboardingGuide } from '../lib/partner-guides';
 import type {
   AppUser,
   Coupon,
@@ -150,7 +153,8 @@ type VendorTab =
   | 'messages'
   | 'analytics'
   | 'earnings'
-  | 'settings';
+  | 'settings'
+  | 'guide';
 
 export function VendorDashboard({
   user,
@@ -193,6 +197,8 @@ export function VendorDashboard({
 
   const [showOnboarding, setShowOnboarding] = useState(initialOnboarding);
   const [tab, setTab] = useState<VendorTab>('orders');
+  const [justRegisteredVendor, setJustRegisteredVendor] = useState(false);
+  const [guideBannerDismissed, setGuideBannerDismissed] = useState(false);
   const [trendRange, setTrendRange] = useState<'daily' | 'monthly'>('daily');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [liveNewOrderAlert, setLiveNewOrderAlert] = useState<{
@@ -815,6 +821,8 @@ export function VendorDashboard({
       });
       setRestaurant(res.restaurant);
       setSelectedRestaurantId(res.restaurant.id);
+      setJustRegisteredVendor(true);
+      setGuideBannerDismissed(false);
       setShowOnboarding(false);
       await onRefreshUser();
       if (onMenuMutated) await onMenuMutated();
@@ -1977,6 +1985,12 @@ export function VendorDashboard({
       labelBn: 'স্টোর সেটিংস',
       labelEn: 'Store Settings',
       icon: Settings,
+    },
+    {
+      id: 'guide',
+      labelBn: 'ওনার গাইড (EN/বাংলা)',
+      labelEn: 'Owner Guide (EN/বাংলা)',
+      icon: BookOpen,
     },
   ];
 
@@ -3338,6 +3352,48 @@ export function VendorDashboard({
                   </select>
                 </div>
               )}
+
+              {/* Bilingual Owner User Guide Banner (shown on new store creation or until dismissed) */}
+              {(() => {
+                const storageKey = getGuideStorageKey('vendor', user?.uid);
+                let storedDismissed = false;
+                try {
+                  storedDismissed = localStorage.getItem(storageKey) === '1';
+                } catch {
+                  storedDismissed = false;
+                }
+                const showBanner =
+                  tab !== 'guide' &&
+                  shouldAutoShowOnboardingGuide({
+                    role: 'vendor',
+                    hasActiveAccount: Boolean(restaurant),
+                    justRegistered: justRegisteredVendor,
+                    dismissedInStorage: guideBannerDismissed || storedDismissed,
+                  });
+                if (!showBanner) return null;
+                return (
+                  <OnboardingGuidePanel
+                    role="vendor"
+                    appLang={lang}
+                    variant="banner"
+                    justCreatedAccount={justRegisteredVendor}
+                    onOpenFullGuide={() => {
+                      setTab('guide');
+                      setJustRegisteredVendor(false);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    onDismissBanner={() => {
+                      setJustRegisteredVendor(false);
+                      setGuideBannerDismissed(true);
+                      try {
+                        localStorage.setItem(storageKey, '1');
+                      } catch {
+                        // ignore storage errors
+                      }
+                    }}
+                  />
+                );
+              })()}
 
               {/* ---------------- TAB 1: ORDERS & DISPATCH ---------------- */}
               {tab === 'orders' && (
@@ -7167,6 +7223,17 @@ export function VendorDashboard({
                   </button>
                   </form>
                 </div>
+              )}
+
+              {/* ---------------- TAB 10: OWNER USER GUIDE (EN + বাংলা) ---------------- */}
+              {tab === 'guide' && (
+                <OnboardingGuidePanel
+                  role="vendor"
+                  appLang={lang}
+                  variant="full"
+                  justCreatedAccount={justRegisteredVendor}
+                  onNavigateTab={(targetTab) => setTab(targetTab as VendorTab)}
+                />
               )}
             </main>
           </div>

@@ -3825,7 +3825,7 @@ export function validateRiderJobPayload(input: {
       : 'Full-time · 11:00 AM - 11:00 PM';
   const vacanciesRaw = Number(input.vacancies ?? 1);
   const vacancies = Number.isInteger(vacanciesRaw) && vacanciesRaw >= 1 && vacanciesRaw <= 100 ? vacanciesRaw : 1;
-  const description = typeof input.description === 'string' ? input.description.trim().slice(0, 600) : '';
+  const description = typeof input.description === 'string' ? input.description.trim().slice(0, 2000) : '';
 
   return {
     valid: true,

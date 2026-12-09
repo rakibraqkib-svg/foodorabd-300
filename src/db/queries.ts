@@ -781,28 +781,33 @@ export async function getAdminWorkspace() {
   }
 }
 
+export function buildNotificationRecipientFilter(uid: string, role: string) {
+  const cleanUid = String(uid || '').trim();
+  const cleanRole = String(role || 'customer').trim();
+  if (!cleanUid) return null;
+
+  const isAdmin = cleanRole === 'admin' || cleanRole === 'super_admin';
+  const roleBroadcastUid = `role-${cleanRole}`;
+  return isAdmin
+    ? or(
+        eq(notifications.recipientUid, cleanUid),
+        eq(notifications.recipientUid, 'broadcast-all'),
+        eq(notifications.recipientUid, roleBroadcastUid),
+        eq(notifications.recipientUid, 'role-admin'),
+        eq(notifications.recipientUid, 'role-super_admin'),
+        eq(notifications.recipientUid, 'demo-admin-uid')
+      )
+    : or(
+        eq(notifications.recipientUid, cleanUid),
+        eq(notifications.recipientUid, 'broadcast-all'),
+        eq(notifications.recipientUid, roleBroadcastUid)
+      );
+}
+
 export async function getNotificationsForUser(uid: string, role: string) {
   try {
-    const cleanUid = String(uid || '').trim();
-    const cleanRole = String(role || 'customer').trim();
-    if (!cleanUid) return [];
-
-    const isAdmin = cleanRole === 'admin' || cleanRole === 'super_admin';
-    const roleBroadcastUid = `role-${cleanRole}`;
-    const roleCondition = isAdmin
-      ? or(
-          eq(notifications.recipientUid, cleanUid),
-          eq(notifications.recipientUid, 'broadcast-all'),
-          eq(notifications.recipientUid, roleBroadcastUid),
-          eq(notifications.recipientUid, 'role-admin'),
-          eq(notifications.recipientUid, 'role-super_admin'),
-          eq(notifications.recipientUid, 'demo-admin-uid')
-        )
-      : or(
-          eq(notifications.recipientUid, cleanUid),
-          eq(notifications.recipientUid, 'broadcast-all'),
-          eq(notifications.recipientUid, roleBroadcastUid)
-        );
+    const roleCondition = buildNotificationRecipientFilter(uid, role);
+    if (!roleCondition) return [];
 
     return await withDbRetry(() =>
       db
@@ -810,7 +815,7 @@ export async function getNotificationsForUser(uid: string, role: string) {
         .from(notifications)
         .where(roleCondition)
         .orderBy(desc(notifications.createdAt))
-        .limit(25)
+        .limit(30)
     );
   } catch (error) {
     console.error('Failed to fetch notifications:', error);

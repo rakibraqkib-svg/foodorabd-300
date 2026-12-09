@@ -4538,7 +4538,7 @@ function validateRiderJobPayload(input) {
   const shiftHours = typeof input.shiftHours === "string" && input.shiftHours.trim().length >= 2 ? input.shiftHours.trim() : "Full-time \xB7 11:00 AM - 11:00 PM";
   const vacanciesRaw = Number(input.vacancies ?? 1);
   const vacancies = Number.isInteger(vacanciesRaw) && vacanciesRaw >= 1 && vacanciesRaw <= 100 ? vacanciesRaw : 1;
-  const description = typeof input.description === "string" ? input.description.trim().slice(0, 600) : "";
+  const description = typeof input.description === "string" ? input.description.trim().slice(0, 2e3) : "";
   return {
     valid: true,
     data: {
@@ -6017,7 +6017,7 @@ function buildDefaultSeoJsonLdGraph(params) {
       "@type": "Organization",
       name: brand,
       url: `${cleanOrigin}/`,
-      logo: `${cleanOrigin}/foodora-icon.svg`,
+      logo: `${cleanOrigin}/src/assets/images/foodron_own_fd_crest_1796800110217.jpg`,
       image: params.ogImageUrl,
       areaServed: {
         "@type": "Country",
@@ -6709,27 +6709,31 @@ async function getAdminWorkspace() {
     throw new Error("Failed to load admin dashboard", { cause: error });
   }
 }
+function buildNotificationRecipientFilter(uid, role) {
+  const cleanUid = String(uid || "").trim();
+  const cleanRole = String(role || "customer").trim();
+  if (!cleanUid) return null;
+  const isAdmin = cleanRole === "admin" || cleanRole === "super_admin";
+  const roleBroadcastUid = `role-${cleanRole}`;
+  return isAdmin ? or(
+    eq(notifications.recipientUid, cleanUid),
+    eq(notifications.recipientUid, "broadcast-all"),
+    eq(notifications.recipientUid, roleBroadcastUid),
+    eq(notifications.recipientUid, "role-admin"),
+    eq(notifications.recipientUid, "role-super_admin"),
+    eq(notifications.recipientUid, "demo-admin-uid")
+  ) : or(
+    eq(notifications.recipientUid, cleanUid),
+    eq(notifications.recipientUid, "broadcast-all"),
+    eq(notifications.recipientUid, roleBroadcastUid)
+  );
+}
 async function getNotificationsForUser(uid, role) {
   try {
-    const cleanUid = String(uid || "").trim();
-    const cleanRole = String(role || "customer").trim();
-    if (!cleanUid) return [];
-    const isAdmin = cleanRole === "admin" || cleanRole === "super_admin";
-    const roleBroadcastUid = `role-${cleanRole}`;
-    const roleCondition = isAdmin ? or(
-      eq(notifications.recipientUid, cleanUid),
-      eq(notifications.recipientUid, "broadcast-all"),
-      eq(notifications.recipientUid, roleBroadcastUid),
-      eq(notifications.recipientUid, "role-admin"),
-      eq(notifications.recipientUid, "role-super_admin"),
-      eq(notifications.recipientUid, "demo-admin-uid")
-    ) : or(
-      eq(notifications.recipientUid, cleanUid),
-      eq(notifications.recipientUid, "broadcast-all"),
-      eq(notifications.recipientUid, roleBroadcastUid)
-    );
+    const roleCondition = buildNotificationRecipientFilter(uid, role);
+    if (!roleCondition) return [];
     return await withDbRetry(
-      () => db.select().from(notifications).where(roleCondition).orderBy(desc(notifications.createdAt)).limit(25)
+      () => db.select().from(notifications).where(roleCondition).orderBy(desc(notifications.createdAt)).limit(30)
     );
   } catch (error) {
     console.error("Failed to fetch notifications:", error);
@@ -6761,6 +6765,59 @@ async function toggleCustomerFavorite(customerUid, restaurantId) {
     console.error("Failed to toggle favorite:", error);
     throw new Error("Failed to update favorite", { cause: error });
   }
+}
+
+// src/lib/notifications-logic.ts
+function buildRestaurantStatusNotification(opts) {
+  const next = String(opts.nextStatus || "").trim().toLowerCase();
+  const prev = String(opts.previousStatus || "").trim().toLowerCase();
+  if (!next || next === prev) return null;
+  if (next === "approved") {
+    return {
+      title: `Restaurant Approved \xB7 ${opts.restaurantName}`,
+      message: `${opts.restaurantName} is now approved and live on Foodron BD! Upload menu items and keep your store Open to receive orders.`
+    };
+  }
+  if (next === "rejected") {
+    return {
+      title: `Application Update \xB7 ${opts.restaurantName}`,
+      message: `Your restaurant application for ${opts.restaurantName} was rejected. Please contact Admin via Message Admin for details.`
+    };
+  }
+  if (next === "suspended") {
+    return {
+      title: `Store Suspended \xB7 ${opts.restaurantName}`,
+      message: `${opts.restaurantName} has been temporarily suspended by Admin. Check Message Admin for resolution steps.`
+    };
+  }
+  if (next === "pending") {
+    return {
+      title: `Store Under Review \xB7 ${opts.restaurantName}`,
+      message: `${opts.restaurantName} status was set back to Pending review by Admin.`
+    };
+  }
+  return null;
+}
+function buildPayoutNotificationForOwner(opts) {
+  const formattedAmt = `\u09F3${Number(opts.amount || 0).toLocaleString("en-US")}`;
+  if (opts.status === "paid") {
+    const refPart = opts.referenceId ? ` (Ref: ${opts.referenceId})` : "";
+    return {
+      title: `Payout Sent \xB7 ${formattedAmt}`,
+      message: `Admin approved and disbursed ${formattedAmt} for ${opts.restaurantName}${refPart}.`
+    };
+  }
+  return {
+    title: `Payout Rejected \xB7 ${formattedAmt}`,
+    message: `Your payout request of ${formattedAmt} for ${opts.restaurantName} was rejected. Message Admin for details.`
+  };
+}
+function buildReviewNotificationForOwner(opts) {
+  const snippet = String(opts.comment || "").trim().slice(0, 100);
+  return {
+    title: `New ${opts.rating}\u2605 Review \xB7 ${opts.restaurantName}`,
+    message: `${opts.customerName || "A customer"} rated ${opts.rating}/5: "${snippet}"`
+  };
 }
 
 // src/middleware/auth.ts
@@ -6964,6 +7021,7 @@ var requireRole = (allowedRoles) => {
 var DEFAULT_STOREFRONT_CONFIG = {
   brandPrefix: "foodron",
   brandSuffix: "bd",
+  brandLogoUrl: "/src/assets/images/foodron_own_fd_crest_1796800110217.jpg",
   accentColor: "#E21B70",
   showTopPartnerBar: true,
   showPickupTab: true,
@@ -7035,6 +7093,8 @@ function mergeStorefrontConfig(raw) {
           merged[key] = DEFAULT_STOREFRONT_CONFIG[key];
         } else if (key === "brandPrefix" && trimmed.toLowerCase() === "foodora") {
           merged.brandPrefix = DEFAULT_STOREFRONT_CONFIG.brandPrefix;
+        } else if (key === "brandLogoUrl" && (trimmed === "/foodora-icon.svg" || trimmed === "/foodron-logo.svg" || trimmed === "/src/assets/images/foodron_logo_bowl_pin_1796797243973.jpg" || trimmed === "/src/assets/images/foodron_pro_panda_chef_1796799667612.jpg")) {
+          merged.brandLogoUrl = DEFAULT_STOREFRONT_CONFIG.brandLogoUrl;
         } else if (key === "footerCopyright" && trimmed === "\xA9 2026 Foodora BD") {
           merged.footerCopyright = DEFAULT_STOREFRONT_CONFIG.footerCopyright;
         } else if (key === "seoTitleEn" && trimmed === "Foodora BD | Order Food Online in Dhaka \u2014 Biriyani, Burgers & Fast Delivery") {
@@ -12519,10 +12579,34 @@ app.post("/api/reviews", requireAuth, async (req, res) => {
     }).returning();
     const allReviews = await db.select().from(reviews).where(eq5(reviews.restaurantId, parsed.data.restaurantId));
     const avg = allReviews.reduce((s, r) => s + r.rating, 0) / Math.max(1, allReviews.length);
-    await db.update(restaurants).set({
+    const updatedRestRows = await db.update(restaurants).set({
       rating: avg.toFixed(1),
       reviewCount: sql3`${restaurants.reviewCount} + 1`
-    }).where(eq5(restaurants.id, parsed.data.restaurantId));
+    }).where(eq5(restaurants.id, parsed.data.restaurantId)).returning({ ownerUid: restaurants.ownerUid, name: restaurants.name });
+    if (updatedRestRows[0]?.ownerUid) {
+      const reviewNotif = buildReviewNotificationForOwner({
+        restaurantName: updatedRestRows[0].name,
+        customerName: req.user.fullName,
+        rating: parsed.data.rating,
+        comment: parsed.data.comment
+      });
+      await db.insert(notifications).values({
+        recipientUid: updatedRestRows[0].ownerUid,
+        roleTarget: "restaurant_owner",
+        title: reviewNotif.title,
+        message: reviewNotif.message,
+        type: "system",
+        relatedOrderId: parsed.data.orderId ?? null
+      });
+      broadcastNotificationEvent({
+        recipientUid: updatedRestRows[0].ownerUid,
+        roleTarget: "restaurant_owner",
+        title: reviewNotif.title,
+        message: reviewNotif.message,
+        type: "system",
+        relatedOrderId: parsed.data.orderId ?? null
+      });
+    }
     res.status(201).json({ review: inserted[0] });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -12775,8 +12859,8 @@ app.post(
       category: z.string().min(2),
       name: z.string().min(2),
       nameBn: z.string().min(2),
-      description: z.string().default(""),
-      imageUrl: z.string().default(IMG_BANGLA),
+      description: z.string().max(4e3).default(""),
+      imageUrl: z.string().max(9e5).default(IMG_BANGLA),
       price: z.number().int().positive(),
       discountPrice: z.number().int().positive().nullable().optional(),
       isPopular: z.boolean().default(false),
@@ -12824,8 +12908,8 @@ app.patch(
       category: z.string().trim().min(1).max(60).optional(),
       name: z.string().trim().min(1).max(120).optional(),
       nameBn: z.string().trim().min(1).max(120).optional(),
-      description: z.string().max(600).optional(),
-      imageUrl: z.string().max(600).optional(),
+      description: z.string().max(4e3, "Description must be 4000 characters or fewer.").optional(),
+      imageUrl: z.string().max(9e5, "Image URL or uploaded image data is too large.").optional(),
       inStock: z.boolean().optional(),
       isAvailable: z.boolean().optional(),
       isPopular: z.boolean().optional(),
@@ -12837,7 +12921,11 @@ app.patch(
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid menu item update" });
+      const issue = parsed.error.issues[0];
+      const fieldPrefix = issue?.path?.length ? `${issue.path.join(".")}: ` : "";
+      return res.status(400).json({
+        error: `${fieldPrefix}${issue?.message || "Invalid menu item update"}`
+      });
     }
     try {
       const itemRows = await db.select().from(foodItems).where(eq5(foodItems.id, itemId)).limit(1);
@@ -14412,7 +14500,7 @@ app.patch(
       salaryRange: z.string().trim().min(2).max(80).optional(),
       shiftHours: z.string().trim().min(2).max(80).optional(),
       vacancies: z.number().int().min(1).max(100).optional(),
-      description: z.string().max(600).optional()
+      description: z.string().max(2e3).optional()
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid job update" });
@@ -14754,6 +14842,22 @@ app.post(
         accountNumber: rest.payoutAccount || rest.phone,
         status: "pending"
       }).returning();
+      const payoutReqTitle = `Payout Request \xB7 \u09F3${parsed.data.amount.toLocaleString("en-US")}`;
+      const payoutReqMsg = `${rest.name} requested \u09F3${parsed.data.amount.toLocaleString("en-US")} payout via ${rest.payoutMethod.toUpperCase()}.`;
+      await db.insert(notifications).values({
+        recipientUid: "demo-admin-uid",
+        roleTarget: "super_admin",
+        title: payoutReqTitle,
+        message: payoutReqMsg,
+        type: "system"
+      });
+      broadcastNotificationEvent({
+        recipientUid: "role-super_admin",
+        roleTarget: "super_admin",
+        title: payoutReqTitle,
+        message: payoutReqMsg,
+        type: "system"
+      });
       res.status(201).json({ payout: inserted[0] });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -15683,7 +15787,7 @@ app.post(
           phone: z.string().min(6).max(40),
           deliveryFee: z.number().int().min(0).max(500).optional().default(49),
           minOrder: z.number().int().min(0).max(1e4).optional().default(180),
-          coverUrl: z.string().max(400).optional()
+          coverUrl: z.string().max(9e5).optional()
         })
       ).max(40).optional().default([])
     });
@@ -15925,6 +16029,27 @@ app.patch(
         targetId: String(id),
         details: JSON.stringify(parsed.data)
       });
+      const statusAlert = parsed.data.status ? buildRestaurantStatusNotification({
+        restaurantName: updated[0].name,
+        nextStatus: parsed.data.status,
+        previousStatus: current.status
+      }) : null;
+      if (statusAlert && updated[0].ownerUid) {
+        await db.insert(notifications).values({
+          recipientUid: updated[0].ownerUid,
+          roleTarget: "restaurant_owner",
+          title: statusAlert.title,
+          message: statusAlert.message,
+          type: "system"
+        });
+        broadcastNotificationEvent({
+          recipientUid: updated[0].ownerUid,
+          roleTarget: "restaurant_owner",
+          title: statusAlert.title,
+          message: statusAlert.message,
+          type: "system"
+        });
+      }
       res.json({ restaurant: updated[0] });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -16655,6 +16780,30 @@ app.patch(
         targetId: String(id),
         details: JSON.stringify({ amount: updated[0].amount })
       });
+      const ownerRows = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq5(restaurants.id, updated[0].restaurantId)).limit(1);
+      const ownerUid = ownerRows[0]?.ownerUid;
+      if (ownerUid) {
+        const payoutNotif = buildPayoutNotificationForOwner({
+          restaurantName: updated[0].restaurantName,
+          amount: updated[0].amount,
+          status: status === "paid" ? "paid" : "rejected",
+          referenceId: updated[0].referenceId || void 0
+        });
+        await db.insert(notifications).values({
+          recipientUid: ownerUid,
+          roleTarget: "restaurant_owner",
+          title: payoutNotif.title,
+          message: payoutNotif.message,
+          type: "system"
+        });
+        broadcastNotificationEvent({
+          recipientUid: ownerUid,
+          roleTarget: "restaurant_owner",
+          title: payoutNotif.title,
+          message: payoutNotif.message,
+          type: "system"
+        });
+      }
       res.json({ payout: updated[0] });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -17289,7 +17438,7 @@ app.post(
     if (!id) return res.status(400).json({ error: "Invalid rider ID" });
     const schema = z.object({
       title: z.string().trim().min(2).max(120).optional(),
-      message: z.string().trim().min(2).max(600)
+      message: z.string().trim().min(2).max(1500)
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) {
@@ -17338,7 +17487,7 @@ app.patch(
     const schema = z.object({
       rating: z.number().int().min(1).max(5).optional(),
       foodRating: z.number().int().min(1).max(5).optional(),
-      comment: z.string().max(600).optional(),
+      comment: z.string().max(1500).optional(),
       customerName: z.string().trim().min(1).max(120).optional()
     });
     const parsed = schema.safeParse(req.body || {});
@@ -18187,28 +18336,31 @@ app.get("/api/notifications", requireAuth, async (req, res) => {
   res.json({ notifications: list });
 });
 app.post("/api/notifications/read-all", requireAuth, async (req, res) => {
-  await db.update(notifications).set({ isRead: true }).where(
-    or2(
-      eq5(notifications.recipientUid, req.user.uid),
-      eq5(notifications.roleTarget, req.user.role),
-      eq5(notifications.roleTarget, "all")
-    )
-  );
+  const filter = buildNotificationRecipientFilter(req.user.uid, req.user.role);
+  if (!filter) return res.json({ ok: true });
+  await db.update(notifications).set({ isRead: true }).where(filter);
   res.json({ ok: true });
 });
 app.post("/api/notifications/:id/read", requireAuth, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid notification ID" });
-  await db.update(notifications).set({ isRead: true }).where(
-    and2(
-      eq5(notifications.id, id),
-      or2(
-        eq5(notifications.recipientUid, req.user.uid),
-        eq5(notifications.roleTarget, req.user.role),
-        eq5(notifications.roleTarget, "all")
-      )
-    )
-  );
+  const filter = buildNotificationRecipientFilter(req.user.uid, req.user.role);
+  if (!filter) return res.json({ ok: true });
+  await db.update(notifications).set({ isRead: true }).where(and2(eq5(notifications.id, id), filter));
+  res.json({ ok: true });
+});
+app.delete("/api/notifications/clear-read", requireAuth, async (req, res) => {
+  const filter = buildNotificationRecipientFilter(req.user.uid, req.user.role);
+  if (!filter) return res.json({ ok: true });
+  await db.delete(notifications).where(and2(eq5(notifications.isRead, true), filter));
+  res.json({ ok: true });
+});
+app.delete("/api/notifications/:id", requireAuth, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid notification ID" });
+  const filter = buildNotificationRecipientFilter(req.user.uid, req.user.role);
+  if (!filter) return res.json({ ok: true });
+  await db.delete(notifications).where(and2(eq5(notifications.id, id), filter));
   res.json({ ok: true });
 });
 function getGeminiApiKey() {

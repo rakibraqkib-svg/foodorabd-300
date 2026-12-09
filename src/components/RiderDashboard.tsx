@@ -4,6 +4,7 @@ import {
   Barcode,
   Bell,
   Bike,
+  BookOpen,
   Briefcase,
   Calendar,
   Camera,
@@ -63,7 +64,9 @@ import { validateBangladeshPhone, validateRiderNidOrLicense } from '../lib/order
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
+import { OnboardingGuidePanel } from './OnboardingGuidePanel';
 import { buildOrderBarcodeEntries } from '../lib/barcode';
+import { getGuideStorageKey, shouldAutoShowOnboardingGuide } from '../lib/partner-guides';
 import type {
   AppUser,
   DhakaZoneCoverageItem,
@@ -85,7 +88,7 @@ interface RiderDashboardProps {
   onBack: () => void;
 }
 
-type RiderHubTab = 'dispatch' | 'map' | 'earnings' | 'jobs' | 'profile';
+type RiderHubTab = 'dispatch' | 'map' | 'earnings' | 'jobs' | 'profile' | 'guide';
 
 export function RiderDashboard({
   user,
@@ -122,6 +125,8 @@ export function RiderDashboard({
   const [refreshing, setRefreshing] = useState(false);
   const [showJobForm, setShowJobForm] = useState(initialOnboarding);
   const [activeTab, setActiveTab] = useState<RiderHubTab>('dispatch');
+  const [justRegisteredRider, setJustRegisteredRider] = useState(false);
+  const [guideBannerDismissed, setGuideBannerDismissed] = useState(false);
 
   // Search & action feedback state
   const [queueSearch, setQueueSearch] = useState('');
@@ -512,6 +517,13 @@ export function RiderDashboard({
         setAuthToken(res.token);
         setRider(res.rider);
       }
+      setJustRegisteredRider(true);
+      setGuideBannerDismissed(false);
+      setActionSuccess(
+        lang === 'bn'
+          ? 'অভিনন্দন! আপনার রাইডার অ্যাকাউন্ট তৈরি হয়েছে — ড্যাশবোর্ডের বাংলা ও ইংরেজি গাইডটি দেখে নিন।'
+          : 'Welcome! Your rider account is created — check your bilingual User Guide below.'
+      );
       setShowJobForm(false);
       await onRefreshUser();
       await loadWorkspace(false);
@@ -1505,6 +1517,48 @@ export function RiderDashboard({
             );
           })()}
 
+          {/* Bilingual Onboarding Guide Banner (shown on new rider account creation or until dismissed) */}
+          {(() => {
+            const storageKey = getGuideStorageKey('rider', rider?.uid || user?.uid);
+            let storedDismissed = false;
+            try {
+              storedDismissed = localStorage.getItem(storageKey) === '1';
+            } catch {
+              storedDismissed = false;
+            }
+            const showBanner =
+              activeTab !== 'guide' &&
+              shouldAutoShowOnboardingGuide({
+                role: 'rider',
+                hasActiveAccount: Boolean(rider),
+                justRegistered: justRegisteredRider,
+                dismissedInStorage: guideBannerDismissed || storedDismissed,
+              });
+            if (!showBanner) return null;
+            return (
+              <OnboardingGuidePanel
+                role="rider"
+                appLang={lang}
+                variant="banner"
+                justCreatedAccount={justRegisteredRider}
+                onOpenFullGuide={() => {
+                  setActiveTab('guide');
+                  setJustRegisteredRider(false);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onDismissBanner={() => {
+                  setJustRegisteredRider(false);
+                  setGuideBannerDismissed(true);
+                  try {
+                    localStorage.setItem(storageKey, '1');
+                  } catch {
+                    // ignore storage errors
+                  }
+                }}
+              />
+            );
+          })()}
+
           {/* 4-Column Tabular KPI Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 tabular-nums">
             <div className="bg-white rounded-xl border border-neutral-200 p-4">
@@ -1673,6 +1727,19 @@ export function RiderDashboard({
                 <span>{lang === 'bn' ? 'রাইডার প্রোফাইল' : 'Rider Profile'}</span>
               </button>
             )}
+            <button
+              type="button"
+              data-testid="rider-tab-guide"
+              onClick={() => setActiveTab('guide')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'guide'
+                  ? 'bg-white text-[#2E3138] shadow-xs'
+                  : 'text-neutral-600 hover:text-[#2E3138]'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#E21B70]" />
+              <span>{lang === 'bn' ? 'রাইডার গাইড (EN/বাংলা)' : 'User Guide (EN/বাংলা)'}</span>
+            </button>
           </div>
 
           {/* ---------------- TAB 1: DELIVERY WORKSPACE (MAP + BOTTOM SHEET LIKE REFERENCE) ---------------- */}
@@ -3993,6 +4060,17 @@ export function RiderDashboard({
               </div>
             );
           })()}
+
+          {/* ---------------- TAB 6: RIDER USER GUIDE (EN + বাংলা) ---------------- */}
+          {activeTab === 'guide' && (
+            <OnboardingGuidePanel
+              role="rider"
+              appLang={lang}
+              variant="full"
+              justCreatedAccount={justRegisteredRider}
+              onNavigateTab={(targetTab) => setActiveTab(targetTab as RiderHubTab)}
+            />
+          )}
         </div>
       )}
 
