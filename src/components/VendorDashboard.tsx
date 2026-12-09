@@ -61,6 +61,12 @@ import {
   useRealtimeEvents,
 } from '../lib/realtime';
 import {
+  validateBangladeshNid,
+  validateBangladeshPhone,
+  validateBangladeshTradeLicense,
+  validateRiderNidOrLicense,
+} from '../lib/order-security';
+import {
   buildDhakaZoneMapOverlays,
   buildRestaurantZoneMapOverlay,
   buildRiderAssignedAreaOverlay,
@@ -80,6 +86,11 @@ import {
   type RestaurantZoneOverride,
   type RiderAssignedAreaOverride,
 } from '../lib/marketplace-logic';
+import {
+  getCompassDirectionMeta,
+  resolveVendorLiveMapState,
+  shouldCruiseRiderAlongRoute,
+} from '../lib/rider-motion';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
@@ -166,6 +177,16 @@ export function VendorDashboard({
   const [riderJobs, setRiderJobs] = useState<RiderJob[]>([]);
   const [riderApps, setRiderApps] = useState<RiderJobApplication[]>([]);
   const [availableRiders, setAvailableRiders] = useState<VendorRiderOption[]>([]);
+  const [liveRiderCoordsByUid, setLiveRiderCoordsByUid] = useState<
+    Record<string, { lat: number; lng: number }>
+  >({});
+  const [trackedOrderIdForMap, setTrackedOrderIdForMap] = useState<number | null>(null);
+  const [ownerMapTelemetry, setOwnerMapTelemetry] = useState<{
+    progress01: number;
+    isMoving: boolean;
+    speedKmh: number;
+    bearingDeg: number;
+  } | null>(null);
   const [vendorCoupons, setVendorCoupons] = useState<Coupon[]>([]);
   const [messages, setMessages] = useState<VendorAdminMessage[]>([]);
   const [unreadMessages, setUnreadMessages] = useState(0);
@@ -571,6 +592,16 @@ export function VendorDashboard({
             if (keyMetaRes.status === 'fulfilled') setApiKeyInfo(keyMetaRes.value);
             if (ridersRes.status === 'fulfilled') setAvailableRiders(ridersRes.value.riders || []);
             if (msgRes.status === 'fulfilled') setMessages(msgRes.value.messages || []);
+          } else {
+            apiFetch<{ riders: VendorRiderOption[] }>(
+              `/api/vendor/riders?restaurantId=${res.restaurant.id}`
+            )
+              .then((ridersData) => {
+                if (Array.isArray(ridersData?.riders)) {
+                  setAvailableRiders(ridersData.riders);
+                }
+              })
+              .catch(() => undefined);
           }
         } else {
           setShowOnboarding(true);
@@ -682,6 +713,24 @@ export function VendorDashboard({
         return;
       }
 
+      if (ev.type === 'rider:location') {
+        const rUid = String(ev.payload.riderUid || '').trim();
+        const nextLat = Number(ev.payload.lat);
+        const nextLng = Number(ev.payload.lng);
+        if (rUid && Number.isFinite(nextLat) && Number.isFinite(nextLng)) {
+          setLiveRiderCoordsByUid((prev) => ({
+            ...prev,
+            [rUid]: { lat: nextLat, lng: nextLng },
+          }));
+          setAvailableRiders((prev) =>
+            prev.map((r) =>
+              r.uid === rUid ? { ...r, currentLat: nextLat, currentLng: nextLng } : r
+            )
+          );
+        }
+        return;
+      }
+
       if (
         ev.type === 'order:created' ||
         ev.type === 'order:updated' ||
@@ -714,8 +763,30 @@ export function VendorDashboard({
 
   const handleRegisterRestaurant = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmittingReg(true);
     setFeedback(null);
+    const phoneCheck = validateBangladeshPhone(phone);
+    if (phoneCheck.valid === false) {
+      showNotice(phoneCheck.reason, false);
+      return;
+    }
+    const tradeCheck = validateBangladeshTradeLicense(tradeLicense, { required: true });
+    if (tradeCheck.valid === false) {
+      showNotice(tradeCheck.reason, false);
+      return;
+    }
+    const nidCheck = validateBangladeshNid(nidNumber, { required: true });
+    if (nidCheck.valid === false) {
+      showNotice(nidCheck.reason, false);
+      return;
+    }
+    if (['bkash', 'nagad', 'rocket', 'upay'].includes(payoutMethod.trim().toLowerCase())) {
+      const payoutPhoneCheck = validateBangladeshPhone(payoutAccount);
+      if (payoutPhoneCheck.valid === false) {
+        showNotice(`Invalid ${payoutMethod} account: ${payoutPhoneCheck.reason}`, false);
+        return;
+      }
+    }
+    setSubmittingReg(true);
     try {
       const res = await apiFetch<{ restaurant: Restaurant }>('/api/restaurants/register', {
         method: 'POST',
@@ -769,8 +840,13 @@ export function VendorDashboard({
   const handleCreateBranch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!branchName.trim() || !branchAddress.trim()) return;
-    setCreatingBranch(true);
     setFeedback(null);
+    const branchPhoneCheck = validateBangladeshPhone(branchPhone);
+    if (branchPhoneCheck.valid === false) {
+      showNotice(branchPhoneCheck.reason, false);
+      return;
+    }
+    setCreatingBranch(true);
     try {
       const targetPrimary = primaryOwnedRestaurant || restaurant;
       const res = await apiFetch<{ branch: Restaurant; copiedItemsCount: number }>(
@@ -1127,6 +1203,16 @@ export function VendorDashboard({
     e.preventDefault();
     const targetRest = activeStoreForActions;
     if (!targetRest) return;
+    const phoneCheck = validateBangladeshPhone(dmPhone);
+    if (phoneCheck.valid === false) {
+      showNotice(phoneCheck.reason, false);
+      return;
+    }
+    const nidCheck = validateRiderNidOrLicense(dmNid, dmVehicle, { optionalForAll: true });
+    if (nidCheck.valid === false) {
+      showNotice(nidCheck.reason, false);
+      return;
+    }
     setAddingDeliveryMan(true);
     try {
       const res = await apiFetch<{ rider: VendorRiderOption }>('/api/vendor/riders', {
@@ -1764,6 +1850,28 @@ export function VendorDashboard({
     [availableRiders]
   );
 
+  const vendorLiveMapState = useMemo(
+    () =>
+      resolveVendorLiveMapState({
+        orders,
+        riders: availableRiders,
+        liveCoordsByRiderUid: liveRiderCoordsByUid,
+        selectedOrderId: trackedOrderIdForMap,
+        selectedRiderId: editingRiderAreaId,
+        activeStore: activeStoreForActions,
+        stores: allRestaurants,
+      }),
+    [
+      orders,
+      availableRiders,
+      liveRiderCoordsByUid,
+      trackedOrderIdForMap,
+      editingRiderAreaId,
+      activeStoreForActions,
+      allRestaurants,
+    ]
+  );
+
   // Messages scoped to active message restaurant
   const activeMsgStoreId =
     selectedRestaurantId === -1 ? msgStoreId || restaurant?.id || 0 : restaurant?.id || 0;
@@ -2036,22 +2144,80 @@ export function VendorDashboard({
           markerLabel={`${editingRider.fullName} — ${activeDraftForMap.areaName}`}
           pinType="user"
           userName={editingRider.fullName}
-          extraRiders={ownRiders.map((r) => ({
-            id: r.id,
-            label: r.fullName,
-            lat:
-              r.assignedArea?.lat ??
-              (Number(r.currentLat) ||
-                Number(activeStoreForActions?.lat) ||
-                BANGLADESH_AREAS[0].lat),
-            lng:
-              r.assignedArea?.lng ??
-              (Number(r.currentLng) ||
-                Number(activeStoreForActions?.lng) ||
-                BANGLADESH_AREAS[0].lng),
-            isAvailable: r.isAvailable,
-            selected: r.id === editingRider.id,
-          }))}
+          {...(() => {
+            const editingRiderActiveOrder =
+              orders.find(
+                (o) =>
+                  o.riderUid === editingRider.uid &&
+                  !['delivered', 'cancelled'].includes(o.status)
+              ) || null;
+            const liveOverride = liveRiderCoordsByUid[editingRider.uid];
+            const liveLat =
+              liveOverride && Number.isFinite(liveOverride.lat)
+                ? liveOverride.lat
+                : Number(editingRider.currentLat) ||
+                  Number(activeStoreForActions?.lat) ||
+                  activeDraftForMap.lat;
+            const liveLng =
+              liveOverride && Number.isFinite(liveOverride.lng)
+                ? liveOverride.lng
+                : Number(editingRider.currentLng) ||
+                  Number(activeStoreForActions?.lng) ||
+                  activeDraftForMap.lng;
+            const targetPoint = editingRiderActiveOrder
+              ? editingRiderActiveOrder.status === 'rider_assigned' && activeStoreForActions
+                ? { lat: activeStoreForActions.lat, lng: activeStoreForActions.lng }
+                : {
+                    lat: editingRiderActiveOrder.deliveryLat,
+                    lng: editingRiderActiveOrder.deliveryLng,
+                  }
+              : activeStoreForActions
+              ? { lat: activeStoreForActions.lat, lng: activeStoreForActions.lng }
+              : undefined;
+            return {
+              riderPoint: {
+                lat: liveLat,
+                lng: liveLng,
+                label: `${editingRider.fullName} (${
+                  editingRiderActiveOrder
+                    ? 'Live'
+                    : editingRider.isAvailable
+                    ? 'Online'
+                    : 'Offline'
+                })`,
+              },
+              riderTarget: targetPoint,
+              riderVehicleType: editingRider.vehicleType,
+              animateRiderVehicle: true,
+              cruiseRiderAlongRoute:
+                Boolean(editingRiderActiveOrder) &&
+                shouldCruiseRiderAlongRoute(editingRiderActiveOrder?.status),
+              trackingStatus:
+                editingRiderActiveOrder?.status ||
+                (editingRider.isAvailable ? 'ready' : 'confirmed'),
+            };
+          })()}
+          extraRiders={ownRiders
+            .filter((r) => r.id !== editingRider.id)
+            .map((r) => {
+              const live = liveRiderCoordsByUid[r.uid];
+              return {
+                id: r.id,
+                label: r.fullName,
+                lat:
+                  (live && Number.isFinite(live.lat) ? live.lat : Number(r.currentLat)) ||
+                  r.assignedArea?.lat ||
+                  Number(activeStoreForActions?.lat) ||
+                  BANGLADESH_AREAS[0].lat,
+                lng:
+                  (live && Number.isFinite(live.lng) ? live.lng : Number(r.currentLng)) ||
+                  r.assignedArea?.lng ||
+                  Number(activeStoreForActions?.lng) ||
+                  BANGLADESH_AREAS[0].lng,
+                isAvailable: r.isAvailable,
+                selected: false,
+              };
+            })}
           onSelectRiderPin={(id) => {
             const target = ownRiders.find((r) => r.id === id);
             if (target) openOwnRiderAreaEditor(target);
@@ -2862,8 +3028,18 @@ export function VendorDashboard({
                       required
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                      className={`w-full px-3 py-2 text-sm border rounded-lg ${
+                        phone.trim() && !validateBangladeshPhone(phone).valid
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-neutral-200'
+                      }`}
                     />
+                    {phone.trim() && (() => {
+                      const res = validateBangladeshPhone(phone);
+                      return res.valid === false ? (
+                        <p className="text-[11px] text-red-600 mt-1">{res.reason}</p>
+                      ) : null;
+                    })()}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
@@ -2888,8 +3064,19 @@ export function VendorDashboard({
                       required
                       value={tradeLicense}
                       onChange={(e) => setTradeLicense(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                      placeholder="e.g. TRAD/DSCC/2026-8841"
+                      className={`w-full px-3 py-2 text-sm border rounded-lg ${
+                        tradeLicense.trim() && !validateBangladeshTradeLicense(tradeLicense).valid
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-neutral-200'
+                      }`}
                     />
+                    {tradeLicense.trim() && (() => {
+                      const res = validateBangladeshTradeLicense(tradeLicense);
+                      return res.valid === false ? (
+                        <p className="text-[11px] text-red-600 mt-1">{res.reason}</p>
+                      ) : null;
+                    })()}
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
@@ -2899,8 +3086,19 @@ export function VendorDashboard({
                       required
                       value={nidNumber}
                       onChange={(e) => setNidNumber(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                      placeholder="10, 13, or 17 digit NID"
+                      className={`w-full px-3 py-2 text-sm border rounded-lg ${
+                        nidNumber.trim() && !validateBangladeshNid(nidNumber, { required: true }).valid
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-neutral-200'
+                      }`}
                     />
+                    {nidNumber.trim() && (() => {
+                      const res = validateBangladeshNid(nidNumber, { required: true });
+                      return res.valid === false ? (
+                        <p className="text-[11px] text-red-600 mt-1">{res.reason}</p>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
 
@@ -3219,6 +3417,116 @@ export function VendorDashboard({
                       />
                     </div>
                   </div>
+
+                  {/* Live Rider Movement & Delivery Map */}
+                  {vendorLiveMapState.center &&
+                    (vendorLiveMapState.riderPoint ||
+                      vendorLiveMapState.trackableOrders.length > 0) && (
+                      <section
+                        data-testid="vendor-live-delivery-map-section"
+                        className="bg-white rounded-2xl border border-neutral-200 p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-sm font-bold text-[#2E3138] flex items-center gap-2">
+                              <Navigation className="w-4 h-4 text-[#E21B70]" />
+                              <span>
+                                {lang === 'bn'
+                                  ? 'লাইভ রাইডার মুভমেন্ট ও ডেলিভারি ম্যাপ'
+                                  : 'Live Rider Movement & Delivery Map'}
+                              </span>
+                            </h2>
+                            {vendorLiveMapState.animateRiderVehicle && (
+                              <span
+                                data-testid="vendor-live-direction-pill"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold"
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                <span>
+                                  {(() => {
+                                    if (!ownerMapTelemetry) {
+                                      return vendorLiveMapState.cruiseAlongRoute
+                                        ? lang === 'bn'
+                                          ? 'লাইভ চলছে'
+                                          : 'Moving Live'
+                                        : lang === 'bn'
+                                        ? 'রাইডার অনলাইন'
+                                        : 'Rider Ready';
+                                    }
+                                    const dir = getCompassDirectionMeta(
+                                      ownerMapTelemetry.bearingDeg
+                                    );
+                                    return ownerMapTelemetry.isMoving
+                                      ? lang === 'bn'
+                                        ? `${dir.arrow} ${dir.labelBn} চলছে`
+                                        : `${dir.arrow} Moving ${dir.code}`
+                                      : lang === 'bn'
+                                      ? `${dir.arrow} প্রস্তুত (${dir.code})`
+                                      : `${dir.arrow} Ready (${dir.code})`;
+                                  })()}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+
+                          {vendorLiveMapState.focusedOrder && (
+                            <span className="text-xs font-semibold text-neutral-600 tabular-nums">
+                              #{vendorLiveMapState.focusedOrder.orderNumber} ·{' '}
+                              {vendorLiveMapState.focusedOrder.riderName ||
+                                vendorLiveMapState.focusedRider?.fullName ||
+                                (lang === 'bn' ? 'ডেলিভারি চলছে' : 'Active Delivery')}{' '}
+                              → {vendorLiveMapState.focusedOrder.customerName}
+                            </span>
+                          )}
+                        </div>
+
+                        {vendorLiveMapState.trackableOrders.length > 1 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {vendorLiveMapState.trackableOrders.slice(0, 6).map((ord) => {
+                              const active =
+                                vendorLiveMapState.focusedOrder?.id === ord.id;
+                              return (
+                                <button
+                                  key={ord.id}
+                                  type="button"
+                                  onClick={() => setTrackedOrderIdForMap(ord.id)}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                                    active
+                                      ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                                      : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:border-[#E21B70]'
+                                  }`}
+                                >
+                                  #{ord.orderNumber}
+                                  {ord.riderName ? ` · ${ord.riderName}` : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <DhakaMapPicker
+                          mapsApiKey={mapsApiKey}
+                          lang={lang}
+                          center={vendorLiveMapState.center}
+                          markerLabel={vendorLiveMapState.markerLabel}
+                          pinType={vendorLiveMapState.pinType}
+                          userName={vendorLiveMapState.userName}
+                          restaurantName={vendorLiveMapState.restaurantName}
+                          secondaryPoint={vendorLiveMapState.secondaryPoint}
+                          riderPoint={vendorLiveMapState.riderPoint}
+                          riderTarget={vendorLiveMapState.riderTarget}
+                          riderVehicleType={vendorLiveMapState.riderVehicleType}
+                          animateRiderVehicle={vendorLiveMapState.animateRiderVehicle}
+                          cruiseRiderAlongRoute={vendorLiveMapState.cruiseAlongRoute}
+                          trackingStatus={vendorLiveMapState.trackingStatus}
+                          onVehicleProgressChange={setOwnerMapTelemetry}
+                          extraRiders={vendorLiveMapState.extraRiders}
+                          showTraffic
+                          showDirectionsSummary={Boolean(vendorLiveMapState.focusedOrder)}
+                          heightClass="h-[260px] sm:h-[290px]"
+                        />
+                      </section>
+                    )}
 
                   {/* Orders List */}
                   {filteredOrders.length === 0 ? (
@@ -4856,8 +5164,18 @@ export function VendorDashboard({
                               value={dmPhone}
                               onChange={(e) => setDmPhone(e.target.value)}
                               placeholder="017XXXXXXXX"
-                              className="w-full px-3 py-2 text-xs border border-neutral-200 rounded-lg"
+                              className={`w-full px-3 py-2 text-xs border rounded-lg ${
+                                dmPhone.trim() && !validateBangladeshPhone(dmPhone).valid
+                                  ? 'border-red-400 bg-red-50/40'
+                                  : 'border-neutral-200'
+                              }`}
                             />
+                            {dmPhone.trim() && (() => {
+                              const res = validateBangladeshPhone(dmPhone);
+                              return res.valid === false ? (
+                                <p className="text-[10px] text-red-600 mt-0.5">{res.reason}</p>
+                              ) : null;
+                            })()}
                           </div>
                           <div>
                             <label className="block text-xs font-semibold text-neutral-700 mb-1">
@@ -4919,14 +5237,29 @@ export function VendorDashboard({
 
                         <div>
                           <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                            {lang === 'bn' ? 'এনআইডি নম্বর (ঐচ্ছিক)' : 'NID Number (Optional)'}
+                            {lang === 'bn'
+                              ? 'এনআইডি / ড্রাইভিং লাইসেন্স নম্বর (ঐচ্ছিক)'
+                              : 'NID / Driving License (Optional)'}
                           </label>
                           <input
                             value={dmNid}
                             onChange={(e) => setDmNid(e.target.value)}
-                            placeholder="e.g. 1995269123456"
-                            className="w-full px-3 py-2 text-xs border border-neutral-200 rounded-lg"
+                            placeholder="10/13/17-digit NID or BRTA License"
+                            className={`w-full px-3 py-2 text-xs border rounded-lg ${
+                              dmNid.trim() &&
+                              !validateRiderNidOrLicense(dmNid, dmVehicle, { optionalForAll: true }).valid
+                                ? 'border-red-400 bg-red-50/40'
+                                : 'border-neutral-200'
+                            }`}
                           />
+                          {dmNid.trim() && (() => {
+                            const res = validateRiderNidOrLicense(dmNid, dmVehicle, {
+                              optionalForAll: true,
+                            });
+                            return res.valid === false ? (
+                              <p className="text-[10px] text-red-600 mt-0.5">{res.reason}</p>
+                            ) : null;
+                          })()}
                         </div>
 
                         <button
@@ -5632,6 +5965,13 @@ export function VendorDashboard({
                           }
                           pinType="vendor"
                           restaurantName={activeStoreForActions?.name}
+                          riderPoint={vendorLiveMapState.riderPoint}
+                          riderTarget={vendorLiveMapState.riderTarget}
+                          riderVehicleType={vendorLiveMapState.riderVehicleType}
+                          animateRiderVehicle={vendorLiveMapState.animateRiderVehicle}
+                          cruiseRiderAlongRoute={vendorLiveMapState.cruiseAlongRoute}
+                          trackingStatus={vendorLiveMapState.trackingStatus}
+                          extraRiders={vendorLiveMapState.extraRiders}
                           riderZones={
                             activeStoreForActions
                               ? [
@@ -7332,8 +7672,18 @@ export function VendorDashboard({
                       value={branchPhone}
                       onChange={(e) => setBranchPhone(e.target.value)}
                       placeholder="+880 1711-000000"
-                      className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg font-mono"
+                      className={`w-full px-3 py-2 text-sm border rounded-lg font-mono ${
+                        branchPhone.trim() && !validateBangladeshPhone(branchPhone).valid
+                          ? 'border-red-400 bg-red-50/40'
+                          : 'border-neutral-200'
+                      }`}
                     />
+                    {branchPhone.trim() && (() => {
+                      const res = validateBangladeshPhone(branchPhone);
+                      return res.valid === false ? (
+                        <p className="text-[11px] text-red-600 mt-1">{res.reason}</p>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
 

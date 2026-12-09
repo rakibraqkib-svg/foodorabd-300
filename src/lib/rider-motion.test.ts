@@ -11,7 +11,9 @@ import {
   projectPointOntoRoute,
   samplePointAlongRoute,
   shouldCruiseRiderAlongRoute,
+  shouldHideOverlappingSecondaryPin,
   smoothBearingDegrees,
+  resolveVendorLiveMapState,
 } from './rider-motion';
 
 test('haversineMeters and computeBearingDegrees measure Dhaka coordinates accurately', () => {
@@ -162,3 +164,143 @@ test('getCompassDirectionMeta and smoothBearingDegrees resolve bilingual compass
   const wrapMid = smoothBearingDegrees(350, 10, 0.5);
   assert.ok(wrapMid < 1 || wrapMid > 359, `expected ~0deg across wrap, got ${wrapMid}`);
 });
+
+test('shouldHideOverlappingSecondaryPin hides occluded or post-pickup black vendor pins when live rider is active', () => {
+  const restaurant = { lat: 23.7949, lng: 90.4144 };
+  const nearbyStandbyRider = { lat: 23.7962, lng: 90.4158 }; // ~190m away
+  const farRider = { lat: 23.7805, lng: 90.4071 }; // ~1.7km away
+
+  // Overlapping standby rider hides black vendor pin behind green vehicle marker
+  assert.equal(
+    shouldHideOverlappingSecondaryPin({
+      animateRiderVehicle: true,
+      riderPoint: nearbyStandbyRider,
+      secondaryPoint: restaurant,
+      status: 'confirmed',
+    }),
+    true
+  );
+
+  // Far rider heading to restaurant keeps restaurant pin visible for pickup reference
+  assert.equal(
+    shouldHideOverlappingSecondaryPin({
+      animateRiderVehicle: true,
+      riderPoint: farRider,
+      secondaryPoint: restaurant,
+      status: 'rider_assigned',
+    }),
+    false
+  );
+
+  // Post-pickup stages hide restaurant pin so only live moving rider + customer destination remain
+  assert.equal(
+    shouldHideOverlappingSecondaryPin({
+      animateRiderVehicle: true,
+      riderPoint: farRider,
+      secondaryPoint: restaurant,
+      status: 'on_the_way',
+    }),
+    true
+  );
+
+  // Non-live-tracking maps (e.g. checkout or store detail) keep vendor pin visible
+  assert.equal(
+    shouldHideOverlappingSecondaryPin({
+      animateRiderVehicle: false,
+      riderPoint: nearbyStandbyRider,
+      secondaryPoint: restaurant,
+      status: 'confirmed',
+    }),
+    false
+  );
+});
+
+test('resolveVendorLiveMapState prioritizes active moving deliveries and merges live rider coordinates', () => {
+  const store = { id: 10, name: 'Kacchi Bhai', lat: 23.7949, lng: 90.4144 };
+  const riders = [
+    {
+      id: 1,
+      uid: 'r-own',
+      fullName: 'Karim Own Rider',
+      vehicleType: 'Motorbike',
+      isOwnRider: true,
+      isAvailable: true,
+      currentLat: 23.79,
+      currentLng: 90.41,
+    },
+    {
+      id: 2,
+      uid: 'r-plat',
+      fullName: 'Rahim Platform',
+      vehicleType: 'Bicycle',
+      isOwnRider: false,
+      isAvailable: true,
+      currentLat: 23.78,
+      currentLng: 90.40,
+    },
+  ];
+  const orders = [
+    {
+      id: 100,
+      orderNumber: 'FD-100',
+      restaurantId: 10,
+      restaurantName: 'Kacchi Bhai',
+      customerName: 'Nadia',
+      deliveryArea: 'Banani',
+      deliveryLat: 23.7937,
+      deliveryLng: 90.4066,
+      status: 'confirmed',
+      riderUid: null,
+    },
+    {
+      id: 101,
+      orderNumber: 'FD-101',
+      restaurantId: 10,
+      restaurantName: 'Kacchi Bhai',
+      customerName: 'Sajib',
+      deliveryArea: 'Dhanmondi',
+      deliveryLat: 23.7465,
+      deliveryLng: 90.376,
+      status: 'on_the_way',
+      riderUid: 'r-own',
+      riderName: 'Karim Own Rider',
+    },
+  ];
+
+  const liveCoordsByRiderUid = {
+    'r-own': { lat: 23.7712, lng: 90.3915 },
+  };
+
+  const state = resolveVendorLiveMapState({
+    orders,
+    riders,
+    liveCoordsByRiderUid,
+    activeStore: store,
+    stores: [store],
+  });
+
+  assert.equal(state.focusedOrder?.id, 101);
+  assert.equal(state.animateRiderVehicle, true);
+  assert.equal(state.cruiseAlongRoute, true);
+  assert.equal(state.riderPoint?.lat, 23.7712);
+  assert.equal(state.riderPoint?.lng, 90.3915);
+  assert.deepEqual(state.riderTarget, { lat: 23.7465, lng: 90.376 });
+  assert.equal(state.riderVehicleType, 'Motorbike');
+  assert.equal(state.extraRiders.length, 1);
+  assert.equal(state.extraRiders[0].id, 2);
+
+  // Idle fallback when no order has an assigned rider still enables green animated pin for own rider
+  const idleState = resolveVendorLiveMapState({
+    orders: [orders[0]],
+    riders,
+    liveCoordsByRiderUid,
+    activeStore: store,
+    stores: [store],
+  });
+  assert.equal(idleState.focusedOrder, null);
+  assert.equal(idleState.animateRiderVehicle, true);
+  assert.equal(idleState.cruiseAlongRoute, false);
+  assert.equal(idleState.pinType, 'vendor');
+  assert.equal(idleState.riderPoint?.lat, 23.7712);
+});
+

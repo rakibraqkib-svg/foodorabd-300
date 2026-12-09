@@ -58,6 +58,7 @@ import {
   computeAnimatedVehicleSnapshot,
   getCompassDirectionMeta,
   haversineMeters,
+  shouldHideOverlappingSecondaryPin,
   smoothBearingDegrees,
   type LatLngPoint,
   type RouteDistanceIndex,
@@ -294,6 +295,7 @@ interface DhakaMapPickerProps {
   liveEtaMinutes?: number | null;
   trackingStatus?: string;
   telemetryBadgeClassName?: string;
+  followControlsClassName?: string;
   extraRiders?: ExtraRiderMapPin[];
   onSelectRiderPin?: (riderId: number) => void;
   riderZones?: RiderZoneMapOverlay[];
@@ -606,8 +608,12 @@ function MapPinMarkerBadge({
 }) {
   if (role === 'origin') {
     return (
-      <div className="flex flex-col items-center pointer-events-none select-none">
-        <span className="px-2 py-0.5 rounded-full border border-[#1D4ED8] bg-[#1A73E8] text-white text-[10px] font-bold shadow-md whitespace-nowrap mb-1 leading-tight">
+      <div
+        tabIndex={0}
+        aria-label={label}
+        className="map-hover-pin cursor-pointer select-none outline-none"
+      >
+        <span className="map-hover-pin-label px-2 py-0.5 rounded-full border border-[#1D4ED8] bg-[#1A73E8] text-white text-[10px] font-bold shadow-md leading-tight">
           {label}
         </span>
         <span className="relative flex items-center justify-center w-6 h-6">
@@ -619,9 +625,13 @@ function MapPinMarkerBadge({
   }
   const isVendor = role === 'vendor';
   return (
-    <div className="flex flex-col items-center pointer-events-none select-none">
+    <div
+      tabIndex={0}
+      aria-label={label}
+      className="map-hover-pin cursor-pointer select-none outline-none"
+    >
       <span
-        className={`px-2 py-0.5 rounded-md border text-white text-[11px] font-bold shadow-md whitespace-nowrap mb-1 leading-tight ${
+        className={`map-hover-pin-label px-2.5 py-1 rounded-md border text-white text-[11px] font-bold shadow-lg leading-tight ${
           isVendor ? 'bg-[#111827] border-black' : 'bg-[#DC2626] border-[#991B1B]'
         }`}
       >
@@ -633,7 +643,7 @@ function MapPinMarkerBadge({
         viewBox="0 0 28 36"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className="drop-shadow-md"
+        className="drop-shadow-md transition-transform duration-150 hover:scale-110"
       >
         <path
           d="M14 1.5C7.09644 1.5 1.5 7.09644 1.5 14C1.5 23.25 14 34.5 14 34.5C14 34.5 26.5 23.25 26.5 14C26.5 7.09644 20.9036 1.5 14 1.5Z"
@@ -1780,6 +1790,7 @@ function GoogleMapInner({
   liveEtaMinutes,
   trackingStatus,
   telemetryBadgeClassName,
+  followControlsClassName,
   extraRiders,
   onSelectRiderPin,
   riderZones,
@@ -1857,6 +1868,12 @@ function GoogleMapInner({
     ? { lat: secondaryPoint.lat, lng: secondaryPoint.lng }
     : null;
   const activeRouteDest = riderPoint ? riderTarget || center : center;
+  const hideOverlappingSecondaryPin = shouldHideOverlappingSecondaryPin({
+    animateRiderVehicle,
+    riderPoint,
+    secondaryPoint,
+    status: trackingStatus,
+  });
 
   const emitLocation = (lat: number, lng: number, shouldSkipPan = true) => {
     if (!onSelectLocation || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
@@ -2133,14 +2150,19 @@ function GoogleMapInner({
                     slug={rest.slug}
                     ariaLabel={pinAriaLabel}
                     onSelect={() => triggerRestaurantPinSelect(rest.id)}
-                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold shadow-md border cursor-pointer hover:scale-110 transition-transform ${
+                    className={`map-hover-pin inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold shadow-md border cursor-pointer hover:scale-110 transition-transform ${
                       rest.isOpen
                         ? 'bg-amber-400 text-[#1F2937] border-white'
                         : 'bg-neutral-300 text-neutral-700 border-white'
                     }`}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#E21B70] shrink-0" />
-                    <span className="whitespace-nowrap">{compactTag}</span>
+                    <span className="map-hover-pin-label px-2 py-0.5 rounded-full bg-[#111827] text-white border border-white text-[10px] font-bold shadow-md">
+                      {displayName}
+                    </span>
+                    <span className="inline-flex items-center gap-0.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#E21B70] shrink-0" />
+                      <span className="whitespace-nowrap">{compactTag}</span>
+                    </span>
                   </GoogleMapPinButton>
                 ) : (
                   <GoogleMapPinButton
@@ -2148,13 +2170,16 @@ function GoogleMapInner({
                     slug={rest.slug}
                     ariaLabel={pinAriaLabel}
                     onSelect={() => triggerRestaurantPinSelect(rest.id)}
-                    className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] shadow-md border-2 cursor-pointer hover:scale-110 transition-transform ${
+                    className={`map-hover-pin w-6 h-6 rounded-full flex items-center justify-center text-[11px] shadow-md border-2 cursor-pointer hover:scale-110 transition-transform ${
                       rest.isOpen
                         ? 'bg-white text-[#E21B70] border-[#E21B70]'
                         : 'bg-neutral-200 text-neutral-500 border-white'
                     }`}
                   >
-                    🍽️
+                    <span className="map-hover-pin-label px-2 py-0.5 rounded-full bg-[#111827] text-white border border-white text-[10px] font-bold shadow-md">
+                      {displayName} · ★{rest.rating.toFixed(1)}
+                    </span>
+                    <span>🍽️</span>
                   </GoogleMapPinButton>
                 )}
               </AdvancedMarker>
@@ -2177,9 +2202,10 @@ function GoogleMapInner({
             />
           </AdvancedMarker>
         )}
-        {isGoogleMapsReady && secondaryPoint && (
+        {isGoogleMapsReady && secondaryPoint && !hideOverlappingSecondaryPin && (
           <AdvancedMarker
             position={{ lat: secondaryPoint.lat, lng: secondaryPoint.lng }}
+            zIndex={65}
             title={
               secondaryPinRole === 'origin'
                 ? secondaryPoint.label
@@ -2228,19 +2254,36 @@ function GoogleMapInner({
               key={er.id}
               position={{ lat: er.lat, lng: er.lng }}
               title={er.label}
+              zIndex={er.selected ? 115 : 70}
               onClick={() => onSelectRiderPin?.(er.id)}
             >
               <div
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-md border-2 ${
-                  er.selected
-                    ? 'bg-[#E21B70] text-white border-white scale-110'
-                    : er.isAvailable
-                    ? 'bg-emerald-600 text-white border-white'
-                    : 'bg-neutral-600 text-white border-white'
-                }`}
+                data-force-label={er.selected ? 'true' : undefined}
+                aria-label={er.label}
+                className="map-hover-pin cursor-pointer select-none"
               >
-                <Bike className="w-3 h-3 shrink-0" />
-                <span>{er.label}</span>
+                <span
+                  className={`map-hover-pin-label px-2.5 py-0.5 rounded-full text-[10px] font-bold shadow-md border border-white ${
+                    er.selected
+                      ? 'bg-[#E21B70] text-white'
+                      : er.isAvailable
+                      ? 'bg-[#111827] text-white'
+                      : 'bg-neutral-700 text-white'
+                  }`}
+                >
+                  {er.label}
+                </span>
+                <div
+                  className={`w-8 h-8 rounded-full flex items-center justify-center shadow-md border-2 border-white transition-transform hover:scale-110 ${
+                    er.selected
+                      ? 'bg-[#E21B70] text-white scale-110'
+                      : er.isAvailable
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-neutral-600 text-white'
+                  }`}
+                >
+                  <Bike className="w-4 h-4 shrink-0" />
+                </div>
               </div>
             </AdvancedMarker>
           ))}
@@ -2293,7 +2336,12 @@ function GoogleMapInner({
         )}
       </GoogleMap>
       {animateRiderVehicle && riderPoint && (
-        <div className="absolute top-14 left-2.5 sm:top-2.5 sm:left-auto sm:right-14 z-[425] flex items-center gap-1.5">
+        <div
+          className={`${
+            followControlsClassName ||
+            'absolute top-14 left-2.5 sm:top-2.5 sm:left-auto sm:right-14'
+          } z-[425] flex items-center gap-1.5`}
+        >
           <button
             type="button"
             data-testid="map-follow-rider-btn"
@@ -2420,8 +2468,8 @@ function GoogleMapInner({
 function buildLeafletPinHtml(label: string, role: 'user' | 'vendor' | 'origin'): string {
   if (role === 'origin') {
     return `
-      <div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-75%);pointer-events:auto;">
-        <span style="padding:2px 8px;border-radius:9999px;background:#1A73E8;border:1px solid #1D4ED8;color:#ffffff;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.28);margin-bottom:4px;line-height:1.25;">${escapeHtml(label)}</span>
+      <div class="map-hover-pin" style="transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer;">
+        <span class="map-hover-pin-label" style="padding:2px 8px;border-radius:9999px;background:#1A73E8;border:1px solid #1D4ED8;color:#ffffff;font-size:10px;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,0.28);line-height:1.25;">${escapeHtml(label)}</span>
         <span style="width:16px;height:16px;border-radius:9999px;background:#1A73E8;border:2.5px solid #ffffff;box-shadow:0 0 0 5px rgba(59,130,246,0.28);display:inline-block;"></span>
       </div>
     `;
@@ -2430,8 +2478,8 @@ function buildLeafletPinHtml(label: string, role: 'user' | 'vendor' | 'origin'):
   const fill = isVendor ? '#111827' : '#DC2626';
   const stroke = isVendor ? '#000000' : '#991B1B';
   return `
-    <div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);pointer-events:auto;">
-      <span style="padding:2px 8px;border-radius:6px;background:${fill};border:1px solid ${stroke};color:#ffffff;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.28);margin-bottom:3px;line-height:1.25;">${escapeHtml(label)}</span>
+    <div class="map-hover-pin" style="transform:translate(-50%,-100%);pointer-events:auto;cursor:pointer;">
+      <span class="map-hover-pin-label" style="padding:3px 9px;border-radius:6px;background:${fill};border:1px solid ${stroke};color:#ffffff;font-size:11px;font-weight:700;box-shadow:0 3px 10px rgba(0,0,0,0.28);line-height:1.25;">${escapeHtml(label)}</span>
       <svg width="26" height="34" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 2px 4px rgba(0,0,0,0.32));">
         <path d="M14 1.5C7.09644 1.5 1.5 7.09644 1.5 14C1.5 23.25 14 34.5 14 34.5C14 34.5 26.5 23.25 26.5 14C26.5 7.09644 20.9036 1.5 14 1.5Z" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
         <circle cx="14" cy="13.5" r="4.8" fill="#FFFFFF"/>
@@ -2447,19 +2495,22 @@ function buildLeafletRiderHtml(
   vehicleMode: DeliveryVehicleMode = 'motorbike'
 ): string {
   const bg = selected ? '#E21B70' : isAvailable ? '#059669' : '#4B5563';
+  const labelBg = selected ? '#E21B70' : '#111827';
   const badgeSvg =
     vehicleMode === 'bicycle'
-      ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>'
+      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>'
       : vehicleMode === 'car'
-      ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><path d="M5 11l2-5h10l2 5"/><rect x="3" y="11" width="18" height="6" rx="2"/><circle cx="7" cy="17.5" r="1.5"/><circle cx="17" cy="17.5" r="1.5"/></svg>'
+      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><path d="M5 11l2-5h10l2 5"/><rect x="3" y="11" width="18" height="6" rx="2"/><circle cx="7" cy="17.5" r="1.5"/><circle cx="17" cy="17.5" r="1.5"/></svg>'
       : vehicleMode === 'auto'
-      ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><path d="M5 16V9a4 4 0 0 1 4-4h6l3 5v6H5Z"/><circle cx="7.5" cy="17.5" r="2"/><circle cx="16.5" cy="17.5" r="2"/></svg>'
-      : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><circle cx="5.5" cy="17" r="3"/><circle cx="18.5" cy="17" r="3"/><path d="M5.5 17H11l3-6h3.5l1 3"/></svg>';
+      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><path d="M5 16V9a4 4 0 0 1 4-4h6l3 5v6H5Z"/><circle cx="7.5" cy="17.5" r="2"/><circle cx="16.5" cy="17.5" r="2"/></svg>'
+      : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><circle cx="5.5" cy="17" r="3"/><circle cx="18.5" cy="17" r="3"/><path d="M5.5 17H11l3-6h3.5l1 3"/></svg>';
   return `
-    <div style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:9999px;background:${bg};color:#fff;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.28);white-space:nowrap;transform:translate(-50%,-50%);">
-      <span style="width:7px;height:7px;border-radius:9999px;background:#A7F3D0;display:inline-block;"></span>
-      ${badgeSvg}
-      <span>${escapeHtml(label)}</span>
+    <div class="map-hover-pin" ${selected ? 'data-force-label="true"' : ''} style="transform:translate(-50%,-50%);cursor:pointer;">
+      <span class="map-hover-pin-label" style="padding:2px 9px;border-radius:9999px;background:${labelBg};color:#ffffff;font-size:10px;font-weight:700;border:1.5px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.28);">${escapeHtml(label)}</span>
+      <div style="position:relative;width:30px;height:30px;border-radius:9999px;background:${bg};color:#fff;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;">
+        <span style="position:absolute;top:-2px;right:-2px;width:8px;height:8px;border-radius:9999px;background:${isAvailable ? '#34D399' : '#9CA3AF'};border:1.5px solid #fff;"></span>
+        ${badgeSvg}
+      </div>
     </div>
   `;
 }
@@ -2503,7 +2554,8 @@ function buildLeafletRestaurantPinHtml(
       const bg = rest.isOpen ? '#FBBF24' : '#D1D5DB';
       const color = rest.isOpen ? '#111827' : '#374151';
       return `
-        <div data-testid="map-restaurant-pin-${rest.id}" data-restaurant-slug="${escapeHtml(rest.slug)}" style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
+        <div class="map-hover-pin" data-testid="map-restaurant-pin-${rest.id}" data-restaurant-slug="${escapeHtml(rest.slug)}" style="transform:translate(-50%,-100%);cursor:pointer;">
+          <span class="map-hover-pin-label" style="padding:2px 8px;border-radius:9999px;background:#111827;color:#ffffff;border:1.5px solid #ffffff;font-size:10px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,0.28);">${escapeHtml(name)}</span>
           <div style="display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:9999px;background:${bg};color:${color};border:1.5px solid #ffffff;font-size:10px;font-weight:900;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.24);">
             <span style="width:6px;height:6px;border-radius:9999px;background:#E21B70;display:inline-block;"></span>
             <span>${escapeHtml(compactTag)}</span>
@@ -2515,7 +2567,10 @@ function buildLeafletRestaurantPinHtml(
     const dotBg = rest.isOpen ? '#FFFFFF' : '#E5E7EB';
     const dotBorder = rest.isOpen ? '#E21B70' : '#9CA3AF';
     return `
-      <div data-testid="map-restaurant-pin-${rest.id}" data-restaurant-slug="${escapeHtml(rest.slug)}" style="transform:translate(-50%,-50%);width:24px;height:24px;border-radius:9999px;background:${dotBg};border:2px solid ${dotBorder};display:flex;align-items:center;justify-content:center;font-size:11px;box-shadow:0 2px 6px rgba(0,0,0,0.22);cursor:pointer;">🍽️</div>
+      <div class="map-hover-pin" data-testid="map-restaurant-pin-${rest.id}" data-restaurant-slug="${escapeHtml(rest.slug)}" style="transform:translate(-50%,-50%);cursor:pointer;">
+        <span class="map-hover-pin-label" style="padding:2px 8px;border-radius:9999px;background:#111827;color:#ffffff;border:1.5px solid #ffffff;font-size:10px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,0.28);">${escapeHtml(`${name} · ★${rest.rating.toFixed(1)}`)}</span>
+        <div style="width:24px;height:24px;border-radius:9999px;background:${dotBg};border:2px solid ${dotBorder};display:flex;align-items:center;justify-content:center;font-size:11px;box-shadow:0 2px 6px rgba(0,0,0,0.22);">🍽️</div>
+      </div>
     `;
   }
 
@@ -2557,6 +2612,7 @@ function FallbackDhakaMap({
   liveEtaMinutes,
   trackingStatus,
   telemetryBadgeClassName,
+  followControlsClassName,
   extraRiders,
   onSelectRiderPin,
   riderZones,
@@ -2648,6 +2704,12 @@ function FallbackDhakaMap({
   const activeOriginLng = riderPoint ? riderPoint.lng : secondaryPoint?.lng;
   const activeDestLat = riderPoint ? (riderTarget?.lat ?? center.lat) : center.lat;
   const activeDestLng = riderPoint ? (riderTarget?.lng ?? center.lng) : center.lng;
+  const hideOverlappingSecondaryPin = shouldHideOverlappingSecondaryPin({
+    animateRiderVehicle,
+    riderPoint,
+    secondaryPoint,
+    status: trackingStatus,
+  });
 
   useEffect(() => {
     if (
@@ -2998,7 +3060,7 @@ function FallbackDhakaMap({
       }
     }
 
-    if (secondaryPoint) {
+    if (secondaryPoint && !hideOverlappingSecondaryPin) {
       const secLabel =
         secondaryPinRole === 'origin'
           ? secondaryPoint.label
@@ -3349,7 +3411,11 @@ function FallbackDhakaMap({
       <div ref={containerRef} className="w-full h-full z-0" />
 
       {animateRiderVehicle && riderPoint && (
-        <div className="absolute top-2 left-12 z-[425] flex items-center gap-1.5">
+        <div
+          className={`${
+            followControlsClassName || 'absolute top-2 left-12'
+          } z-[425] flex items-center gap-1.5`}
+        >
           <button
             type="button"
             data-testid="map-follow-rider-btn"
@@ -3779,6 +3845,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
         liveEtaMinutes={props.liveEtaMinutes}
         trackingStatus={props.trackingStatus}
         telemetryBadgeClassName={props.telemetryBadgeClassName}
+        followControlsClassName={props.followControlsClassName}
         extraRiders={props.extraRiders}
         onSelectRiderPin={props.onSelectRiderPin}
         riderZones={props.riderZones}
@@ -3831,6 +3898,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
             liveEtaMinutes={props.liveEtaMinutes}
             trackingStatus={props.trackingStatus}
             telemetryBadgeClassName={props.telemetryBadgeClassName}
+            followControlsClassName={props.followControlsClassName}
             extraRiders={props.extraRiders}
             onSelectRiderPin={props.onSelectRiderPin}
             riderZones={props.riderZones}

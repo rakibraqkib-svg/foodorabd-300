@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="foodronBgGrad" x1="10" y1="8" x2="118" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF338B" />
+      <stop offset="50%" stop-color="#E21B70" />
+      <stop offset="100%" stop-color="#9A0947" />
+    </linearGradient>
+    <filter id="foodronShadow" x="-12%" y="-12%" width="124%" height="128%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#5D0429" flood-opacity="0.32" />
+    </filter>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#foodronBgGrad)" />
+  <rect x="6.5" y="6.5" width="115" height="115" rx="27.5" stroke="rgba(255,255,255,0.28)" stroke-width="1.8" />
+  <g filter="url(#foodronShadow)">
+    <circle cx="64" cy="24" r="5" fill="#FFFFFF" />
+    <path
+      d="M36 49C36 33.5 48.5 24 64 24C79.5 24 92 33.5 92 49H36Z"
+      fill="#FFFFFF"
+    />
+    <path
+      d="M30 53H98C98 59.5 93 64 86.5 64H56.5L53.5 72H81C81 78 76.2 82.5 70 82.5H49.5L43 102H30L43 64H36.5C32.5 64 30 60 30 53Z"
+      fill="#FFFFFF"
+    />
+  </g>
+</svg>

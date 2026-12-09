@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { eq, sql } from 'drizzle-orm';
 import { verifySupabaseAccessToken } from '../lib/supabase-admin.ts';
 import { db, withDbRetry } from '../db/index.ts';

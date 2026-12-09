@@ -58,13 +58,13 @@ import {
   toggleCustomerFavorite,
 } from './src/db/queries.ts';
 import {
-  AuthRequest,
+  type AuthRequest,
   getOrCreateUser,
   optionalAuth,
   requireAuth,
   requireRole,
   signSandboxToken,
-  UserRole,
+  type UserRole,
 } from './src/middleware/auth.ts';
 import { supabaseServer } from './src/lib/supabase-admin.ts';
 import {
@@ -85,7 +85,7 @@ import {
   canRiderAcceptOrders,
   canTransitionOrderStatus,
   canVendorProcessPrepaidOrder,
-  DeliveryMode,
+  type DeliveryMode,
   doesEmailMatchOrder,
   estimateDeliveryFeeAndEta,
   evaluateDeliveryOnlineConversion,
@@ -104,8 +104,8 @@ import {
   normalizeAiProviderCode,
   normalizeGatewayCode,
   normalizePartnerProductInput,
-  OrderStatus,
-  PaymentMethod,
+  type OrderStatus,
+  type PaymentMethod,
   pickNearestStandbyRider,
   resolveRiderCashCollectAmount,
   selectAutoBangladeshiDeliveryService,
@@ -137,6 +137,12 @@ import {
   resolveAbsoluteSeoUrl,
 } from './src/lib/marketplace-logic.ts';
 import { mergeStorefrontConfig } from './src/lib/storefront-config.ts';
+import {
+  DHAKA_BEST_RESTAURANTS,
+  getDefaultCoverForCuisine,
+  isCuratedRestaurantAlreadyAdded,
+  normalizeRestaurantLookupName,
+} from './src/lib/dhaka-restaurants-catalog.ts';
 import { getDeliveryProvider } from './src/services/delivery.ts';
 import {
   fetchBdtExchangeRates,
@@ -182,8 +188,12 @@ import {
   parsePositiveIntId,
   sanitizeNoteText,
   sanitizeOrderDetailForPublicTracking,
+  validateBangladeshNid,
+  validateBangladeshPhone,
+  validateBangladeshTradeLicense,
   validateCheckoutPaymentCompatibility,
   validateContactPhone,
+  validateRiderNidOrLicense,
 } from './src/lib/order-security.ts';
 
 const authRateLimitBuckets = new Map<string, number[]>();
@@ -3581,6 +3591,28 @@ app.post('/api/restaurants/register', requireAuth, async (req: AuthRequest, res)
     return res.status(400).json({ error: 'Please complete all restaurant onboarding fields' });
   }
 
+  const phoneCheck = validateBangladeshPhone(parsed.data.phone);
+  if (phoneCheck.valid === false) {
+    return res.status(400).json({ error: phoneCheck.reason });
+  }
+  const tradeCheck = validateBangladeshTradeLicense(parsed.data.tradeLicense, { required: true });
+  if (tradeCheck.valid === false) {
+    return res.status(400).json({ error: tradeCheck.reason });
+  }
+  const nidCheck = validateBangladeshNid(parsed.data.nidNumber, { required: true });
+  if (nidCheck.valid === false) {
+    return res.status(400).json({ error: nidCheck.reason });
+  }
+  const normalizedPayoutMethod = parsed.data.payoutMethod.trim().toLowerCase();
+  if (['bkash', 'nagad', 'rocket', 'upay'].includes(normalizedPayoutMethod)) {
+    const payoutPhoneCheck = validateBangladeshPhone(parsed.data.payoutAccount);
+    if (payoutPhoneCheck.valid === false) {
+      return res.status(400).json({
+        error: `Invalid ${parsed.data.payoutMethod} account number: ${payoutPhoneCheck.reason}`,
+      });
+    }
+  }
+
   try {
     const isOwnerAdmin = req.user!.role === 'admin' || req.user!.role === 'super_admin';
     const existingOwned = await db
@@ -3613,12 +3645,12 @@ app.post('/api/restaurants/register', requireAuth, async (req: AuthRequest, res)
         address: parsed.data.address,
         lat: parsed.data.lat,
         lng: parsed.data.lng,
-        phone: parsed.data.phone,
+        phone: phoneCheck.normalized,
         email: parsed.data.email,
         logoUrl: parsed.data.logoUrl?.trim() || '',
         coverUrl: parsed.data.coverUrl?.trim() || IMG_BANGLA,
-        tradeLicense: parsed.data.tradeLicense,
-        nidNumber: parsed.data.nidNumber,
+        tradeLicense: tradeCheck.normalized,
+        nidNumber: nidCheck.normalized,
         payoutMethod: parsed.data.payoutMethod,
         payoutAccount: parsed.data.payoutAccount,
         deliveryFee: parsed.data.deliveryFee,
@@ -3676,6 +3708,10 @@ app.post(
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Please complete all branch fields.' });
+    }
+    const branchPhoneCheck = validateBangladeshPhone(parsed.data.phone);
+    if (branchPhoneCheck.valid === false) {
+      return res.status(400).json({ error: branchPhoneCheck.reason });
     }
 
     try {
@@ -3741,7 +3777,7 @@ app.post(
           address: parsed.data.address,
           lat: parsed.data.lat,
           lng: parsed.data.lng,
-          phone: parsed.data.phone,
+          phone: branchPhoneCheck.normalized,
           email: primary.email,
           logoUrl: primary.logoUrl || '',
           coverUrl: primary.coverUrl || IMG_BANGLA,
@@ -5348,6 +5384,13 @@ app.patch(
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ error: 'Invalid rider update payload' });
 
+    if (parsed.data.phone !== undefined) {
+      const pCheck = validateBangladeshPhone(parsed.data.phone);
+      if (pCheck.valid === false) {
+        return res.status(400).json({ error: pCheck.reason });
+      }
+    }
+
     try {
       const existing = await db.select().from(riders).where(eq(riders.id, riderId)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: 'Rider not found' });
@@ -5788,6 +5831,14 @@ app.post('/api/rider-jobs/:id/apply', optionalAuth, async (req: AuthRequest, res
       error: parsed.success ? 'Invalid job ID' : parsed.error.issues[0]?.message || 'Invalid application',
     });
   }
+  const jobPhoneCheck = validateBangladeshPhone(parsed.data.phone);
+  if (jobPhoneCheck.valid === false) {
+    return res.status(400).json({ error: jobPhoneCheck.reason });
+  }
+  const jobNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  if (jobNidCheck.valid === false) {
+    return res.status(400).json({ error: jobNidCheck.reason });
+  }
 
   try {
     const jobRows = await db.select().from(riderJobs).where(eq(riderJobs.id, jobId)).limit(1);
@@ -5803,11 +5854,11 @@ app.post('/api/rider-jobs/:id/apply', optionalAuth, async (req: AuthRequest, res
         restaurantId: job.restaurantId,
         applicantUid: req.user?.uid || '',
         fullName: parsed.data.fullName,
-        phone: parsed.data.phone,
+        phone: jobPhoneCheck.normalized,
         email: parsed.data.email.toLowerCase(),
         vehicleType: parsed.data.vehicleType,
         zone: parsed.data.zone,
-        nidNumber: parsed.data.nidNumber,
+        nidNumber: jobNidCheck.normalized,
         experienceNote: parsed.data.experienceNote,
         status: 'pending',
       })
@@ -6444,10 +6495,13 @@ app.post('/api/riders/apply', async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: 'Please complete all rider job application fields.' });
   }
-  if (!isBicycleVehicleType(parsed.data.vehicleType) && parsed.data.nidNumber.length < 4) {
-    return res.status(400).json({
-      error: 'Please enter your NID or Driving License number (or select Bicycle if riding without a license).',
-    });
+  const riderPhoneCheck = validateBangladeshPhone(parsed.data.phone);
+  if (riderPhoneCheck.valid === false) {
+    return res.status(400).json({ error: riderPhoneCheck.reason });
+  }
+  const riderNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  if (riderNidCheck.valid === false) {
+    return res.status(400).json({ error: riderNidCheck.reason });
   }
 
   const emailLower = parsed.data.email.trim().toLowerCase();
@@ -6490,7 +6544,7 @@ app.post('/api/riders/apply', async (req, res) => {
         .update(users)
         .set({
           fullName: parsed.data.fullName,
-          phone: parsed.data.phone,
+          phone: riderPhoneCheck.normalized,
           role: existingUsers[0].role === 'restaurant_owner' ? 'rider' : 'rider',
           updatedAt: new Date(),
         })
@@ -6501,7 +6555,7 @@ app.post('/api/riders/apply', async (req, res) => {
         uid,
         email: emailLower,
         fullName: parsed.data.fullName,
-        phone: parsed.data.phone,
+        phone: riderPhoneCheck.normalized,
         role: 'rider',
       });
       if (parsed.data.password && parsed.data.password.length >= 6) {
@@ -6531,11 +6585,11 @@ app.post('/api/riders/apply', async (req, res) => {
             .update(riders)
             .set({
               fullName: parsed.data.fullName,
-              phone: parsed.data.phone,
+              phone: riderPhoneCheck.normalized,
               email: emailLower,
               vehicleType: parsed.data.vehicleType,
               zone: parsed.data.zone,
-              nidNumber: parsed.data.nidNumber,
+              nidNumber: riderNidCheck.normalized,
               currentLat: startLat,
               currentLng: startLng,
               locationUpdatedAt: new Date(),
@@ -6547,11 +6601,11 @@ app.post('/api/riders/apply', async (req, res) => {
             .values({
               uid,
               fullName: parsed.data.fullName,
-              phone: parsed.data.phone,
+              phone: riderPhoneCheck.normalized,
               email: emailLower,
               vehicleType: parsed.data.vehicleType,
               zone: parsed.data.zone,
-              nidNumber: parsed.data.nidNumber,
+              nidNumber: riderNidCheck.normalized,
               currentLat: startLat,
               currentLng: startLng,
               locationUpdatedAt: new Date(),
@@ -6614,10 +6668,13 @@ app.post('/api/riders/register', requireAuth, async (req: AuthRequest, res) => {
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid rider registration data' });
-  if (!isBicycleVehicleType(parsed.data.vehicleType) && parsed.data.nidNumber.length < 4) {
-    return res.status(400).json({
-      error: 'Please enter your NID or Driving License number (Bicycle riders may leave this optional).',
-    });
+  const regPhoneCheck = validateBangladeshPhone(parsed.data.phone);
+  if (regPhoneCheck.valid === false) {
+    return res.status(400).json({ error: regPhoneCheck.reason });
+  }
+  const regNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  if (regNidCheck.valid === false) {
+    return res.status(400).json({ error: regNidCheck.reason });
   }
 
   try {
@@ -6636,10 +6693,10 @@ app.post('/api/riders/register', requireAuth, async (req: AuthRequest, res) => {
             .update(riders)
             .set({
               fullName: parsed.data.fullName,
-              phone: parsed.data.phone,
+              phone: regPhoneCheck.normalized,
               vehicleType: parsed.data.vehicleType,
               zone: parsed.data.zone,
-              nidNumber: parsed.data.nidNumber,
+              nidNumber: regNidCheck.normalized,
               currentLat: startLat,
               currentLng: startLng,
               locationUpdatedAt: new Date(),
@@ -6651,11 +6708,11 @@ app.post('/api/riders/register', requireAuth, async (req: AuthRequest, res) => {
             .values({
               uid: req.user!.uid,
               fullName: parsed.data.fullName,
-              phone: parsed.data.phone,
+              phone: regPhoneCheck.normalized,
               email: parsed.data.email.trim().toLowerCase(),
               vehicleType: parsed.data.vehicleType,
               zone: parsed.data.zone,
-              nidNumber: parsed.data.nidNumber,
+              nidNumber: regNidCheck.normalized,
               currentLat: startLat,
               currentLng: startLng,
               locationUpdatedAt: new Date(),
@@ -6780,8 +6837,10 @@ app.patch(
         .from(orders)
         .where(eq(orders.riderUid, riderUid));
 
+      const notifiedRestaurantIds = new Set<number>();
       for (const ord of activeRiderOrders) {
         if (!['delivered', 'cancelled'].includes(ord.status)) {
+          notifiedRestaurantIds.add(ord.restaurantId);
           broadcastOrderEvent('rider:location', {
             orderId: ord.id,
             orderNumber: ord.orderNumber,
@@ -6795,6 +6854,24 @@ app.patch(
             lng: updated[0].currentLng,
           });
         }
+      }
+
+      if (
+        updated[0].restaurantId &&
+        !notifiedRestaurantIds.has(updated[0].restaurantId)
+      ) {
+        broadcastOrderEvent('rider:location', {
+          orderId: 0,
+          orderNumber: '',
+          restaurantId: updated[0].restaurantId,
+          restaurantName: '',
+          customerUid: '',
+          riderUid,
+          riderName: updated[0].fullName,
+          status: updated[0].isAvailable ? 'ready' : 'confirmed',
+          lat: updated[0].currentLat,
+          lng: updated[0].currentLng,
+        });
       }
 
       res.json({ rider: updated[0] });
@@ -7478,6 +7555,10 @@ app.post(
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid restaurant creation payload' });
     }
+    const adminRestPhoneCheck = validateContactPhone(parsed.data.phone);
+    if (adminRestPhoneCheck.valid === false) {
+      return res.status(400).json({ error: adminRestPhoneCheck.reason });
+    }
 
     try {
       const slugBase = parsed.data.name
@@ -7499,7 +7580,7 @@ app.post(
           address: parsed.data.address,
           lat: Number.isFinite(parsed.data.lat) ? (parsed.data.lat as number) : 23.7937,
           lng: Number.isFinite(parsed.data.lng) ? (parsed.data.lng as number) : 90.4066,
-          phone: parsed.data.phone,
+          phone: adminRestPhoneCheck.normalized,
           email: parsed.data.email,
           logoUrl: parsed.data.logoUrl?.trim() || '',
           coverUrl: parsed.data.coverUrl || IMG_BANGLA,
@@ -7526,6 +7607,208 @@ app.post(
       });
 
       res.status(201).json({ restaurant: inserted[0] });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.post(
+  '/api/admin/restaurants/import-dhaka',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const schema = z.object({
+      presetSlugs: z.array(z.string().min(2)).max(40).optional().default([]),
+      customRestaurants: z
+        .array(
+          z.object({
+            name: z.string().min(2).max(120),
+            nameBn: z.string().min(1).max(120).optional(),
+            area: z.string().min(2).max(80),
+            cuisine: z.string().min(2).max(60),
+            address: z.string().min(3).max(220),
+            phone: z.string().min(6).max(40),
+            deliveryFee: z.number().int().min(0).max(500).optional().default(49),
+            minOrder: z.number().int().min(0).max(10000).optional().default(180),
+            coverUrl: z.string().max(400).optional(),
+          })
+        )
+        .max(40)
+        .optional()
+        .default([]),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid bulk Dhaka restaurants payload' });
+    }
+
+    const { presetSlugs, customRestaurants } = parsed.data;
+    if (presetSlugs.length === 0 && customRestaurants.length === 0) {
+      return res.status(400).json({ error: 'Select at least one restaurant or enter custom restaurants to import.' });
+    }
+
+    for (const item of customRestaurants) {
+      const phoneCheck = validateContactPhone(item.phone);
+      if (phoneCheck.valid === false) {
+        return res.status(400).json({ error: `${item.name}: ${phoneCheck.reason}` });
+      }
+    }
+
+    try {
+      const existingRows = await db
+        .select({ id: restaurants.id, slug: restaurants.slug, name: restaurants.name })
+        .from(restaurants);
+
+      const addedRestaurants: any[] = [];
+      const skippedNames: string[] = [];
+
+      const presetSet = new Set(presetSlugs);
+      const selectedPresets = DHAKA_BEST_RESTAURANTS.filter((r) => presetSet.has(r.slug));
+
+      for (const preset of selectedPresets) {
+        if (isCuratedRestaurantAlreadyAdded(preset, existingRows)) {
+          skippedNames.push(preset.name);
+          continue;
+        }
+        const uniqueSlug = `${preset.slug}-${Date.now().toString(36).slice(-4)}`;
+        const [inserted] = await db
+          .insert(restaurants)
+          .values({
+            ownerUid: req.user!.uid,
+            name: preset.name,
+            nameBn: preset.nameBn,
+            slug: uniqueSlug,
+            description: preset.description,
+            cuisine: preset.cuisine,
+            area: preset.area,
+            address: preset.address,
+            lat: preset.lat,
+            lng: preset.lng,
+            phone: preset.phone,
+            email: preset.email,
+            logoUrl: '',
+            coverUrl: preset.coverUrl,
+            deliveryTimeMin: preset.deliveryTimeMin,
+            deliveryFee: preset.deliveryFee,
+            minOrder: preset.minOrder,
+            priceTier: preset.priceTier,
+            discountPct: 0,
+            openingHours: preset.openingHours,
+            deliveryMode: 'platform',
+            commissionRate: '15.00',
+            subscriptionPlan: 'basic',
+            isSponsored: preset.isSponsored,
+            isNew: true,
+            isOpen: true,
+            status: 'approved',
+          })
+          .returning();
+
+        if (inserted && preset.starterItems.length > 0) {
+          await db.insert(foodItems).values(
+            preset.starterItems.map((item, idx) => ({
+              restaurantId: inserted.id,
+              category: item.category,
+              name: item.name,
+              nameBn: item.nameBn,
+              description: item.description,
+              imageUrl: item.imageUrl,
+              price: item.price,
+              discountPrice: null,
+              inStock: true,
+              isAvailable: true,
+              isVisibleOnStorefront: true,
+              isPopular: idx === 0,
+              variationsJson: [{ name: 'Regular', priceDelta: 0 }],
+              addonsJson: [],
+            }))
+          );
+        }
+
+        if (inserted) {
+          existingRows.push({ id: inserted.id, slug: inserted.slug, name: inserted.name });
+          addedRestaurants.push(inserted);
+        }
+      }
+
+      for (const custom of customRestaurants) {
+        const normName = normalizeRestaurantLookupName(custom.name);
+        const already = existingRows.some(
+          (r) => normalizeRestaurantLookupName(r.name || '') === normName
+        );
+        if (already) {
+          skippedNames.push(custom.name);
+          continue;
+        }
+        const phoneCheck = validateContactPhone(custom.phone);
+        if (phoneCheck.valid === false) continue;
+
+        const slugBase = custom.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, '') || 'dhaka-kitchen';
+        const uniqueSlug = `${slugBase}-${Date.now().toString(36).slice(-4)}`;
+
+        const [inserted] = await db
+          .insert(restaurants)
+          .values({
+            ownerUid: req.user!.uid,
+            name: custom.name.trim(),
+            nameBn: (custom.nameBn || custom.name).trim(),
+            slug: uniqueSlug,
+            description: `${custom.name.trim()} in ${custom.area.trim()}, Dhaka.`,
+            cuisine: custom.cuisine.trim(),
+            area: custom.area.trim(),
+            address: custom.address.trim(),
+            lat: 23.7937,
+            lng: 90.4066,
+            phone: phoneCheck.normalized,
+            email: 'partner@foodora.bd',
+            logoUrl: '',
+            coverUrl: custom.coverUrl?.trim() || getDefaultCoverForCuisine(custom.cuisine),
+            deliveryTimeMin: 30,
+            deliveryFee: custom.deliveryFee,
+            minOrder: custom.minOrder,
+            priceTier: '৳৳',
+            discountPct: 0,
+            openingHours: '10:00 AM - 11:30 PM',
+            deliveryMode: 'platform',
+            commissionRate: '15.00',
+            subscriptionPlan: 'basic',
+            isSponsored: false,
+            isNew: true,
+            isOpen: true,
+            status: 'approved',
+          })
+          .returning();
+
+        if (inserted) {
+          existingRows.push({ id: inserted.id, slug: inserted.slug, name: inserted.name });
+          addedRestaurants.push(inserted);
+        }
+      }
+
+      if (addedRestaurants.length > 0) {
+        await db.insert(auditLogs).values({
+          actorUid: req.user!.uid,
+          action: 'restaurants_bulk_imported',
+          targetType: 'restaurant',
+          targetId: addedRestaurants.map((r) => r.id).join(','),
+          details: JSON.stringify({
+            addedCount: addedRestaurants.length,
+            skippedCount: skippedNames.length,
+            names: addedRestaurants.map((r) => r.name),
+          }),
+        });
+      }
+
+      res.status(addedRestaurants.length > 0 ? 201 : 200).json({
+        addedCount: addedRestaurants.length,
+        skippedCount: skippedNames.length,
+        addedRestaurants,
+        skippedNames,
+      });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -7571,6 +7854,14 @@ app.patch(
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid admin restaurant update' });
+    let nextAdminRestPhone: string | undefined;
+    if (parsed.data.phone !== undefined) {
+      const pCheck = validateContactPhone(parsed.data.phone);
+      if (pCheck.valid === false) {
+        return res.status(400).json({ error: pCheck.reason });
+      }
+      nextAdminRestPhone = pCheck.normalized;
+    }
 
     try {
       const rows = await db.select().from(restaurants).where(eq(restaurants.id, id)).limit(1);
@@ -7585,7 +7876,7 @@ app.patch(
           cuisine: parsed.data.cuisine ?? current.cuisine,
           area: parsed.data.area ?? current.area,
           address: parsed.data.address ?? current.address,
-          phone: parsed.data.phone ?? current.phone,
+          phone: nextAdminRestPhone ?? current.phone,
           email: parsed.data.email ?? current.email,
           lat: parsed.data.lat ?? current.lat,
           lng: parsed.data.lng ?? current.lng,
@@ -8777,6 +9068,14 @@ app.post(
     if (!parsed.success) {
       return res.status(400).json({ error: 'Valid email and full name are required.' });
     }
+    let normalizedUserPhone = '';
+    if (parsed.data.phone && parsed.data.phone.trim()) {
+      const pCheck = validateContactPhone(parsed.data.phone);
+      if (pCheck.valid === false) {
+        return res.status(400).json({ error: pCheck.reason });
+      }
+      normalizedUserPhone = pCheck.normalized;
+    }
 
     const emailLower = parsed.data.email.toLowerCase();
     if (
@@ -8800,7 +9099,7 @@ app.post(
           uid,
           email: emailLower,
           fullName: parsed.data.fullName,
-          phone: parsed.data.phone || '',
+          phone: normalizedUserPhone,
           role: parsed.data.role,
           status: parsed.data.status,
         })
@@ -8874,8 +9173,19 @@ app.patch(
         typeof req.body.fullName === 'string' && req.body.fullName.trim().length >= 2
           ? req.body.fullName.trim().slice(0, 120)
           : target.fullName;
-      const nextPhone =
-        typeof req.body.phone === 'string' ? req.body.phone.trim().slice(0, 40) : target.phone;
+      let nextPhone = target.phone;
+      if (typeof req.body.phone === 'string') {
+        const trimmedPhone = req.body.phone.trim();
+        if (trimmedPhone) {
+          const pCheck = validateContactPhone(trimmedPhone);
+          if (pCheck.valid === false) {
+            return res.status(400).json({ error: pCheck.reason });
+          }
+          nextPhone = pCheck.normalized;
+        } else {
+          nextPhone = '';
+        }
+      }
       const nextEmail =
         typeof req.body.email === 'string' &&
         req.body.email.includes('@') &&
@@ -8994,6 +9304,18 @@ app.post(
     if (!parsed.success) {
       return res.status(400).json({ error: 'Valid rider name, phone, and email are required.' });
     }
+    const adminRiderPhoneCheck = validateBangladeshPhone(parsed.data.phone);
+    if (adminRiderPhoneCheck.valid === false) {
+      return res.status(400).json({ error: adminRiderPhoneCheck.reason });
+    }
+    const adminRiderNidCheck = validateRiderNidOrLicense(
+      parsed.data.nidNumber || '',
+      parsed.data.vehicleType,
+      { optionalForAll: true }
+    );
+    if (adminRiderNidCheck.valid === false) {
+      return res.status(400).json({ error: adminRiderNidCheck.reason });
+    }
 
     try {
       const uid = `rider-${crypto.randomUUID().slice(0, 10)}`;
@@ -9004,10 +9326,10 @@ app.post(
           restaurantId: parsed.data.restaurantId ?? null,
           addedByUid: req.user!.uid,
           fullName: parsed.data.fullName,
-          phone: parsed.data.phone,
+          phone: adminRiderPhoneCheck.normalized,
           email: parsed.data.email.toLowerCase(),
           vehicleType: parsed.data.vehicleType,
-          nidNumber: parsed.data.nidNumber || '',
+          nidNumber: adminRiderNidCheck.normalized,
           zone: parsed.data.zone,
           status: parsed.data.status,
           isAvailable: parsed.data.status === 'approved' ? parsed.data.isAvailable : false,
@@ -9066,11 +9388,31 @@ app.patch(
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid rider update payload' });
     }
+    let nextAdminRiderPhone: string | undefined;
+    if (parsed.data.phone !== undefined) {
+      const pCheck = validateBangladeshPhone(parsed.data.phone);
+      if (pCheck.valid === false) {
+        return res.status(400).json({ error: pCheck.reason });
+      }
+      nextAdminRiderPhone = pCheck.normalized;
+    }
 
     try {
       const existing = await db.select().from(riders).where(eq(riders.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: 'Rider not found' });
       const cur = existing[0];
+      let nextAdminRiderNid: string | undefined;
+      if (parsed.data.nidNumber !== undefined) {
+        const nidCheck = validateRiderNidOrLicense(
+          parsed.data.nidNumber,
+          parsed.data.vehicleType ?? cur.vehicleType,
+          { optionalForAll: true }
+        );
+        if (nidCheck.valid === false) {
+          return res.status(400).json({ error: nidCheck.reason });
+        }
+        nextAdminRiderNid = nidCheck.normalized;
+      }
 
       const hasCoords =
         typeof parsed.data.currentLat === 'number' || typeof parsed.data.currentLng === 'number';
@@ -9137,9 +9479,9 @@ app.patch(
         .update(riders)
         .set({
           fullName: parsed.data.fullName ?? cur.fullName,
-          phone: parsed.data.phone ?? cur.phone,
+          phone: nextAdminRiderPhone ?? cur.phone,
           email: parsed.data.email ? parsed.data.email.toLowerCase() : cur.email,
-          nidNumber: parsed.data.nidNumber !== undefined ? parsed.data.nidNumber : cur.nidNumber,
+          nidNumber: nextAdminRiderNid !== undefined ? nextAdminRiderNid : cur.nidNumber,
           restaurantId:
             parsed.data.restaurantId !== undefined ? parsed.data.restaurantId : cur.restaurantId,
           status: nextStatus,
@@ -11429,6 +11771,20 @@ app.post('/api/ai/help', optionalAuth, async (req: AuthRequest, res) => {
   }
 });
 
+async function withQuickSeoTimeout<T>(promise: Promise<T>, fallback: T, ms = 1200): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.catch(() => fallback),
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function injectDynamicSeoIntoHtml(
   html: string,
   req: express.Request
@@ -11441,7 +11797,7 @@ async function injectDynamicSeoIntoHtml(
         : (process.env.APP_URL || reqOrigin || 'https://foodron.vercel.app').replace(/\/+$/, '');
 
     const settings = hasDatabaseConfig()
-      ? await getPlatformSettingsRow().catch(() => null)
+      ? await withQuickSeoTimeout(getPlatformSettingsRow(), null)
       : null;
     const sc = mergeStorefrontConfig(settings?.storefrontConfig);
     const rawToken = (
@@ -11461,7 +11817,7 @@ async function injectDynamicSeoIntoHtml(
     };
 
     if (restSlug && hasDatabaseConfig()) {
-      const restData = await getRestaurantBySlug(restSlug).catch(() => null);
+      const restData = await withQuickSeoTimeout(getRestaurantBySlug(restSlug), null);
       if (restData?.restaurant) {
         const r = restData.restaurant;
         const canonicalUrl = `${origin}/?restaurant=${encodeURIComponent(r.slug)}`;
@@ -11518,7 +11874,7 @@ async function injectDynamicSeoIntoHtml(
 
     const ogImageUrl = resolveAbsoluteSeoUrl(origin, sc.heroImageUrl, '/og-banner.jpg');
     const approvedList = hasDatabaseConfig()
-      ? await getApprovedRestaurants().catch(() => [])
+      ? await withQuickSeoTimeout(getApprovedRestaurants(), [])
       : [];
 
     if (areaQuery || cuisineQuery) {

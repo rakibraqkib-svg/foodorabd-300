@@ -348,18 +348,22 @@ test('mergeStorefrontConfig preserves defaults and applies partial admin overrid
   const upgradedLegacy = mergeStorefrontConfig({
     brandPrefix: 'foodora',
     brandSuffix: 'bd',
+    brandLogoUrl: '/foodora-icon.svg',
     footerCopyright: '© 2026 Foodora BD',
     supportEmail: 'support@foodorabd.com',
   });
   assert.equal(upgradedLegacy.brandPrefix, 'foodron');
+  assert.equal(upgradedLegacy.brandLogoUrl, '/src/assets/images/foodron_own_fd_crest_1796800110217.jpg');
   assert.equal(upgradedLegacy.footerCopyright, '© 2026 Foodron BD');
   assert.equal(upgradedLegacy.supportEmail, 'support@foodronbd.com');
 
   const customBrand = mergeStorefrontConfig({
     brandPrefix: 'dhakaeats',
     brandSuffix: 'bd',
+    brandLogoUrl: '/uploads/custom-logo.png',
   });
   assert.equal(customBrand.brandPrefix, 'dhakaeats');
+  assert.equal(customBrand.brandLogoUrl, '/uploads/custom-logo.png');
 });
 
 test('calculateLiveRiderEta and advanceRiderAlongRoute track rider movement accurately', () => {
@@ -1487,6 +1491,16 @@ test('validateVendorAddRiderPayload validates phone, email, optional password, a
   });
   assert.equal(shortPass.valid, false);
 
+  const badNid = validateVendorAddRiderPayload({
+    restaurantId: 1,
+    fullName: 'Arif Hasan',
+    phone: '01712345678',
+    email: 'arif@bd.com',
+    vehicleType: 'Motorbike',
+    nidNumber: 'abcd1234',
+  });
+  assert.equal(badNid.valid, false);
+
   const ok = validateVendorAddRiderPayload({
     restaurantId: 2,
     fullName: '  Arif Hasan ',
@@ -1495,6 +1509,7 @@ test('validateVendorAddRiderPayload validates phone, email, optional password, a
     password: 'secret123',
     vehicleType: 'Motorbike',
     zone: 'Banani',
+    nidNumber: '1995269123456',
   });
   assert.equal(ok.valid, true);
   if (ok.valid) {
@@ -1503,6 +1518,7 @@ test('validateVendorAddRiderPayload validates phone, email, optional password, a
     assert.equal(ok.data.email, 'arif@restaurant.bd');
     assert.equal(ok.data.phone, '+8801712345678');
     assert.equal(ok.data.password, 'secret123');
+    assert.equal(ok.data.nidNumber, '1995269123456');
   }
 });
 
@@ -3506,6 +3522,117 @@ test('normalizeGoogleAnalyticsId, normalizeGoogleTagManagerId, normalizeMetaPixe
   assert.ok(injected.includes('GTM-TEST567'));
   assert.ok(injected.includes("fbq('init','112233445566')"));
 });
+
+test('buildReorderCartPayload populates CartItemInput[] with live menu pricing, preserves addons, and skips out-of-stock dishes', async () => {
+  const { buildReorderCartPayload, calculateCartItemUnitPrice } = await import('./marketplace-logic');
+  const restaurants = [
+    { id: 1, name: "Sultan's Dine — Gulshan", status: 'approved', isOpen: true, coverUrl: '/cover.jpg' },
+    { id: 2, name: 'Suspended Place', status: 'suspended', isOpen: false },
+  ];
+  const liveProducts = [
+    {
+      id: 101,
+      restaurantId: 1,
+      name: 'Bashmati Mutton Kacchi',
+      nameBn: 'বাসমতি খাসির কাচ্চি',
+      imageUrl: '/kacchi.jpg',
+      price: 400,
+      discountPrice: 360,
+      inStock: true,
+      isAvailable: true,
+      variationsJson: [{ name: 'Full', priceDelta: 150 }],
+      addonsJson: [{ name: 'Borhani', price: 65 }],
+    },
+    {
+      id: 102,
+      restaurantId: 1,
+      name: 'Out of Stock Firni',
+      nameBn: 'ফিরনি',
+      imageUrl: '/firni.jpg',
+      price: 90,
+      discountPrice: null,
+      inStock: false,
+      isAvailable: true,
+    },
+  ];
+
+  const res = buildReorderCartPayload(
+    {
+      restaurantId: 1,
+      restaurantName: "Sultan's Dine — Gulshan",
+      itemsSnapshotJson: [
+        {
+          foodItemId: 101,
+          name: 'Bashmati Mutton Kacchi',
+          nameBn: 'বাসমতি খাসির কাচ্চি',
+          quantity: 2,
+          unitPrice: 550,
+          variation: 'Full',
+          addons: [{ name: 'Borhani', price: 65 }],
+          specialInstructions: 'Less oil',
+        },
+        {
+          foodItemId: 102,
+          name: 'Out of Stock Firni',
+          nameBn: 'ফিরনি',
+          quantity: 1,
+          unitPrice: 90,
+          addons: [],
+        },
+      ],
+    },
+    restaurants,
+    liveProducts
+  );
+
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.items.length, 1);
+    assert.equal(res.items[0].quantity, 2);
+    assert.equal(res.items[0].variationName, 'Full');
+    assert.equal(res.items[0].variationDelta, 150);
+    assert.equal(res.items[0].addons[0].price, 65);
+    assert.equal(calculateCartItemUnitPrice(res.items[0]), 360 + 150 + 65);
+    assert.deepEqual(res.skippedOutOfStockNames, ['Out of Stock Firni']);
+  }
+
+  // Fallback snapshot pricing (when live product list doesn't include historical dish)
+  const fallbackRes = buildReorderCartPayload(
+    {
+      restaurantId: 1,
+      restaurantName: "Sultan's Dine — Gulshan",
+      itemsSnapshotJson: [
+        {
+          foodItemId: 999,
+          name: 'Special Platter',
+          nameBn: 'স্পেশাল প্ল্যাটার',
+          quantity: 1,
+          unitPrice: 520,
+          addons: [{ name: 'Chutney', price: 40 }],
+        },
+      ],
+    },
+    restaurants,
+    liveProducts
+  );
+  assert.equal(fallbackRes.ok, true);
+  if (fallbackRes.ok) {
+    assert.equal(calculateCartItemUnitPrice(fallbackRes.items[0]), 520);
+  }
+
+  // Suspended restaurant blocked
+  const blocked = buildReorderCartPayload(
+    {
+      restaurantId: 2,
+      restaurantName: 'Suspended Place',
+      itemsSnapshotJson: [{ foodItemId: 201, name: 'Test', nameBn: 'টেস্ট', quantity: 1, unitPrice: 100 }],
+    },
+    restaurants,
+    liveProducts
+  );
+  assert.equal(blocked.ok, false);
+});
+
 
 
 

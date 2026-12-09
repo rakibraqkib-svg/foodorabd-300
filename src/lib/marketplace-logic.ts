@@ -1,3 +1,10 @@
+import {
+  isBicycleVehicleTypeOrderSecurity,
+  validateBangladeshPhone,
+  validateContactPhone,
+  validateRiderNidOrLicense,
+} from './order-security.ts';
+
 export type DeliveryMode = 'platform' | 'restaurant' | 'third_party';
 export const BUILTIN_PAYMENT_METHODS = ['bkash', 'nagad', 'sslcommerz', 'cod'] as const;
 export type BuiltinPaymentMethod = (typeof BUILTIN_PAYMENT_METHODS)[number];
@@ -3938,16 +3945,11 @@ export function validateVendorAddRiderPayload(input: {
   if (fullName.length < 2 || fullName.length > 100) {
     return { valid: false, reason: 'Delivery man full name must be at least 2 characters.' };
   }
-  const rawPhone = typeof input.phone === 'string' ? input.phone.trim() : '';
-  const digits = rawPhone.replace(/[\s\-()]/g, '');
-  let normalizedPhone = '';
-  if (/^\+?8801[3-9]\d{8}$/.test(digits)) {
-    normalizedPhone = digits.startsWith('+') ? digits : `+${digits}`;
-  } else if (/^01[3-9]\d{8}$/.test(digits)) {
-    normalizedPhone = `+88${digits}`;
-  } else {
-    return { valid: false, reason: 'Please enter a valid Bangladesh mobile number (e.g. 017XXXXXXXX).' };
+  const phoneCheck = validateBangladeshPhone(input.phone);
+  if (phoneCheck.valid === false) {
+    return { valid: false, reason: phoneCheck.reason };
   }
+  const normalizedPhone = phoneCheck.e164;
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
   if (!email || !email.includes('@') || email.length < 5) {
     return { valid: false, reason: 'Please provide a valid email address for the delivery man.' };
@@ -3964,7 +3966,12 @@ export function validateVendorAddRiderPayload(input: {
     typeof input.zone === 'string' && input.zone.trim().length >= 2
       ? input.zone.trim().slice(0, 120)
       : 'Gulshan 2';
-  const nidNumber = typeof input.nidNumber === 'string' ? input.nidNumber.trim().slice(0, 50) : '';
+  const nidCheck = validateRiderNidOrLicense(input.nidNumber, vehicleType, {
+    optionalForAll: true,
+  });
+  if (nidCheck.valid === false) {
+    return { valid: false, reason: nidCheck.reason };
+  }
 
   return {
     valid: true,
@@ -3976,7 +3983,7 @@ export function validateVendorAddRiderPayload(input: {
       ...(password.trim() ? { password: password.trim() } : {}),
       vehicleType,
       zone,
-      nidNumber,
+      nidNumber: nidCheck.normalized,
     },
   };
 }
@@ -4180,11 +4187,11 @@ export function sanitizeRiderProfileUpdate(
     return { valid: false, error: 'Full name must be between 2 and 80 characters.' };
   }
 
-  const phone = String(input.phone || '').trim();
-  const digitsOnly = phone.replace(/[^\d]/g, '');
-  if (digitsOnly.length < 8 || phone.length > 24) {
-    return { valid: false, error: 'Please enter a valid phone number.' };
+  const phoneCheck = validateContactPhone(input.phone, { strictBangladesh: true });
+  if (phoneCheck.valid === false) {
+    return { valid: false, error: phoneCheck.reason };
   }
+  const phone = phoneCheck.normalized;
 
   const vehicleType = String(input.vehicleType || '').trim();
   if (vehicleType.length < 2 || vehicleType.length > 50) {
@@ -4196,7 +4203,13 @@ export function sanitizeRiderProfileUpdate(
     return { valid: false, error: 'Please select or enter a valid working zone.' };
   }
 
-  const nidNumber = String(input.nidNumber ?? '').trim().slice(0, 40);
+  const nidCheck = validateRiderNidOrLicense(input.nidNumber, vehicleType, {
+    optionalForAll: true,
+  });
+  if (nidCheck.valid === false) {
+    return { valid: false, error: nidCheck.reason };
+  }
+  const nidNumber = nidCheck.normalized;
   const isAvailable = typeof input.isAvailable === 'boolean' ? input.isAvailable : true;
 
   const avatarUrl = String(input.avatarUrl ?? '').trim();
@@ -4254,17 +4267,7 @@ export function calculateRiderProfileStats(
 }
 
 export function isBicycleVehicleType(vehicleType: string | null | undefined): boolean {
-  const clean = String(vehicleType || '').trim().toLowerCase();
-  if (!clean) return false;
-  return (
-    clean === 'bicycle' ||
-    clean === 'cycle' ||
-    clean === 'bycicle' ||
-    clean === 'bycikel' ||
-    clean.includes('bicycle') ||
-    clean.includes('pushbike') ||
-    clean.includes('সাইকেল')
-  );
+  return isBicycleVehicleTypeOrderSecurity(vehicleType);
 }
 
 export function canOwnerOpenNewRestaurant(
@@ -7443,7 +7446,7 @@ export function buildDefaultSeoJsonLdGraph(params: {
       '@type': 'Organization',
       name: brand,
       url: `${cleanOrigin}/`,
-      logo: `${cleanOrigin}/foodora-icon.svg`,
+      logo: `${cleanOrigin}/src/assets/images/foodron_own_fd_crest_1796800110217.jpg`,
       image: params.ogImageUrl,
       areaServed: {
         '@type': 'Country',
@@ -7660,5 +7663,180 @@ export function injectDynamicSeoHead(
 
   return out;
 }
+
+export interface ReorderSnapshotItemInput {
+  foodItemId: number;
+  name: string;
+  nameBn: string;
+  imageUrl?: string;
+  quantity: number;
+  unitPrice: number;
+  variation?: string;
+  addons?: Array<{ name: string; price: number }>;
+  specialInstructions?: string;
+}
+
+export interface ReorderOrderInput {
+  restaurantId: number;
+  restaurantName: string;
+  deliveryArea?: string;
+  restaurantLat?: number;
+  restaurantLng?: number;
+  restaurantAddress?: string;
+  deliveryFee?: number;
+  estimatedMinutes?: number;
+  deliveryMode?: DeliveryMode;
+  itemsSnapshotJson: ReorderSnapshotItemInput[];
+}
+
+export interface ReorderLiveProductInput {
+  id: number;
+  restaurantId: number;
+  name: string;
+  nameBn: string;
+  imageUrl: string;
+  price: number;
+  discountPrice?: number | null;
+  inStock: boolean;
+  isAvailable: boolean;
+  variationsJson?: Array<{ name: string; priceDelta: number }>;
+  addonsJson?: Array<{ name: string; price: number }>;
+}
+
+export function buildReorderCartPayload<TRestaurant extends {
+  id: number;
+  name: string;
+  status?: string;
+  isOpen?: boolean;
+  coverUrl?: string;
+}>(
+  order: ReorderOrderInput,
+  restaurants: TRestaurant[],
+  liveProducts: ReorderLiveProductInput[] = [],
+  fallbackRestaurantFactory?: () => TRestaurant
+):
+  | {
+      ok: true;
+      restaurant: TRestaurant;
+      items: CartItemInput[];
+      skippedOutOfStockNames: string[];
+    }
+  | {
+      ok: false;
+      reasonEn: string;
+      reasonBn: string;
+    } {
+  const snapshots = Array.isArray(order.itemsSnapshotJson) ? order.itemsSnapshotJson : [];
+  if (snapshots.length === 0) {
+    return {
+      ok: false,
+      reasonEn: 'No items were found in this previous order to reorder.',
+      reasonBn: 'এই অর্ডারে পুনরায় যোগ করার মতো কোনো খাবার পাওয়া যায়নি।',
+    };
+  }
+
+  const matchedRestaurant =
+    restaurants.find((r) => r.id === order.restaurantId) ||
+    (fallbackRestaurantFactory ? fallbackRestaurantFactory() : undefined);
+
+  if (!matchedRestaurant) {
+    return {
+      ok: false,
+      reasonEn: `"${order.restaurantName}" is no longer available on the marketplace.`,
+      reasonBn: `"${order.restaurantName}" রেস্টুরেন্টটি বর্তমানে মার্কেটপ্লেসে পাওয়া যাচ্ছে না।`,
+    };
+  }
+
+  if (matchedRestaurant.status && matchedRestaurant.status !== 'approved') {
+    return {
+      ok: false,
+      reasonEn: `"${matchedRestaurant.name}" is currently unavailable (${matchedRestaurant.status}).`,
+      reasonBn: `"${matchedRestaurant.name}" রেস্টুরেন্টটি বর্তমানে চালু নেই।`,
+    };
+  }
+
+  const DEFAULT_REORDER_IMG = '/src/assets/images/food_kacchi_biriyani_1794831373742.jpg';
+  const items: CartItemInput[] = [];
+  const skippedOutOfStockNames: string[] = [];
+
+  for (const snap of snapshots) {
+    const qty = Math.max(1, Math.min(50, Math.round(Number(snap.quantity) || 1)));
+    const liveMatch = liveProducts.find(
+      (p) => p.id === snap.foodItemId && p.restaurantId === order.restaurantId
+    );
+
+    if (liveMatch && (!liveMatch.inStock || !liveMatch.isAvailable)) {
+      skippedOutOfStockNames.push(liveMatch.name || snap.name);
+      continue;
+    }
+
+    const snapAddons = Array.isArray(snap.addons) ? snap.addons : [];
+    const safeAddons: CartAddon[] = liveMatch
+      ? snapAddons.map((a) => {
+          const liveAddon = (liveMatch.addonsJson || []).find((la) => la.name === a.name);
+          return {
+            name: a.name,
+            price: liveAddon ? liveAddon.price : Number(a.price) || 0,
+          };
+        })
+      : snapAddons.map((a) => ({
+          name: String(a.name || ''),
+          price: Math.max(0, Number(a.price) || 0),
+        }));
+
+    if (liveMatch) {
+      const matchedVar = (liveMatch.variationsJson || []).find(
+        (v) => v.name === snap.variation
+      );
+      items.push({
+        foodItemId: liveMatch.id,
+        restaurantId: matchedRestaurant.id,
+        name: liveMatch.name,
+        nameBn: liveMatch.nameBn || liveMatch.name,
+        imageUrl: liveMatch.imageUrl || snap.imageUrl || matchedRestaurant.coverUrl || DEFAULT_REORDER_IMG,
+        basePrice: liveMatch.price,
+        discountPrice: liveMatch.discountPrice ?? null,
+        variationName: matchedVar?.name || snap.variation || undefined,
+        variationDelta: matchedVar?.priceDelta ?? 0,
+        addons: safeAddons,
+        quantity: qty,
+        specialInstructions: snap.specialInstructions || undefined,
+      });
+    } else {
+      const addonTotal = safeAddons.reduce((sum, a) => sum + (Number(a.price) || 0), 0);
+      const snapshotUnitBase = Math.max(0, Math.round((Number(snap.unitPrice) || 0) - addonTotal));
+      items.push({
+        foodItemId: snap.foodItemId,
+        restaurantId: matchedRestaurant.id,
+        name: snap.name,
+        nameBn: snap.nameBn || snap.name,
+        imageUrl: snap.imageUrl || matchedRestaurant.coverUrl || DEFAULT_REORDER_IMG,
+        basePrice: snapshotUnitBase,
+        discountPrice: null,
+        variationName: snap.variation || undefined,
+        variationDelta: 0,
+        addons: safeAddons,
+        quantity: qty,
+        specialInstructions: snap.specialInstructions || undefined,
+      });
+    }
+  }
+
+  if (items.length === 0) {
+    return {
+      ok: false,
+      reasonEn: `All items from this order at ${matchedRestaurant.name} are currently out of stock.`,
+      reasonBn: `${matchedRestaurant.name}-এর এই অর্ডারের সব খাবার বর্তমানে স্টক আউট রয়েছে।`,
+    };
+  }
+
+  return {
+    ok: true,
+    restaurant: matchedRestaurant,
+    items,
+    skippedOutOfStockNames,
+  };
+}
+
 
 

@@ -58,6 +58,8 @@ import {
   type LiveRouteTrafficSummary,
 } from '../lib/marketplace-logic';
 import { emitLocalRealtimeSignal, playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
+import { getCompassDirectionMeta, shouldCruiseRiderAlongRoute } from '../lib/rider-motion';
+import { validateBangladeshPhone, validateRiderNidOrLicense } from '../lib/order-security';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
@@ -147,6 +149,12 @@ export function RiderDashboard({
   const [uploadingProofOrderId, setUploadingProofOrderId] = useState<number | null>(null);
   const [proofUploadError, setProofUploadError] = useState<string | null>(null);
   const [liveRouteSummary, setLiveRouteSummary] = useState<LiveRouteTrafficSummary | null>(null);
+  const [riderMotionInfo, setRiderMotionInfo] = useState<{
+    progress01: number;
+    isMoving: boolean;
+    speedKmh: number;
+    bearingDeg: number;
+  } | null>(null);
   const [sheetStepsOpen, setSheetStepsOpen] = useState(false);
   const [barcodeTarget, setBarcodeTarget] = useState<{
     title: string;
@@ -456,8 +464,18 @@ export function RiderDashboard({
 
   const handleRegisterRider = async (e: React.FormEvent) => {
     e.preventDefault();
-    setRegistering(true);
     setRegisterError(null);
+    const phoneCheck = validateBangladeshPhone(phone);
+    if (phoneCheck.valid === false) {
+      setRegisterError(phoneCheck.reason);
+      return;
+    }
+    const nidCheck = validateRiderNidOrLicense(nidNumber, vehicleType);
+    if (nidCheck.valid === false) {
+      setRegisterError(nidCheck.reason);
+      return;
+    }
+    setRegistering(true);
     try {
       const targetZone = resolvedApplyZone || 'Bangladesh';
       if (user && !user.isSandbox && user.role !== 'admin' && user.role !== 'super_admin') {
@@ -507,8 +525,18 @@ export function RiderDashboard({
   const handleSubmitJobApplication = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!applyingJob) return;
-    setSubmittingJobApp(true);
     setJobAppError(null);
+    const phoneCheck = validateBangladeshPhone(jobAppPhone);
+    if (phoneCheck.valid === false) {
+      setJobAppError(phoneCheck.reason);
+      return;
+    }
+    const nidCheck = validateRiderNidOrLicense(jobAppNid, jobAppVehicle);
+    if (nidCheck.valid === false) {
+      setJobAppError(nidCheck.reason);
+      return;
+    }
+    setSubmittingJobApp(true);
     try {
       await apiFetch(`/api/rider-jobs/${applyingJob.id}/apply`, {
         method: 'POST',
@@ -768,12 +796,22 @@ export function RiderDashboard({
     e.preventDefault();
     setProfileSaveError(null);
     setProfileSaveSuccess(null);
+    const phoneCheck = validateBangladeshPhone(profilePhone);
+    if (phoneCheck.valid === false) {
+      setProfileSaveError(phoneCheck.reason);
+      return;
+    }
+    const nidCheck = validateRiderNidOrLicense(profileNidNumber, profileVehicleType);
+    if (nidCheck.valid === false) {
+      setProfileSaveError(nidCheck.reason);
+      return;
+    }
     const check = sanitizeRiderProfileUpdate({
       fullName: profileFullName,
-      phone: profilePhone,
+      phone: phoneCheck.normalized,
       vehicleType: profileVehicleType,
       zone: profileZone,
-      nidNumber: profileNidNumber,
+      nidNumber: nidCheck.normalized,
       isAvailable: profileIsAvailable,
       avatarUrl: profileAvatarUrl,
     });
@@ -1034,9 +1072,19 @@ export function RiderDashboard({
                   required
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+88017..."
-                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                  placeholder="017XXXXXXXX or +88017XXXXXXXX"
+                  className={`w-full px-3 py-2 text-sm border rounded-lg ${
+                    phone.trim() && !validateBangladeshPhone(phone).valid
+                      ? 'border-red-400 bg-red-50/40'
+                      : 'border-neutral-200'
+                  }`}
                 />
+                {phone.trim() && (() => {
+                  const res = validateBangladeshPhone(phone);
+                  return res.valid === false ? (
+                    <p className="text-[11px] text-red-600 mt-1">{res.reason}</p>
+                  ) : null;
+                })()}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
@@ -1144,10 +1192,20 @@ export function RiderDashboard({
                     ? lang === 'bn'
                       ? 'সাইকেলের জন্য ড্রাইভিং লাইসেন্সের দরকার নেই (NID ঐচ্ছিক)'
                       : 'No driving license needed for Bicycle (NID optional)'
-                    : '10, 13, or 17 digit NID or License No.'
+                    : '10/13/17-digit NID or BRTA License (e.g. DK0123456CL0001)'
                 }
-                className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                className={`w-full px-3 py-2 text-sm border rounded-lg ${
+                  nidNumber.trim() && !validateRiderNidOrLicense(nidNumber, vehicleType).valid
+                    ? 'border-red-400 bg-red-50/40'
+                    : 'border-neutral-200'
+                }`}
               />
+              {nidNumber.trim() && (() => {
+                const res = validateRiderNidOrLicense(nidNumber, vehicleType);
+                return res.valid === false ? (
+                  <p className="text-[11px] text-red-600 mt-1">{res.reason}</p>
+                ) : null;
+              })()}
               {isBicycleVehicleType(vehicleType) && (
                 <p className="text-[11px] text-emerald-700 mt-1">
                   {lang === 'bn'
@@ -1796,7 +1854,7 @@ export function RiderDashboard({
                       restaurantName={displayOrder?.restaurantName}
                       hideUserMarker={!displayOrder}
                       secondaryPoint={
-                        displayOrder && (sheetMode === 'offer' || isPickupStage)
+                        displayOrder && (sheetMode === 'offer' || isDropoffStage)
                           ? {
                               lat: vendorCoords.lat,
                               lng: vendorCoords.lng,
@@ -1809,8 +1867,22 @@ export function RiderDashboard({
                         lng: riderCoords.lng,
                         label: rider?.fullName || 'You',
                       }}
-                      riderTarget={displayOrder ? (isPickupStage ? vendorCoords : customerCoords) : undefined}
+                      riderTarget={
+                        displayOrder
+                          ? isPickupStage
+                            ? vendorCoords
+                            : customerCoords
+                          : assignedZoneOverlay
+                          ? { lat: assignedZoneOverlay.lat, lng: assignedZoneOverlay.lng }
+                          : undefined
+                      }
                       riderVehicleType={rider?.vehicleType}
+                      animateRiderVehicle
+                      cruiseRiderAlongRoute={
+                        Boolean(displayOrder) &&
+                        shouldCruiseRiderAlongRoute(displayOrder?.status)
+                      }
+                      onVehicleProgressChange={setRiderMotionInfo}
                       liveDistanceKm={activeLegDistanceKm}
                       liveEtaMinutes={activeLegEtaMin}
                       trackingStatus={displayOrder?.status}
@@ -1826,6 +1898,7 @@ export function RiderDashboard({
                       showDirectionsSummary={Boolean(displayOrder)}
                       onRouteSummary={setLiveRouteSummary}
                       telemetryBadgeClassName="absolute top-14 left-3"
+                      followControlsClassName="absolute top-14 right-3"
                       heightClass="h-[250px] sm:h-[280px] !rounded-none !border-0"
                     />
 
@@ -2960,12 +3033,34 @@ export function RiderDashboard({
             <section className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-bold text-[#2E3138] flex items-center gap-2">
-                    <Radio className={`w-4 h-4 ${sharingGps ? 'text-emerald-600' : 'text-[#E21B70]'}`} />
-                    <span>
-                      {lang === 'bn' ? 'লাইভ রাইডার GPS লোকেশন ও রুট' : 'Live Rider GPS & Route Map'}
-                    </span>
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-bold text-[#2E3138] flex items-center gap-2">
+                      <Radio className={`w-4 h-4 ${sharingGps ? 'text-emerald-600' : 'text-[#E21B70]'}`} />
+                      <span>
+                        {lang === 'bn' ? 'লাইভ রাইডার GPS লোকেশন ও রুট' : 'Live Rider GPS & Route Map'}
+                      </span>
+                    </h2>
+                    {riderMotionInfo && (
+                      <span
+                        data-testid="rider-live-direction-pill"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        <span>
+                          {(() => {
+                            const dir = getCompassDirectionMeta(riderMotionInfo.bearingDeg);
+                            return riderMotionInfo.isMoving
+                              ? lang === 'bn'
+                                ? `${dir.arrow} ${dir.labelBn} চলছে`
+                                : `${dir.arrow} Moving ${dir.code}`
+                              : lang === 'bn'
+                              ? `${dir.arrow} প্রস্তুত (${dir.code})`
+                              : `${dir.arrow} Ready (${dir.code})`;
+                          })()}
+                        </span>
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-neutral-500 mt-0.5 font-mono tabular-nums">
                     {lang === 'bn' ? 'বর্তমান অবস্থান:' : 'Current Position:'}{' '}
                     {riderCoords.lat.toFixed(5)}, {riderCoords.lng.toFixed(5)}
@@ -3082,17 +3177,29 @@ export function RiderDashboard({
                   label: `${rider.fullName} (You)`,
                 }}
                 riderTarget={
-                  primaryActiveOrder &&
-                  !['on_the_way', 'picked_up'].includes(primaryActiveOrder.status) &&
-                  typeof primaryActiveOrder.restaurantLat === 'number' &&
-                  typeof primaryActiveOrder.restaurantLng === 'number'
-                    ? {
-                        lat: primaryActiveOrder.restaurantLat,
-                        lng: primaryActiveOrder.restaurantLng,
-                      }
+                  primaryActiveOrder
+                    ? !['on_the_way', 'picked_up'].includes(primaryActiveOrder.status) &&
+                      typeof primaryActiveOrder.restaurantLat === 'number' &&
+                      typeof primaryActiveOrder.restaurantLng === 'number'
+                      ? {
+                          lat: primaryActiveOrder.restaurantLat,
+                          lng: primaryActiveOrder.restaurantLng,
+                        }
+                      : {
+                          lat: primaryActiveOrder.deliveryLat,
+                          lng: primaryActiveOrder.deliveryLng,
+                        }
+                    : assignedZoneOverlay
+                    ? { lat: assignedZoneOverlay.lat, lng: assignedZoneOverlay.lng }
                     : undefined
                 }
                 riderVehicleType={rider?.vehicleType}
+                animateRiderVehicle
+                cruiseRiderAlongRoute={
+                  Boolean(primaryActiveOrder) &&
+                  shouldCruiseRiderAlongRoute(primaryActiveOrder?.status)
+                }
+                onVehicleProgressChange={setRiderMotionInfo}
                 trackingStatus={primaryActiveOrder?.status}
                 riderZones={assignedZoneOverlay ? [assignedZoneOverlay] : []}
                 showRiderZones={Boolean(assignedZoneOverlay)}
@@ -3697,8 +3804,18 @@ export function RiderDashboard({
                           value={profilePhone}
                           onChange={(e) => setProfilePhone(e.target.value)}
                           placeholder="+880 1711-000000"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 text-sm font-mono focus:outline-none focus:border-[#E21B70]"
+                          className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono focus:outline-none focus:border-[#E21B70] ${
+                            profilePhone.trim() && !validateBangladeshPhone(profilePhone).valid
+                              ? 'border-red-400 bg-red-50/40'
+                              : 'border-neutral-200'
+                          }`}
                         />
+                        {profilePhone.trim() && (() => {
+                          const res = validateBangladeshPhone(profilePhone);
+                          return res.valid === false ? (
+                            <p className="text-[11px] text-red-600 mt-1">{res.reason}</p>
+                          ) : null;
+                        })()}
                       </div>
                     </div>
 
@@ -3730,6 +3847,7 @@ export function RiderDashboard({
                         </label>
                         <input
                           id="rider-profile-nid"
+                          required={!isBicycleVehicleType(profileVehicleType)}
                           value={profileNidNumber}
                           onChange={(e) => setProfileNidNumber(e.target.value)}
                           placeholder={
@@ -3738,11 +3856,25 @@ export function RiderDashboard({
                                 ? 'শুধু NID দিন (ঐচ্ছিক)'
                                 : 'e.g. 1995269123456 (NID only)'
                               : lang === 'bn'
-                              ? 'যেমন: 1995269123456'
-                              : 'e.g. 1995269123456'
+                              ? 'যেমন: 1995269123456 বা DK0123456CL0001'
+                              : '10/13/17-digit NID or BRTA License'
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-200 text-sm font-mono focus:outline-none focus:border-[#E21B70]"
+                          className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono focus:outline-none focus:border-[#E21B70] ${
+                            profileNidNumber.trim() &&
+                            !validateRiderNidOrLicense(profileNidNumber, profileVehicleType).valid
+                              ? 'border-red-400 bg-red-50/40'
+                              : 'border-neutral-200'
+                          }`}
                         />
+                        {profileNidNumber.trim() && (() => {
+                          const res = validateRiderNidOrLicense(
+                            profileNidNumber,
+                            profileVehicleType
+                          );
+                          return res.valid === false ? (
+                            <p className="text-[11px] text-red-600 mt-1">{res.reason}</p>
+                          ) : null;
+                        })()}
                         {isBicycleVehicleType(profileVehicleType) && (
                           <p className="text-[11px] text-emerald-700 mt-1">
                             {lang === 'bn'
@@ -3987,9 +4119,19 @@ export function RiderDashboard({
                     required
                     value={jobAppPhone}
                     onChange={(e) => setJobAppPhone(e.target.value)}
-                    placeholder="+88017..."
-                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm"
+                    placeholder="017XXXXXXXX or +88017XXXXXXXX"
+                    className={`w-full px-3 py-2 border rounded-lg text-sm ${
+                      jobAppPhone.trim() && !validateBangladeshPhone(jobAppPhone).valid
+                        ? 'border-red-400 bg-red-50/40'
+                        : 'border-neutral-200'
+                    }`}
                   />
+                  {jobAppPhone.trim() && (() => {
+                    const res = validateBangladeshPhone(jobAppPhone);
+                    return res.valid === false ? (
+                      <p className="text-[10px] text-red-600 mt-0.5">{res.reason}</p>
+                    ) : null;
+                  })()}
                 </div>
                 <div>
                   <label className="block font-semibold text-neutral-700 mb-1">Email</label>
@@ -4029,18 +4171,29 @@ export function RiderDashboard({
                 <label className="block font-semibold text-neutral-700 mb-1">
                   {isBicycleVehicleType(jobAppVehicle)
                     ? 'NID Number (Optional — No driving license needed)'
-                    : 'NID / Driving License Number (Optional)'}
+                    : 'NID / Driving License Number *'}
                 </label>
                 <input
+                  required={!isBicycleVehicleType(jobAppVehicle)}
                   value={jobAppNid}
                   onChange={(e) => setJobAppNid(e.target.value)}
                   placeholder={
                     isBicycleVehicleType(jobAppVehicle)
                       ? 'National ID (no driving license needed for Bicycle)'
-                      : 'National ID or Driving License'
+                      : '10/13/17-digit NID or BRTA License (e.g. DK0123456CL0001)'
                   }
-                  className="w-full px-3 py-2 border border-neutral-200 rounded-lg text-sm"
+                  className={`w-full px-3 py-2 border rounded-lg text-sm ${
+                    jobAppNid.trim() && !validateRiderNidOrLicense(jobAppNid, jobAppVehicle).valid
+                      ? 'border-red-400 bg-red-50/40'
+                      : 'border-neutral-200'
+                  }`}
                 />
+                {jobAppNid.trim() && (() => {
+                  const res = validateRiderNidOrLicense(jobAppNid, jobAppVehicle);
+                  return res.valid === false ? (
+                    <p className="text-[10px] text-red-600 mt-0.5">{res.reason}</p>
+                  ) : null;
+                })()}
               </div>
               <div>
                 <label className="block font-semibold text-neutral-700 mb-1">

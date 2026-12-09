@@ -4,7 +4,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { orders, restaurants } from '../db/schema.ts';
-import { resolveUserFromToken, UserRole } from '../middleware/auth.ts';
+import { resolveUserFromToken, type UserRole } from '../middleware/auth.ts';
 
 export type RealtimeEventType =
   | 'connected'

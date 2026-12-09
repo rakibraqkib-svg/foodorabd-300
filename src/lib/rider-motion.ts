@@ -288,6 +288,36 @@ export function shouldCruiseRiderAlongRoute(status?: string): boolean {
   return s === 'rider_assigned' || s === 'picked_up' || s === 'on_the_way';
 }
 
+export function shouldHideOverlappingSecondaryPin(params: {
+  animateRiderVehicle?: boolean;
+  riderPoint?: LatLngPoint | null;
+  secondaryPoint?: LatLngPoint | null;
+  status?: string;
+  overlapThresholdMeters?: number;
+}): boolean {
+  const {
+    animateRiderVehicle,
+    riderPoint,
+    secondaryPoint,
+    status,
+    overlapThresholdMeters = 400,
+  } = params;
+  if (!animateRiderVehicle || !riderPoint || !secondaryPoint) return false;
+  if (
+    !Number.isFinite(riderPoint.lat) ||
+    !Number.isFinite(riderPoint.lng) ||
+    !Number.isFinite(secondaryPoint.lat) ||
+    !Number.isFinite(secondaryPoint.lng)
+  ) {
+    return false;
+  }
+  const s = String(status || '').trim().toLowerCase();
+  if (s === 'picked_up' || s === 'on_the_way' || s === 'delivered') {
+    return true;
+  }
+  return haversineMeters(riderPoint, secondaryPoint) < overlapThresholdMeters;
+}
+
 export function getDefaultCruiseSpeedKmh(
   vehicleMode: DeliveryVehicleMode,
   status?: string
@@ -440,3 +470,249 @@ export function computeAnimatedVehicleSnapshot(
     speedKmh: 0,
   };
 }
+
+export interface VendorMapOrderLike {
+  id: number;
+  orderNumber: string;
+  restaurantId: number;
+  restaurantName: string;
+  customerName: string;
+  deliveryArea: string;
+  deliveryLat: number;
+  deliveryLng: number;
+  status: string;
+  riderUid?: string | null;
+  riderName?: string | null;
+}
+
+export interface VendorMapRiderLike {
+  id: number;
+  uid: string;
+  fullName: string;
+  vehicleType?: string | null;
+  isOwnRider?: boolean;
+  isAvailable: boolean;
+  currentLat: number;
+  currentLng: number;
+}
+
+export interface VendorMapStoreLike {
+  id: number;
+  name: string;
+  nameBn?: string;
+  lat: number;
+  lng: number;
+}
+
+export interface VendorLiveMapState {
+  trackableOrders: VendorMapOrderLike[];
+  focusedOrder: VendorMapOrderLike | null;
+  focusedRider: VendorMapRiderLike | null;
+  storeForMap: VendorMapStoreLike | null;
+  center: LatLngPoint | null;
+  pinType: 'user' | 'vendor';
+  markerLabel: string;
+  userName?: string;
+  restaurantName?: string;
+  secondaryPoint?: { lat: number; lng: number; label: string };
+  riderPoint?: { lat: number; lng: number; label: string };
+  riderTarget?: LatLngPoint;
+  riderVehicleType?: string | null;
+  animateRiderVehicle: boolean;
+  cruiseAlongRoute: boolean;
+  trackingStatus?: string;
+  extraRiders: Array<{
+    id: number;
+    label: string;
+    lat: number;
+    lng: number;
+    isAvailable: boolean;
+    selected?: boolean;
+  }>;
+}
+
+function getOrderTrackPriority(ord: VendorMapOrderLike): number {
+  const s = String(ord.status || '').toLowerCase();
+  const hasRider = Boolean(ord.riderUid);
+  if (s === 'on_the_way') return hasRider ? 0 : 3;
+  if (s === 'picked_up') return hasRider ? 1 : 4;
+  if (s === 'rider_assigned') return hasRider ? 2 : 5;
+  if (hasRider) return 6;
+  if (s === 'ready') return 7;
+  if (s === 'preparing' || s === 'accepted') return 8;
+  return 9;
+}
+
+export function resolveVendorLiveMapState(params: {
+  orders: VendorMapOrderLike[];
+  riders: VendorMapRiderLike[];
+  liveCoordsByRiderUid?: Record<string, LatLngPoint>;
+  selectedOrderId?: number | null;
+  selectedRiderId?: number | null;
+  activeStore?: VendorMapStoreLike | null;
+  stores?: VendorMapStoreLike[];
+}): VendorLiveMapState {
+  const {
+    orders,
+    riders,
+    liveCoordsByRiderUid = {},
+    selectedOrderId,
+    selectedRiderId,
+    activeStore = null,
+    stores = [],
+  } = params;
+
+  const getLiveRiderCoords = (r: VendorMapRiderLike): LatLngPoint => {
+    const live = liveCoordsByRiderUid[r.uid];
+    if (live && Number.isFinite(live.lat) && Number.isFinite(live.lng)) {
+      return { lat: live.lat, lng: live.lng };
+    }
+    return { lat: Number(r.currentLat), lng: Number(r.currentLng) };
+  };
+
+  const trackableOrders = orders
+    .filter((o) => !['delivered', 'cancelled'].includes(String(o.status || '').toLowerCase()))
+    .slice()
+    .sort((a, b) => {
+      const diff = getOrderTrackPriority(a) - getOrderTrackPriority(b);
+      return diff !== 0 ? diff : b.id - a.id;
+    });
+
+  const prioritizedActiveOrders = trackableOrders.filter(
+    (o) => Boolean(o.riderUid) || shouldCruiseRiderAlongRoute(o.status)
+  );
+
+  const focusedOrder =
+    (selectedOrderId
+      ? trackableOrders.find((o) => o.id === selectedOrderId) || null
+      : null) ||
+    prioritizedActiveOrders[0] ||
+    null;
+
+  const storeForMap =
+    (focusedOrder
+      ? stores.find((s) => s.id === focusedOrder.restaurantId) || activeStore
+      : activeStore || stores[0]) || null;
+
+  const assignedRider = focusedOrder?.riderUid
+    ? riders.find((r) => r.uid === focusedOrder.riderUid) || null
+    : null;
+
+  const fallbackRider =
+    (selectedRiderId ? riders.find((r) => r.id === selectedRiderId) || null : null) ||
+    riders.find((r) => r.isOwnRider && r.isAvailable) ||
+    riders.find((r) => r.isOwnRider) ||
+    riders.find((r) => r.isAvailable) ||
+    riders[0] ||
+    null;
+
+  const focusedRider = assignedRider || (!focusedOrder ? fallbackRider : null);
+
+  let riderPoint: { lat: number; lng: number; label: string } | undefined;
+  if (focusedRider) {
+    const coords = getLiveRiderCoords(focusedRider);
+    if (Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
+      const cleanName = focusedRider.fullName.replace(/\s+\d{7,}$/, '').trim();
+      riderPoint = {
+        lat: coords.lat,
+        lng: coords.lng,
+        label: focusedOrder
+          ? `${cleanName} (Live)`
+          : `${cleanName} (${focusedRider.isAvailable ? 'Online' : 'Standby'})`,
+      };
+    }
+  } else if (focusedOrder?.riderUid) {
+    const live = liveCoordsByRiderUid[focusedOrder.riderUid];
+    const lat = live && Number.isFinite(live.lat) ? live.lat : storeForMap?.lat;
+    const lng = live && Number.isFinite(live.lng) ? live.lng : storeForMap?.lng;
+    if (typeof lat === 'number' && Number.isFinite(lat) && typeof lng === 'number' && Number.isFinite(lng)) {
+      const labelName = (focusedOrder.riderName || 'Rider').replace(/\s+\d{7,}$/, '').trim();
+      riderPoint = { lat, lng, label: `${labelName} (Live)` };
+    }
+  }
+
+  const extraRiders = riders
+    .filter((r) => (!focusedRider || r.id !== focusedRider.id) && (r.isOwnRider || r.isAvailable))
+    .slice(0, 12)
+    .map((r) => {
+      const coords = getLiveRiderCoords(r);
+      return {
+        id: r.id,
+        label: r.fullName,
+        lat: coords.lat,
+        lng: coords.lng,
+        isAvailable: r.isAvailable,
+      };
+    })
+    .filter((er) => Number.isFinite(er.lat) && Number.isFinite(er.lng));
+
+  if (focusedOrder) {
+    const isPickup = String(focusedOrder.status || '').toLowerCase() === 'rider_assigned';
+    const riderTarget =
+      isPickup && storeForMap
+        ? { lat: storeForMap.lat, lng: storeForMap.lng }
+        : { lat: focusedOrder.deliveryLat, lng: focusedOrder.deliveryLng };
+
+    return {
+      trackableOrders,
+      focusedOrder,
+      focusedRider,
+      storeForMap,
+      center: { lat: focusedOrder.deliveryLat, lng: focusedOrder.deliveryLng },
+      pinType: 'user',
+      markerLabel: `${focusedOrder.customerName} (${focusedOrder.deliveryArea})`,
+      userName: focusedOrder.customerName,
+      restaurantName: storeForMap?.name || focusedOrder.restaurantName,
+      secondaryPoint: storeForMap
+        ? {
+            lat: storeForMap.lat,
+            lng: storeForMap.lng,
+            label: storeForMap.name,
+          }
+        : undefined,
+      riderPoint,
+      riderTarget,
+      riderVehicleType: focusedRider?.vehicleType || 'Motorbike',
+      animateRiderVehicle: Boolean(riderPoint),
+      cruiseAlongRoute: Boolean(riderPoint) && shouldCruiseRiderAlongRoute(focusedOrder.status),
+      trackingStatus: focusedOrder.status,
+      extraRiders,
+    };
+  }
+
+  if (storeForMap) {
+    return {
+      trackableOrders,
+      focusedOrder: null,
+      focusedRider,
+      storeForMap,
+      center: { lat: storeForMap.lat, lng: storeForMap.lng },
+      pinType: 'vendor',
+      markerLabel: storeForMap.name,
+      restaurantName: storeForMap.name,
+      riderPoint,
+      riderTarget: { lat: storeForMap.lat, lng: storeForMap.lng },
+      riderVehicleType: focusedRider?.vehicleType || 'Motorbike',
+      animateRiderVehicle: Boolean(riderPoint),
+      cruiseAlongRoute: false,
+      trackingStatus: focusedRider?.isAvailable ? 'ready' : 'confirmed',
+      extraRiders,
+    };
+  }
+
+  return {
+    trackableOrders,
+    focusedOrder: null,
+    focusedRider,
+    storeForMap: null,
+    center: riderPoint ? { lat: riderPoint.lat, lng: riderPoint.lng } : null,
+    pinType: 'vendor',
+    markerLabel: riderPoint?.label || 'Store Map',
+    riderPoint,
+    riderVehicleType: focusedRider?.vehicleType || 'Motorbike',
+    animateRiderVehicle: Boolean(riderPoint),
+    cruiseAlongRoute: false,
+    extraRiders,
+  };
+}
+

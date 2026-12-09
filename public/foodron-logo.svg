@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="foodronBgGrad" x1="10" y1="8" x2="118" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF338B" />
+      <stop offset="50%" stop-color="#E21B70" />
+      <stop offset="100%" stop-color="#9A0947" />
+    </linearGradient>
+    <radialGradient id="foodronGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(34 26) rotate(48) scale(92)">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32" />
+      <stop offset="60%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="foodronGoldGrad" x1="40" y1="18" x2="96" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF08A" />
+      <stop offset="55%" stop-color="#FBBF24" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+    <linearGradient id="foodronMonogramGrad" x1="52" y1="44" x2="78" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D61466" />
+      <stop offset="100%" stop-color="#8F073F" />
+    </linearGradient>
+    <filter id="foodronEmblemShadow" x="-12%" y="-12%" width="124%" height="128%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#5D0429" flood-opacity="0.32" />
+    </filter>
+  </defs>
+
+  <!-- Outer Rounded Squircle Shield -->
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#foodronBgGrad)" />
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#foodronGlow)" />
+  <rect x="6.5" y="6.5" width="115" height="115" rx="27.5" stroke="rgba(255,255,255,0.28)" stroke-width="1.8" />
+
+  <!-- Top-Right Saffron Culinary Spark -->
+  <path
+    d="M93 20L95.4 25.6L101 28L95.4 30.4L93 36L90.6 30.4L85 28L90.6 25.6L93 20Z"
+    fill="url(#foodronGoldGrad)"
+  />
+  <circle cx="103" cy="40" r="2.3" fill="#FEF08A" fill-opacity="0.9" />
+
+  <!-- Sculpted Serving Cloche, Monogram F & Swift Platter -->
+  <g filter="url(#foodronEmblemShadow)">
+    <!-- Golden Crown Handle -->
+    <circle cx="64" cy="27" r="6.2" fill="url(#foodronGoldGrad)" />
+    <circle cx="62.2" cy="25.2" r="1.8" fill="#FFFBEB" fill-opacity="0.85" />
+
+    <!-- Serving Cloche Dome -->
+    <path
+      d="M25 75C25 51.8 42.5 35.5 64 35.5C85.5 35.5 103 51.8 103 75H25Z"
+      fill="#FFFFFF"
+    />
+
+    <!-- Geometric Forward-Sweeping "F" Monogram inside Dome -->
+    <path
+      d="M54.5 44.5H77.2C78.7 44.5 79.7 46 79.1 47.4L77.5 51.3C77.1 52.3 76.1 53 75 53H63.2V57.2H73.3C74.7 57.2 75.7 58.6 75.2 60L73.9 63.6C73.5 64.6 72.6 65.2 71.5 65.2H63.2V69.2C63.2 70.5 62.1 71.6 60.8 71.6H55.8C54.4 71.6 53.3 70.5 53.3 69.1V45.8C53.3 45.1 53.8 44.5 54.5 44.5Z"
+      fill="url(#foodronMonogramGrad)"
+    />
+
+    <!-- Serving Platter Base -->
+    <rect x="20" y="80" width="88" height="9" rx="4.5" fill="#FFFFFF" />
+
+    <!-- Golden Express Speed Smile Curve -->
+    <path
+      d="M32 96.5C47 104.5 81 104.5 96 94.5"
+      stroke="url(#foodronGoldGrad)"
+      stroke-width="5.5"
+      stroke-linecap="round"
+    />
+  </g>
+</svg>

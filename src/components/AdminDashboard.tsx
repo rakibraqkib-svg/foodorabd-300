@@ -37,6 +37,7 @@ import {
   Settings,
   Shield,
   Sliders,
+  Sparkles,
   Star,
   Store,
   Tag,
@@ -63,6 +64,19 @@ import { QRCodeModal } from './QRCodeModal';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
 import { buildOrderBarcodeEntries, matchesBarcodeLookup } from '../lib/barcode';
 import { compressImageFileToDataUrl } from '../lib/image-upload';
+import {
+  ALTERNATE_FOODRON_MONOGRAM_LOGO_URL,
+  ALTERNATE_FOODRON_WING_LOGO_URL,
+  BrandLogo,
+  OFFICIAL_FOODRON_LOGO_URL,
+} from './BrandLogo';
+import { DhakaRestaurantsImportModal } from './DhakaRestaurantsImportModal';
+import type { CuratedDhakaRestaurant } from '../lib/dhaka-restaurants-catalog';
+import {
+  validateBangladeshPhone,
+  validateContactPhone,
+  validateRiderNidOrLicense,
+} from '../lib/order-security';
 import {
   ADMIN_PIN_DEFAULT_EMAIL,
   AI_PROVIDER_PRESETS,
@@ -504,6 +518,7 @@ export function AdminDashboard({
 
   // Restaurant Create / Edit Modal
   const [restaurantModal, setRestaurantModal] = useState<RestaurantFormState | null>(null);
+  const [dhakaImportOpen, setDhakaImportOpen] = useState(false);
   const [savingRestaurant, setSavingRestaurant] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -2057,6 +2072,12 @@ export function AdminDashboard({
   const handleSaveRestaurantModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!restaurantModal) return;
+    const rawPhone = restaurantModal.phone.trim() || '+8801710000000';
+    const phoneCheck = validateContactPhone(rawPhone);
+    if (phoneCheck.valid === false) {
+      setModalError(phoneCheck.reason);
+      return;
+    }
     setSavingRestaurant(true);
     setModalError(null);
     try {
@@ -2157,6 +2178,7 @@ export function AdminDashboard({
 
   const openEditOrderModal = (o: OrderRecord) => {
     setErrorMsg(null);
+    setModalError(null);
     setOrderEditModal({
       id: o.id,
       orderNumber: o.orderNumber,
@@ -2187,8 +2209,14 @@ export function AdminDashboard({
   const handleSaveOrderEditModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!orderEditModal) return;
+    const phoneCheck = validateContactPhone(orderEditModal.customerPhone);
+    if (phoneCheck.valid === false) {
+      setModalError(phoneCheck.reason);
+      return;
+    }
     setSavingOrderEdit(true);
     setErrorMsg(null);
+    setModalError(null);
     try {
       await apiFetch(`/api/admin/orders/${orderEditModal.id}`, {
         method: 'PATCH',
@@ -2378,6 +2406,7 @@ export function AdminDashboard({
 
   const openCreateUserModal = () => {
     setErrorMsg(null);
+    setModalError(null);
     setUserModal({
       email: '',
       fullName: '',
@@ -2390,6 +2419,7 @@ export function AdminDashboard({
 
   const openEditUserModal = (u: AdminUserRow) => {
     setErrorMsg(null);
+    setModalError(null);
     setUserModal({
       id: u.id,
       uid: u.uid,
@@ -2405,8 +2435,16 @@ export function AdminDashboard({
   const handleSaveUserModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!userModal) return;
+    if (userModal.phone.trim()) {
+      const phoneCheck = validateContactPhone(userModal.phone);
+      if (phoneCheck.valid === false) {
+        setModalError(phoneCheck.reason);
+        return;
+      }
+    }
     setSavingUser(true);
     setErrorMsg(null);
+    setModalError(null);
     try {
       if (userModal.id) {
         await apiFetch(`/api/admin/users/${userModal.id}`, {
@@ -2450,6 +2488,7 @@ export function AdminDashboard({
 
   const openCreateRiderModal = () => {
     setErrorMsg(null);
+    setModalError(null);
     setRiderModal({
       fullName: '',
       phone: '',
@@ -2465,6 +2504,7 @@ export function AdminDashboard({
 
   const openEditRiderModal = (r: RiderRecord) => {
     setErrorMsg(null);
+    setModalError(null);
     setRiderModal({
       id: r.id,
       fullName: r.fullName,
@@ -2483,16 +2523,31 @@ export function AdminDashboard({
   const handleSaveRiderModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!riderModal) return;
+    const phoneCheck = validateBangladeshPhone(riderModal.phone);
+    if (phoneCheck.valid === false) {
+      setModalError(phoneCheck.reason);
+      return;
+    }
+    const nidCheck = validateRiderNidOrLicense(
+      riderModal.nidNumber,
+      riderModal.vehicleType || 'Motorbike',
+      { optionalForAll: true }
+    );
+    if (nidCheck.valid === false) {
+      setModalError(nidCheck.reason);
+      return;
+    }
     setSavingRider(true);
     setErrorMsg(null);
+    setModalError(null);
     try {
       const payload = {
         fullName: riderModal.fullName.trim(),
-        phone: riderModal.phone.trim(),
+        phone: phoneCheck.normalized,
         email: riderModal.email.trim().toLowerCase(),
         vehicleType: riderModal.vehicleType.trim() || 'Motorbike',
         zone: riderModal.zone.trim() || 'Gulshan / Banani',
-        nidNumber: riderModal.nidNumber.trim(),
+        nidNumber: nidCheck.normalized,
         restaurantId: riderModal.restaurantId ? Number(riderModal.restaurantId) : null,
         status: riderModal.status,
         isAvailable: riderModal.isAvailable,
@@ -4775,26 +4830,138 @@ export function AdminDashboard({
                 {lang === 'bn' ? 'ব্র্যান্ডিং ও সেকশন অন/অফ' : 'Brand Identity & Section Toggles'}
               </h3>
 
-              <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-neutral-50 border border-neutral-200">
-                <div className="flex items-center gap-3">
-                  <img
-                    src="/foodora-icon.svg"
-                    alt="Foodron BD Icon"
-                    className="w-11 h-11 rounded-xl shadow-xs border border-neutral-200 bg-white"
+              <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <BrandLogo
+                    brandPrefix={storefrontForm.brandPrefix}
+                    brandSuffix={storefrontForm.brandSuffix}
+                    accentColor={storefrontForm.accentColor}
+                    logoUrl={storefrontForm.brandLogoUrl}
+                    variant="preview"
+                    subtitle={lang === 'bn' ? 'অফিসিয়াল ব্র্যান্ড লোগো প্রিভিউ' : 'Live Brand Logo Preview'}
                   />
-                  <div className="text-xs">
-                    <p className="font-bold text-[#2E3138]">Foodron BD Brand Icon</p>
-                    <p className="text-neutral-500">Official SVG icon (`/foodora-icon.svg`)</p>
-                  </div>
+                  <a
+                    href="/foodron-brand-emblem.svg"
+                    download="foodron-bd-logo.svg"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Vector SVG</span>
+                  </a>
+                  <a
+                    href={storefrontForm.brandLogoUrl || OFFICIAL_FOODRON_LOGO_URL}
+                    download="foodron-bd-crest.jpg"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E21B70]/40 bg-white hover:bg-[#FFF0F6] text-[#E21B70] text-xs font-semibold shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download High-Res JPG</span>
+                  </a>
                 </div>
-                <a
-                  href="/foodora-icon.svg"
-                  download="foodron-bd-icon.svg"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download SVG</span>
-                </a>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-[11px] font-semibold text-neutral-500">Presets:</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStorefrontForm((prev) => ({
+                        ...prev,
+                        brandLogoUrl: OFFICIAL_FOODRON_LOGO_URL,
+                      }))
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold ${
+                      storefrontForm.brandLogoUrl === OFFICIAL_FOODRON_LOGO_URL
+                        ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                        : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300'
+                    }`}
+                  >
+                    <img
+                      src={OFFICIAL_FOODRON_LOGO_URL}
+                      alt="Foodron F-Crest"
+                      className="w-4 h-4 rounded object-cover"
+                    />
+                    <span>F-Crest (Official)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStorefrontForm((prev) => ({
+                        ...prev,
+                        brandLogoUrl: ALTERNATE_FOODRON_WING_LOGO_URL,
+                      }))
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold ${
+                      storefrontForm.brandLogoUrl === ALTERNATE_FOODRON_WING_LOGO_URL
+                        ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                        : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300'
+                    }`}
+                  >
+                    <img
+                      src={ALTERNATE_FOODRON_WING_LOGO_URL}
+                      alt="Foodron F-Wing"
+                      className="w-4 h-4 rounded object-cover"
+                    />
+                    <span>F-Wing Express</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStorefrontForm((prev) => ({
+                        ...prev,
+                        brandLogoUrl: ALTERNATE_FOODRON_MONOGRAM_LOGO_URL,
+                      }))
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold ${
+                      storefrontForm.brandLogoUrl === ALTERNATE_FOODRON_MONOGRAM_LOGO_URL
+                        ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                        : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300'
+                    }`}
+                  >
+                    <img
+                      src={ALTERNATE_FOODRON_MONOGRAM_LOGO_URL}
+                      alt="Foodron F-Spoon"
+                      className="w-4 h-4 rounded object-cover"
+                    />
+                    <span>F-Spoon Ribbon</span>
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <input
+                    value={storefrontForm.brandLogoUrl}
+                    onChange={(e) => setStorefrontForm({ ...storefrontForm, brandLogoUrl: e.target.value })}
+                    placeholder={OFFICIAL_FOODRON_LOGO_URL}
+                    className="flex-1 min-w-[160px] px-2.5 py-1.5 bg-white border border-neutral-200 rounded-lg font-mono-nums"
+                  />
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white hover:border-[#E21B70] cursor-pointer font-semibold">
+                    <Upload className="w-3.5 h-3.5 text-[#E21B70]" />
+                    <span>{uploadingPhoto ? 'Uploading...' : 'Upload Logo'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) {
+                          handleUploadImage(f, (url) =>
+                            setStorefrontForm((prev) => ({ ...prev, brandLogoUrl: url }))
+                          );
+                        }
+                      }}
+                    />
+                  </label>
+                  {storefrontForm.brandLogoUrl !== DEFAULT_STOREFRONT_CONFIG.brandLogoUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStorefrontForm((prev) => ({
+                          ...prev,
+                          brandLogoUrl: DEFAULT_STOREFRONT_CONFIG.brandLogoUrl,
+                        }))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-100 text-neutral-600 font-semibold"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3 text-xs">
@@ -5881,14 +6048,26 @@ export function AdminDashboard({
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={openCreateRestaurantModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{lang === 'bn' ? 'আমার / নতুন রেস্টুরেন্ট চালু করুন' : 'Launch Own / New Restaurant'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDhakaImportOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2E3138] hover:bg-black text-white text-xs font-semibold"
+              >
+                <Sparkles className="w-4 h-4 text-[#FF6AA8]" />
+                <span>
+                  {lang === 'bn' ? 'ঢাকার সেরা রেস্টুরেন্ট যুক্ত করুন' : 'Add Dhaka Best Restaurants'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={openCreateRestaurantModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{lang === 'bn' ? 'আমার / নতুন রেস্টুরেন্ট চালু করুন' : 'Launch Own / New Restaurant'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Dhaka Restaurant Delivery Zone Structure Filter (ZONE 01 - ZONE 12) */}
@@ -9001,6 +9180,55 @@ export function AdminDashboard({
         </div>
       )}
 
+      {dhakaImportOpen && (
+        <DhakaRestaurantsImportModal
+          lang={lang}
+          existingRestaurants={restaurants.map((r) => ({ id: r.id, name: r.name, slug: r.slug }))}
+          onClose={() => setDhakaImportOpen(false)}
+          onImported={async ({ addedCount, skippedCount }) => {
+            await loadAdmin();
+            await onRestaurantsMutated();
+            setFeedback(
+              lang === 'bn'
+                ? `${addedCount}টি ঢাকার রেস্টুরেন্ট সাইটে যুক্ত হয়েছে${skippedCount > 0 ? ` (${skippedCount}টি আগে থেকেই ছিল)` : ''}।`
+                : `Added ${addedCount} Dhaka restaurant(s) to the live storefront${skippedCount > 0 ? ` (${skippedCount} already existed)` : ''}.`
+            );
+          }}
+          onFillSingleRestaurant={(preset: CuratedDhakaRestaurant) => {
+            setModalError(null);
+            setRestaurantModal({
+              name: preset.name,
+              nameBn: preset.nameBn,
+              cuisine: preset.cuisine,
+              area: preset.area,
+              address: preset.address,
+              phone: preset.phone,
+              email: preset.email,
+              lat: preset.lat,
+              lng: preset.lng,
+              description: preset.description,
+              logoUrl: '',
+              coverUrl: preset.coverUrl,
+              deliveryTimeMin: String(preset.deliveryTimeMin),
+              deliveryFee: String(preset.deliveryFee),
+              minOrder: String(preset.minOrder),
+              priceTier: preset.priceTier,
+              discountPct: '0',
+              openingHours: preset.openingHours,
+              deliveryMode: 'platform',
+              commissionType: 'percentage',
+              commissionRate: '15.00',
+              fixedCommission: '0',
+              subscriptionPlan: 'basic',
+              status: 'approved',
+              isOpen: true,
+              isSponsored: preset.isSponsored,
+              isNew: true,
+            });
+          }}
+        />
+      )}
+
       {/* Payment Gateway API Configuration Modal (bKash / Nagad / SSLCommerz / Future Gateways) */}
       {gatewayModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
@@ -9514,6 +9742,11 @@ export function AdminDashboard({
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {modalError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                {modalError}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <label className="block font-semibold text-neutral-700 mb-1">Customer Name</label>
@@ -9887,6 +10120,11 @@ export function AdminDashboard({
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {modalError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                {modalError}
+              </div>
+            )}
             <div className="space-y-3 text-xs">
               <div>
                 <label className="block font-semibold text-neutral-700 mb-1">Full Name</label>
@@ -10010,6 +10248,11 @@ export function AdminDashboard({
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {modalError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                {modalError}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="sm:col-span-2">
                 <label className="block font-semibold text-neutral-700 mb-1">Full Name</label>

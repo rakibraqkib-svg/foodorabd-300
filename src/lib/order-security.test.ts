@@ -10,8 +10,13 @@ import {
   isValidMediaOrProofUrl,
   parsePositiveIntId,
   sanitizeOrderDetailForPublicTracking,
+  validateBangladeshDrivingLicense,
+  validateBangladeshNid,
+  validateBangladeshPhone,
+  validateBangladeshTradeLicense,
   validateCheckoutPaymentCompatibility,
   validateContactPhone,
+  validateRiderNidOrLicense,
 } from './order-security';
 
 test('positive int id parsing rejects zero, negative, float, and non-numeric values', () => {
@@ -25,14 +30,70 @@ test('positive int id parsing rejects zero, negative, float, and non-numeric val
   assert.equal(parsePositiveIntId('12abc'), null);
 });
 
-test('validateContactPhone accepts real BD/international numbers and rejects garbage', () => {
+test('validateContactPhone & validateBangladeshPhone accept real numbers and reject invalid prefixes/garbage', () => {
   assert.equal(validateContactPhone('+8801711223344').valid, true);
   assert.equal(validateContactPhone('01700000000').valid, true);
   assert.equal(validateContactPhone('+8801700000000').valid, true);
+  assert.equal(validateContactPhone('০১৭১১২২৩৩৪৪').valid, true);
+  assert.equal(validateContactPhone('+1 415 555 2671').valid, true);
   assert.equal(validateContactPhone('aaaaaa').valid, false);
   assert.equal(validateContactPhone('12345').valid, false);
+  assert.equal(validateContactPhone('12345678').valid, false);
+  assert.equal(validateContactPhone('01234567890').valid, false);
+  assert.equal(validateContactPhone('01112345678').valid, false);
+  assert.equal(validateContactPhone('0171234').valid, false);
+  assert.equal(validateContactPhone('017123456789').valid, false);
   assert.equal(validateContactPhone('00000000000').valid, false);
   assert.equal(validateContactPhone('<script>1234567</script>').valid, false);
+
+  assert.equal(validateBangladeshPhone('01911223344').valid, true);
+  const bdCheck = validateBangladeshPhone('+880 1811-223344');
+  assert.equal(bdCheck.valid, true);
+  if (bdCheck.valid) {
+    assert.equal(bdCheck.e164, '+8801811223344');
+  }
+  assert.equal(validateBangladeshPhone('+1 415 555 2671').valid, false);
+  assert.equal(validateBangladeshPhone('01299887766').valid, false);
+});
+
+test('validateBangladeshNid, validateBangladeshDrivingLicense, validateRiderNidOrLicense, and validateBangladeshTradeLicense reject garbage', () => {
+  // NID
+  assert.equal(validateBangladeshNid('1995269123456', { required: true }).valid, true);
+  assert.equal(validateBangladeshNid('8877665544', { required: true }).valid, true);
+  assert.equal(validateBangladeshNid('19952691234567890', { required: true }).valid, true);
+  assert.equal(validateBangladeshNid('১৯৯৫২৬৯১২৩৪৫৬', { required: true }).valid, true);
+  assert.equal(validateBangladeshNid('', { required: true }).valid, false);
+  assert.equal(validateBangladeshNid('12345', { required: true }).valid, false);
+  assert.equal(validateBangladeshNid('123456789012', { required: true }).valid, false);
+  assert.equal(validateBangladeshNid('1234567890', { required: true }).valid, false);
+  assert.equal(validateBangladeshNid('0000000000', { required: true }).valid, false);
+  assert.equal(validateBangladeshNid('abc1234567', { required: true }).valid, false);
+  assert.equal(validateBangladeshNid('29992691234567890', { required: true }).valid, false);
+
+  // Driving License
+  assert.equal(validateBangladeshDrivingLicense('DK0123456CL0001').valid, true);
+  assert.equal(validateBangladeshDrivingLicense('DHK-1994261882').valid, true);
+  assert.equal(validateBangladeshDrivingLicense('TEST1234567').valid, false);
+  assert.equal(validateBangladeshDrivingLicense('DK00000000').valid, false);
+  assert.equal(validateBangladeshDrivingLicense('12345').valid, false);
+  assert.equal(validateBangladeshDrivingLicense('ABCD').valid, false);
+
+  // Rider NID or License by Vehicle Type
+  assert.equal(validateRiderNidOrLicense('', 'Bicycle').valid, true);
+  assert.equal(validateRiderNidOrLicense('asdf', 'Bicycle').valid, false);
+  assert.equal(validateRiderNidOrLicense('1995269123456', 'Bicycle').valid, true);
+  assert.equal(validateRiderNidOrLicense('', 'Motorbike').valid, false);
+  assert.equal(validateRiderNidOrLicense('asdf1234', 'Motorbike').valid, false);
+  assert.equal(validateRiderNidOrLicense('DK0123456CL0001', 'Motorbike').valid, true);
+  assert.equal(validateRiderNidOrLicense('1995269123456', 'Motorbike').valid, true);
+
+  // Trade License
+  assert.equal(validateBangladeshTradeLicense('TRAD/DSCC/2026-8841').valid, true);
+  assert.equal(validateBangladeshTradeLicense('TRAD/DNCC/004812').valid, true);
+  assert.equal(validateBangladeshTradeLicense('abc').valid, false);
+  assert.equal(validateBangladeshTradeLicense('TEST-12345').valid, false);
+  assert.equal(validateBangladeshTradeLicense('TL-0000').valid, false);
+  assert.equal(validateBangladeshTradeLicense('NODIGITS').valid, false);
 });
 
 test('isValidCoordinatePair enforces finite lat/lng bounds and blocks (0,0)', () => {

@@ -3,6 +3,7 @@ import type { StorefrontConfig } from '../types/marketplace';
 export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
   brandPrefix: 'foodron',
   brandSuffix: 'bd',
+  brandLogoUrl: '/src/assets/images/foodron_own_fd_crest_1796800110217.jpg',
   accentColor: '#E21B70',
   showTopPartnerBar: true,
   showPickupTab: true,
@@ -89,6 +90,14 @@ export function mergeStorefrontConfig(
           (merged as Record<string, unknown>)[key] = DEFAULT_STOREFRONT_CONFIG[key];
         } else if (key === 'brandPrefix' && trimmed.toLowerCase() === 'foodora') {
           merged.brandPrefix = DEFAULT_STOREFRONT_CONFIG.brandPrefix;
+        } else if (
+          key === 'brandLogoUrl' &&
+          (trimmed === '/foodora-icon.svg' ||
+            trimmed === '/foodron-logo.svg' ||
+            trimmed === '/src/assets/images/foodron_logo_bowl_pin_1796797243973.jpg' ||
+            trimmed === '/src/assets/images/foodron_pro_panda_chef_1796799667612.jpg')
+        ) {
+          merged.brandLogoUrl = DEFAULT_STOREFRONT_CONFIG.brandLogoUrl;
         } else if (key === 'footerCopyright' && trimmed === '© 2026 Foodora BD') {
           merged.footerCopyright = DEFAULT_STOREFRONT_CONFIG.footerCopyright;
         } else if (

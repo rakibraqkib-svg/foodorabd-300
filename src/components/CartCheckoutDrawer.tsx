@@ -997,9 +997,19 @@ export function CartCheckoutDrawer({
                     required
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+8801XXXXXXXXX"
-                    className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                    placeholder="017XXXXXXXX or +88017XXXXXXXX"
+                    className={`w-full px-3 py-2 text-sm border rounded-lg ${
+                      phone.trim() && !validateContactPhone(phone).valid
+                        ? 'border-red-400 bg-red-50/40'
+                        : 'border-neutral-200'
+                    }`}
                   />
+                  {phone.trim() && (() => {
+                    const check = validateContactPhone(phone);
+                    return check.valid === false ? (
+                      <p className="text-[11px] text-red-600 mt-1">{check.reason}</p>
+                    ) : null;
+                  })()}
                 </div>
               </div>
 

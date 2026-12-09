@@ -290,6 +290,7 @@ export interface AdminPaymentGateway extends PublicPaymentGateway {
 export interface StorefrontConfig {
   brandPrefix: string;
   brandSuffix: string;
+  brandLogoUrl: string;
   accentColor: string;
   showTopPartnerBar: boolean;
   showPickupTab: boolean;

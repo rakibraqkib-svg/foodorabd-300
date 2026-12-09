@@ -38,6 +38,7 @@ import {
 import { AddressSearchInput, saveRecentAddress } from './components/AddressSearchInput';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AiHelpWidget } from './components/AiHelpWidget';
+import { BrandLogo } from './components/BrandLogo';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { CustomerDashboard } from './components/CustomerDashboard';
 import { DhakaMapPicker, type NearbyRestaurantMapPin } from './components/DhakaMapPicker';
@@ -59,6 +60,7 @@ import {
 import {
   buildDhakaZoneMapOverlays,
   buildMessengerUrl,
+  buildReorderCartPayload,
   buildRestaurantUnavailableMessage,
   buildWhatsAppSupportUrl,
   canAddToSingleRestaurantCart,
@@ -89,6 +91,7 @@ import type {
   FoodItem,
   Lang,
   NotificationItem,
+  OrderRecord,
   PlatformSettings,
   PublicPaymentGateway,
   Restaurant,
@@ -666,7 +669,9 @@ function MarketplaceApp() {
             '@type': 'Organization',
             name: 'Foodron BD',
             url: `${window.location.origin}/`,
-            logo: `${window.location.origin}/foodora-icon.svg`,
+            logo: sc.brandLogoUrl?.startsWith('http')
+              ? sc.brandLogoUrl
+              : `${window.location.origin}${sc.brandLogoUrl?.startsWith('/') ? sc.brandLogoUrl : '/src/assets/images/foodron_own_fd_crest_1796800110217.jpg'}`,
             image: `${window.location.origin}/og-banner.jpg`,
             areaServed: {
               '@type': 'Country',
@@ -1356,6 +1361,80 @@ function MarketplaceApp() {
     setCartRestaurant(null);
   };
 
+  const handleReorderOrder = (order: OrderRecord) => {
+    const result = buildReorderCartPayload(order, restaurants, storefrontProducts, (): Restaurant => {
+      const matchingProd = storefrontProducts.find((p) => p.restaurantId === order.restaurantId);
+      return {
+        id: order.restaurantId,
+        ownerUid: '',
+        name: order.restaurantName,
+        nameBn: matchingProd?.restaurantNameBn || order.restaurantName,
+        slug: matchingProd?.restaurantSlug || `restaurant-${order.restaurantId}`,
+        cuisine: matchingProd?.restaurantCuisine || 'Restaurant',
+        area: order.deliveryArea || matchingProd?.restaurantArea || selectedArea.name,
+        address: order.restaurantAddress || order.deliveryArea || selectedArea.name,
+        lat: order.restaurantLat ?? selectedArea.lat,
+        lng: order.restaurantLng ?? selectedArea.lng,
+        phone: order.restaurantPhone || '',
+        email: '',
+        description: '',
+        logoUrl:
+          matchingProd?.restaurantLogoUrl ||
+          order.itemsSnapshotJson[0]?.imageUrl ||
+          '/src/assets/images/food_kacchi_biriyani_1794831373742.jpg',
+        coverUrl:
+          matchingProd?.restaurantCoverUrl ||
+          order.itemsSnapshotJson[0]?.imageUrl ||
+          '/src/assets/images/food_kacchi_biriyani_1794831373742.jpg',
+        tradeLicense: null,
+        nidNumber: null,
+        payoutMethod: 'bkash',
+        payoutAccount: '',
+        rating: String(matchingProd?.rating ?? '4.8'),
+        reviewCount: 0,
+        deliveryTimeMin: order.estimatedMinutes || matchingProd?.deliveryTimeMin || 30,
+        deliveryFee: order.deliveryFee ?? matchingProd?.deliveryFee ?? 40,
+        minOrder: matchingProd?.minOrder ?? 0,
+        discountPct: 0,
+        priceTier: '৳৳',
+        openingHours: '10:00 AM - 11:30 PM',
+        isOpen: matchingProd?.isOpen ?? true,
+        isSponsored: false,
+        isNew: false,
+        deliveryMode: order.deliveryMode || matchingProd?.deliveryMode || 'foodora',
+        commissionRate: '15.00',
+        commissionType: 'percentage',
+        fixedCommission: 0,
+        subscriptionPlan: 'basic',
+        status: 'approved' as const,
+      };
+    });
+
+    if (!result.ok) {
+      showToast(lang === 'bn' ? result.reasonBn : result.reasonEn);
+      return;
+    }
+
+    setPendingSwitchItem(null);
+    setCartRestaurant(result.restaurant);
+    setCartItems(result.items);
+    setCartOpen(true);
+
+    if (result.skippedOutOfStockNames.length > 0) {
+      showToast(
+        lang === 'bn'
+          ? `${result.items.length}টি খাবার কার্টে যোগ হয়েছে (${result.skippedOutOfStockNames.join(', ')} স্টক আউট থাকায় বাদ দেওয়া হয়েছে)`
+          : `Added ${result.items.length} item${result.items.length > 1 ? 's' : ''} to cart (skipped out of stock: ${result.skippedOutOfStockNames.join(', ')})`
+      );
+    } else {
+      showToast(
+        lang === 'bn'
+          ? `${result.restaurant.name}-এর পূর্বের অর্ডার কার্টে যোগ হয়েছে`
+          : `Populated cart with your previous order from ${result.restaurant.name}`
+      );
+    }
+  };
+
   const handleSwitchWorkspace = async (
     role: 'customer' | 'restaurant_owner' | 'rider',
     targetView: ViewMode
@@ -1675,20 +1754,15 @@ function MarketplaceApp() {
               type="button"
               onClick={() => setView({ type: 'home' })}
               aria-label={`${sc.brandPrefix}${sc.brandSuffix} Home`}
-              className="flex items-center gap-1.5 sm:gap-2 shrink-0 group whitespace-nowrap"
+              className="flex items-center shrink-0 group whitespace-nowrap cursor-pointer"
             >
-              <img
-                src="/foodora-icon.svg"
-                alt="Foodron BD Icon"
-                className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl shadow-xs shrink-0 group-hover:scale-105 transition-transform object-cover"
+              <BrandLogo
+                brandPrefix={sc.brandPrefix}
+                brandSuffix={sc.brandSuffix}
+                accentColor={sc.accentColor}
+                logoUrl={sc.brandLogoUrl}
+                variant="header"
               />
-              <span
-                style={{ color: sc.accentColor }}
-                className="text-sm min-[390px]:text-base sm:text-[21px] font-extrabold tracking-tight leading-none whitespace-nowrap"
-              >
-                {sc.brandPrefix}
-                <span className="text-[#2E3138]">{sc.brandSuffix}</span>
-              </span>
             </button>
 
             <button
@@ -2264,6 +2338,7 @@ function MarketplaceApp() {
               onToggleFavorite={handleToggleFavorite}
               onSelectRestaurant={openRestaurant}
               onTrackOrder={(orderId) => setView({ type: 'tracking', orderId })}
+              onReorderOrder={handleReorderOrder}
               onSelectDefaultAddress={(areaName, lat, lng) => {
                 const found = BANGLADESH_AREAS.find((a) => a.name === areaName);
                 setSelectedArea({
@@ -3634,18 +3709,14 @@ function MarketplaceApp() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 items-start">
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-2">
-                <img
-                  src="/foodora-icon.svg"
-                  alt="Foodron BD Icon"
-                  className="w-7 h-7 rounded-lg shrink-0 object-cover"
-                />
-                <p style={{ color: sc.accentColor }} className="text-base sm:text-lg font-extrabold tracking-tight">
-                  {sc.brandPrefix}
-                  <span className="text-[#2E3138]">{sc.brandSuffix}</span>
-                </p>
-              </div>
+            <div className="space-y-2.5">
+              <BrandLogo
+                brandPrefix={sc.brandPrefix}
+                brandSuffix={sc.brandSuffix}
+                accentColor={sc.accentColor}
+                logoUrl={sc.brandLogoUrl}
+                variant="footer"
+              />
               <p className="leading-relaxed">
                 {lang === 'bn' ? sc.footerDescBn : sc.footerDescEn}
               </p>
@@ -4289,10 +4360,15 @@ function MarketplaceApp() {
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl my-auto"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base text-[#2E3138]">
-                {lang === 'bn' ? 'অ্যাকাউন্ট ও রোল পোর্টাল' : 'Account & Role Workspaces'}
-              </h3>
+            <div className="flex items-center justify-between gap-3">
+              <BrandLogo
+                brandPrefix={sc.brandPrefix}
+                brandSuffix={sc.brandSuffix}
+                accentColor={sc.accentColor}
+                logoUrl={sc.brandLogoUrl}
+                variant="modal"
+                subtitle={lang === 'bn' ? 'অ্যাকাউন্ট ও রোল পোর্টাল' : 'Account & Role Workspaces'}
+              />
               <button
                 type="button"
                 aria-label="Close auth modal"

@@ -2235,6 +2235,468 @@ async function runSeedIfEmpty() {
 // src/db/queries.ts
 import { and, asc, desc, eq, inArray, like, or } from "drizzle-orm";
 
+// src/lib/order-security.ts
+function isPositiveIntId(val) {
+  return typeof val === "number" && Number.isInteger(val) && val > 0 && Number.isSafeInteger(val);
+}
+function parsePositiveIntId(raw) {
+  if (typeof raw === "number") {
+    return isPositiveIntId(raw) ? raw : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const num = Number(trimmed);
+    return isPositiveIntId(num) ? num : null;
+  }
+  return null;
+}
+var BENGALI_TO_ASCII_DIGITS = {
+  "\u09E6": "0",
+  "\u09E7": "1",
+  "\u09E8": "2",
+  "\u09E9": "3",
+  "\u09EA": "4",
+  "\u09EB": "5",
+  "\u09EC": "6",
+  "\u09ED": "7",
+  "\u09EE": "8",
+  "\u09EF": "9"
+};
+function toAsciiDigits(raw) {
+  if (typeof raw !== "string" && typeof raw !== "number") return "";
+  return String(raw).replace(/[০-৯]/g, (ch) => BENGALI_TO_ASCII_DIGITS[ch] ?? ch);
+}
+function isTrivialSequentialDigits(digits) {
+  if (digits.length < 6) return false;
+  let asc3 = true;
+  let desc4 = true;
+  for (let i = 1; i < digits.length; i += 1) {
+    const prev = digits.charCodeAt(i - 1) - 48;
+    const cur = digits.charCodeAt(i) - 48;
+    if ((prev + 1) % 10 !== cur) asc3 = false;
+    if ((prev + 9) % 10 !== cur) desc4 = false;
+    if (!asc3 && !desc4) return false;
+  }
+  return true;
+}
+function isBicycleVehicleTypeOrderSecurity(vehicleType) {
+  const clean = String(vehicleType || "").trim().toLowerCase();
+  if (!clean) return false;
+  return clean === "bicycle" || clean === "cycle" || clean === "bycicle" || clean === "bycikel" || clean.includes("bicycle") || clean.includes("pushbike") || clean.includes("\u09B8\u09BE\u0987\u0995\u09C7\u09B2");
+}
+function validateContactPhone(raw, options) {
+  if (typeof raw !== "string") {
+    return { valid: false, reason: "Please enter a valid contact phone number." };
+  }
+  const trimmed = toAsciiDigits(raw).trim().replace(/\s+/g, " ");
+  if (!trimmed || trimmed.length > 25) {
+    return { valid: false, reason: "Phone number must be between 11 and 25 characters." };
+  }
+  if (!/^[+\d\s\-()]+$/.test(trimmed)) {
+    return {
+      valid: false,
+      reason: "Phone number can only contain digits, +, spaces, hyphens, or parentheses."
+    };
+  }
+  const compact = trimmed.replace(/[\s\-()]/g, "");
+  const digitsOnly = compact.replace(/\D/g, "");
+  if (digitsOnly.length < 8 || digitsOnly.length > 15) {
+    return {
+      valid: false,
+      reason: "Please enter a valid phone number (e.g. 017XXXXXXXX or +88017XXXXXXXX)."
+    };
+  }
+  if (/^(\d)\1+$/.test(digitsOnly) || isTrivialSequentialDigits(digitsOnly)) {
+    return {
+      valid: false,
+      reason: "Please enter a real reachable phone number (repeated/sequential digits are invalid)."
+    };
+  }
+  const withoutPlusOrZeroZero = compact.startsWith("+") ? compact.slice(1) : compact.startsWith("00") ? compact.slice(2) : compact;
+  const looksLikeBangladesh = compact.startsWith("0") || withoutPlusOrZeroZero.startsWith("880") || withoutPlusOrZeroZero.startsWith("8801");
+  if (looksLikeBangladesh) {
+    const bdLocal = withoutPlusOrZeroZero.startsWith("880") ? `0${withoutPlusOrZeroZero.slice(3)}` : withoutPlusOrZeroZero.startsWith("88") ? withoutPlusOrZeroZero.slice(2) : withoutPlusOrZeroZero;
+    if (/^01[3-9]\d{8}$/.test(bdLocal)) {
+      return { valid: true, normalized: trimmed, e164: `+88${bdLocal}` };
+    }
+    if (!options?.strictBangladesh && /^02\d{7,8}$/.test(bdLocal)) {
+      return { valid: true, normalized: trimmed, e164: `+88${bdLocal}` };
+    }
+    return {
+      valid: false,
+      reason: "Please enter a valid 11-digit Bangladesh mobile number starting with 013\u2013019 (e.g. 017XXXXXXXX or +88017XXXXXXXX)."
+    };
+  }
+  if (options?.strictBangladesh) {
+    return {
+      valid: false,
+      reason: "Please enter a valid 11-digit Bangladesh mobile number (e.g. 017XXXXXXXX or +88017XXXXXXXX)."
+    };
+  }
+  if (!compact.startsWith("+") || !/^\+[1-9]\d{7,14}$/.test(compact)) {
+    return {
+      valid: false,
+      reason: "Enter an 11-digit Bangladesh number (017XXXXXXXX) or international format with + country code."
+    };
+  }
+  return { valid: true, normalized: trimmed, e164: compact };
+}
+function validateBangladeshPhone(raw) {
+  return validateContactPhone(raw, { strictBangladesh: true });
+}
+function validateBangladeshNid(raw, options) {
+  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim();
+  if (!ascii) {
+    if (options?.required) {
+      return {
+        valid: false,
+        reason: "Please enter your 10, 13, or 17 digit Bangladesh NID number."
+      };
+    }
+    return { valid: true, normalized: "" };
+  }
+  if (!/^[\d\s-]+$/.test(ascii)) {
+    return {
+      valid: false,
+      reason: "NID number must contain digits only (10, 13, or 17 digits \u2014 no letters or symbols)."
+    };
+  }
+  const digits = ascii.replace(/[\s-]+/g, "");
+  if (!/^(?:\d{10}|\d{13}|\d{17})$/.test(digits)) {
+    return {
+      valid: false,
+      reason: "Bangladesh NID must be strictly 10, 13, or 17 digits (e.g. 1995269123456)."
+    };
+  }
+  if (/^(\d)\1+$/.test(digits) || isTrivialSequentialDigits(digits)) {
+    return {
+      valid: false,
+      reason: "Please enter a real NID number (repeated or sequential digits like 1234567890 are invalid)."
+    };
+  }
+  if (digits.length === 17) {
+    const birthYear = Number(digits.slice(0, 4));
+    const maxAllowedYear = (/* @__PURE__ */ new Date()).getUTCFullYear() - 14;
+    if (!Number.isInteger(birthYear) || birthYear < 1920 || birthYear > maxAllowedYear) {
+      return {
+        valid: false,
+        reason: "17-digit NID must begin with a valid birth year (e.g. 1995...) followed by 13 digits."
+      };
+    }
+  }
+  return { valid: true, normalized: digits };
+}
+var FAKE_LICENSE_PREFIX_RE = /^(?:TEST|FAKE|DEMO|NONE|NULL|NA|ABCD|XXXX|QWER|ASDF|ADMIN|USER)/i;
+function validateBangladeshDrivingLicense(raw) {
+  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim().toUpperCase();
+  if (!ascii) {
+    return {
+      valid: false,
+      reason: "Please enter a valid BRTA Driving License number (e.g. DK0123456CL0001)."
+    };
+  }
+  if (!/^[A-Z0-9\s\-/]+$/.test(ascii)) {
+    return {
+      valid: false,
+      reason: "Driving License can only contain letters, digits, hyphens, or slashes."
+    };
+  }
+  const compact = ascii.replace(/[\s\-/]+/g, "");
+  if (compact.length < 10 || compact.length > 18) {
+    return {
+      valid: false,
+      reason: "BRTA Driving License must be 10 to 18 characters (e.g. DK0123456CL0001)."
+    };
+  }
+  if (FAKE_LICENSE_PREFIX_RE.test(compact)) {
+    return {
+      valid: false,
+      reason: "Please enter your real BRTA Driving License number (placeholder text is not allowed)."
+    };
+  }
+  if (!/^[A-Z]{2,5}[A-Z0-9]{6,15}$/.test(compact)) {
+    return {
+      valid: false,
+      reason: "BRTA Driving License must start with a valid circle code (e.g. DK, DHK, CTG, DL) followed by license digits."
+    };
+  }
+  const digitsOnly = compact.replace(/\D/g, "");
+  if (digitsOnly.length < 6) {
+    return {
+      valid: false,
+      reason: "Driving License number must include at least 6 numeric digits."
+    };
+  }
+  if (/(\d)\1{5,}/.test(digitsOnly) || isTrivialSequentialDigits(digitsOnly)) {
+    return {
+      valid: false,
+      reason: "Please enter a real Driving License number (repeated or sequential digits are invalid)."
+    };
+  }
+  return { valid: true, normalized: ascii.replace(/\s+/g, "") };
+}
+function validateRiderNidOrLicense(raw, vehicleType, options) {
+  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim();
+  const isBicycle = isBicycleVehicleTypeOrderSecurity(vehicleType);
+  if (!ascii) {
+    if (isBicycle || options?.optionalForAll) {
+      return { valid: true, normalized: "", kind: "none" };
+    }
+    return {
+      valid: false,
+      reason: "Please enter a valid 10/13/17-digit NID or BRTA Driving License (or select Bicycle if riding without a license)."
+    };
+  }
+  if (isBicycle) {
+    const nidRes = validateBangladeshNid(ascii, { required: true });
+    if (nidRes.valid) {
+      return { valid: true, normalized: nidRes.normalized, kind: "nid" };
+    }
+    return {
+      valid: false,
+      reason: "For Bicycle riders, optional NID must be 10, 13, or 17 real digits (e.g. 1995269123456)."
+    };
+  }
+  if (/^[\d\s-]+$/.test(ascii)) {
+    const nidRes = validateBangladeshNid(ascii, { required: true });
+    if (nidRes.valid) {
+      return { valid: true, normalized: nidRes.normalized, kind: "nid" };
+    }
+    return { valid: false, reason: nidRes.reason };
+  }
+  const licRes = validateBangladeshDrivingLicense(ascii);
+  if (licRes.valid) {
+    return { valid: true, normalized: licRes.normalized, kind: "license" };
+  }
+  return {
+    valid: false,
+    reason: "Enter a valid 10/13/17-digit NID (e.g. 1995269123456) or BRTA Driving License (e.g. DK0123456CL0001)."
+  };
+}
+function validateBangladeshTradeLicense(raw, options) {
+  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim().replace(/\s+/g, " ");
+  if (!ascii) {
+    if (options?.required !== false) {
+      return {
+        valid: false,
+        reason: "Please enter a valid Trade License number (e.g. TRAD/DSCC/2026-8841)."
+      };
+    }
+    return { valid: true, normalized: "" };
+  }
+  if (ascii.length < 6 || ascii.length > 40) {
+    return {
+      valid: false,
+      reason: "Trade License number must be between 6 and 40 characters (e.g. TRAD/DSCC/2026-8841)."
+    };
+  }
+  if (!/^[A-Za-z0-9/\-\s.]+$/.test(ascii)) {
+    return {
+      valid: false,
+      reason: "Trade License can only contain letters, digits, /, -, and dots."
+    };
+  }
+  const compact = ascii.replace(/[^A-Za-z0-9]/g, "");
+  if (compact.length < 6) {
+    return {
+      valid: false,
+      reason: "Trade License must contain at least 6 alphanumeric characters."
+    };
+  }
+  if (FAKE_LICENSE_PREFIX_RE.test(compact) || /\b(test|fake|demo|none|null|sample|asdf|qwer|xyz|n\/a)\b/i.test(ascii)) {
+    return {
+      valid: false,
+      reason: "Please enter an authentic Trade License number (placeholder values are not allowed)."
+    };
+  }
+  const digitsOnly = compact.replace(/\D/g, "");
+  if (digitsOnly.length < 4) {
+    return {
+      valid: false,
+      reason: "Trade License must contain at least 4 numeric digits (e.g. TRAD/DSCC/2026-8841)."
+    };
+  }
+  if (/^(\d)\1+$/.test(digitsOnly) || isTrivialSequentialDigits(digitsOnly)) {
+    return {
+      valid: false,
+      reason: "Please enter a real Trade License number (repeated or sequential digits are invalid)."
+    };
+  }
+  return { valid: true, normalized: ascii.toUpperCase() };
+}
+function isValidCoordinatePair(lat, lng) {
+  if (typeof lat !== "number" || typeof lng !== "number") return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  if (lat === 0 && lng === 0) return false;
+  return true;
+}
+function isValidMediaOrProofUrl(raw) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2e6) return false;
+  if (trimmed.startsWith("/uploads/") || trimmed.startsWith("/src/assets/") || trimmed.startsWith("/assets/")) {
+    return !trimmed.includes("..") && !/[\s<>"'`]/.test(trimmed);
+  }
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+function validateCheckoutPaymentCompatibility(paymentMethod, paymentSplitMode) {
+  const normalizedMethod = String(paymentMethod || "").trim().toLowerCase();
+  if (!normalizedMethod) {
+    return { valid: false, reason: "Please select a valid payment method." };
+  }
+  if (normalizedMethod === "cod") {
+    if (paymentSplitMode === "full_online" || paymentSplitMode === "online_food_cash_delivery") {
+      return {
+        valid: false,
+        reason: "Cash on Delivery cannot be combined with an online payment split mode."
+      };
+    }
+    return {
+      valid: true,
+      normalizedMethod: "cod",
+      effectiveSplitMode: "legacy_cod"
+    };
+  }
+  if (paymentSplitMode === "legacy_cod") {
+    return {
+      valid: false,
+      reason: "Online payment gateways cannot use legacy Cash on Delivery mode."
+    };
+  }
+  return {
+    valid: true,
+    normalizedMethod,
+    effectiveSplitMode: paymentSplitMode === "full_online" ? "full_online" : "online_food_cash_delivery"
+  };
+}
+function constantTimeEqualStrings(a, b) {
+  const encoder = new TextEncoder();
+  const bytesA = encoder.encode(a);
+  const bytesB = encoder.encode(b);
+  const maxLen = Math.max(bytesA.length, bytesB.length, 1);
+  let diff = bytesA.length ^ bytesB.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    const byteA = i < bytesA.length ? bytesA[i] : 0;
+    const byteB = i < bytesB.length ? bytesB[i] : 0;
+    diff |= byteA ^ byteB;
+  }
+  return diff === 0 && bytesA.length === bytesB.length;
+}
+function canUserTrackFullOrder(ctx) {
+  const role = String(ctx.userRole || "").toLowerCase();
+  if (role === "admin" || role === "super_admin") return true;
+  if (ctx.userUid && ctx.orderCustomerUid && ctx.userUid === ctx.orderCustomerUid) return true;
+  if (ctx.userUid && ctx.orderRiderUid && ctx.userUid === ctx.orderRiderUid) return true;
+  if (ctx.userUid && ctx.restaurantOwnerUid && ctx.userUid === ctx.restaurantOwnerUid) return true;
+  const provided = String(ctx.providedToken || "").trim();
+  const expected = String(ctx.orderTrackingToken || "").trim();
+  if (provided && expected && constantTimeEqualStrings(provided, expected)) return true;
+  return false;
+}
+function sanitizeOrderDetailForPublicTracking(detail) {
+  const safeArea = String(detail.order?.deliveryArea || "Dhaka, Bangladesh").trim();
+  const sanitizedOrder = {
+    ...detail.order,
+    customerUid: "",
+    customerName: "Foodron Customer",
+    customerPhone: "",
+    customerEmail: "",
+    deliveryAddress: safeArea,
+    deliveryInstructions: "",
+    trackingToken: "",
+    paymentTxId: "",
+    riderUid: ""
+  };
+  const sanitizedRestaurant = detail.restaurant ? {
+    ...detail.restaurant,
+    ownerUid: "",
+    ownerName: "",
+    phone: "",
+    email: "",
+    tradeLicense: "",
+    nidNumber: "",
+    payoutMethod: "",
+    payoutAccount: ""
+  } : null;
+  const sanitizedRiderLocation = detail.riderLocation ? {
+    ...detail.riderLocation,
+    uid: "",
+    phone: ""
+  } : null;
+  const sanitizedNearestRider = detail.nearestRider ? {
+    ...detail.nearestRider,
+    uid: "",
+    phone: ""
+  } : null;
+  return {
+    ...detail,
+    order: sanitizedOrder,
+    restaurant: sanitizedRestaurant,
+    riderLocation: sanitizedRiderLocation,
+    nearestRider: sanitizedNearestRider,
+    emailLogs: [],
+    transactions: [],
+    publicRedacted: true
+  };
+}
+function canAccessTrackByEmailLookup(params) {
+  const email = String(params.targetEmail || "").trim().toLowerCase();
+  if (!email || !email.includes("@") || email.length > 160) {
+    return { allowed: false, statusCode: 400, reason: "Please provide a valid email address." };
+  }
+  const role = String(params.requesterRole || "").toLowerCase();
+  const isAdmin = role === "admin" || role === "super_admin";
+  const isSameAuthenticatedEmail = Boolean(
+    params.requesterUid && params.requesterEmail && params.requesterEmail.trim().toLowerCase() === email
+  );
+  const orderNumber = String(params.orderNumber || "").trim();
+  if (!orderNumber && !isAdmin && !isSameAuthenticatedEmail) {
+    return {
+      allowed: false,
+      statusCode: 400,
+      reason: "Please enter your Order Number (e.g. FD-BD-...) to verify guest tracking lookup, or sign in with this email."
+    };
+  }
+  return { allowed: true };
+}
+function consumeRateLimitSlot(buckets, key, maxRequests, windowMs, nowMs = Date.now()) {
+  const cutoff = nowMs - windowMs;
+  const existing = (buckets.get(key) || []).filter((ts) => ts > cutoff);
+  if (existing.length >= maxRequests) {
+    const oldest = existing[0] ?? nowMs;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1e3));
+    buckets.set(key, existing);
+    return { allowed: false, retryAfterSec, remaining: 0 };
+  }
+  existing.push(nowMs);
+  buckets.set(key, existing);
+  if (buckets.size > 5e3) {
+    for (const [k, list] of buckets.entries()) {
+      const fresh = list.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) buckets.delete(k);
+    }
+  }
+  return {
+    allowed: true,
+    retryAfterSec: 0,
+    remaining: Math.max(0, maxRequests - existing.length)
+  };
+}
+function sanitizeNoteText(raw, maxLen = 300) {
+  if (typeof raw !== "string") return "";
+  return raw.trim().slice(0, maxLen);
+}
+
 // src/lib/marketplace-logic.ts
 function toBengaliDigits(input) {
   const bnDigits = ["\u09E6", "\u09E7", "\u09E8", "\u09E9", "\u09EA", "\u09EB", "\u09EC", "\u09ED", "\u09EE", "\u09EF"];
@@ -4142,16 +4604,11 @@ function validateVendorAddRiderPayload(input) {
   if (fullName.length < 2 || fullName.length > 100) {
     return { valid: false, reason: "Delivery man full name must be at least 2 characters." };
   }
-  const rawPhone = typeof input.phone === "string" ? input.phone.trim() : "";
-  const digits = rawPhone.replace(/[\s\-()]/g, "");
-  let normalizedPhone = "";
-  if (/^\+?8801[3-9]\d{8}$/.test(digits)) {
-    normalizedPhone = digits.startsWith("+") ? digits : `+${digits}`;
-  } else if (/^01[3-9]\d{8}$/.test(digits)) {
-    normalizedPhone = `+88${digits}`;
-  } else {
-    return { valid: false, reason: "Please enter a valid Bangladesh mobile number (e.g. 017XXXXXXXX)." };
+  const phoneCheck = validateBangladeshPhone(input.phone);
+  if (phoneCheck.valid === false) {
+    return { valid: false, reason: phoneCheck.reason };
   }
+  const normalizedPhone = phoneCheck.e164;
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
   if (!email || !email.includes("@") || email.length < 5) {
     return { valid: false, reason: "Please provide a valid email address for the delivery man." };
@@ -4162,7 +4619,12 @@ function validateVendorAddRiderPayload(input) {
   }
   const vehicleType = typeof input.vehicleType === "string" && input.vehicleType.trim().length >= 2 ? input.vehicleType.trim().slice(0, 60) : "Motorbike";
   const zone = typeof input.zone === "string" && input.zone.trim().length >= 2 ? input.zone.trim().slice(0, 120) : "Gulshan 2";
-  const nidNumber = typeof input.nidNumber === "string" ? input.nidNumber.trim().slice(0, 50) : "";
+  const nidCheck = validateRiderNidOrLicense(input.nidNumber, vehicleType, {
+    optionalForAll: true
+  });
+  if (nidCheck.valid === false) {
+    return { valid: false, reason: nidCheck.reason };
+  }
   return {
     valid: true,
     data: {
@@ -4173,7 +4635,7 @@ function validateVendorAddRiderPayload(input) {
       ...password.trim() ? { password: password.trim() } : {},
       vehicleType,
       zone,
-      nidNumber
+      nidNumber: nidCheck.normalized
     }
   };
 }
@@ -4241,11 +4703,11 @@ function sanitizeRiderProfileUpdate(input) {
   if (fullName.length < 2 || fullName.length > 80) {
     return { valid: false, error: "Full name must be between 2 and 80 characters." };
   }
-  const phone = String(input.phone || "").trim();
-  const digitsOnly = phone.replace(/[^\d]/g, "");
-  if (digitsOnly.length < 8 || phone.length > 24) {
-    return { valid: false, error: "Please enter a valid phone number." };
+  const phoneCheck = validateContactPhone(input.phone, { strictBangladesh: true });
+  if (phoneCheck.valid === false) {
+    return { valid: false, error: phoneCheck.reason };
   }
+  const phone = phoneCheck.normalized;
   const vehicleType = String(input.vehicleType || "").trim();
   if (vehicleType.length < 2 || vehicleType.length > 50) {
     return { valid: false, error: "Please specify a valid vehicle type." };
@@ -4254,7 +4716,13 @@ function sanitizeRiderProfileUpdate(input) {
   if (zone.length < 2 || zone.length > 100) {
     return { valid: false, error: "Please select or enter a valid working zone." };
   }
-  const nidNumber = String(input.nidNumber ?? "").trim().slice(0, 40);
+  const nidCheck = validateRiderNidOrLicense(input.nidNumber, vehicleType, {
+    optionalForAll: true
+  });
+  if (nidCheck.valid === false) {
+    return { valid: false, error: nidCheck.reason };
+  }
+  const nidNumber = nidCheck.normalized;
   const isAvailable = typeof input.isAvailable === "boolean" ? input.isAvailable : true;
   const avatarUrl = String(input.avatarUrl ?? "").trim();
   if (avatarUrl && !avatarUrl.startsWith("/uploads/") && !avatarUrl.startsWith("https://") && !avatarUrl.startsWith("http://") && !avatarUrl.startsWith("data:image/")) {
@@ -4274,9 +4742,7 @@ function sanitizeRiderProfileUpdate(input) {
   };
 }
 function isBicycleVehicleType(vehicleType) {
-  const clean = String(vehicleType || "").trim().toLowerCase();
-  if (!clean) return false;
-  return clean === "bicycle" || clean === "cycle" || clean === "bycicle" || clean === "bycikel" || clean.includes("bicycle") || clean.includes("pushbike") || clean.includes("\u09B8\u09BE\u0987\u0995\u09C7\u09B2");
+  return isBicycleVehicleTypeOrderSecurity(vehicleType);
 }
 function canOwnerOpenNewRestaurant(existingOwnedCount, actorRole) {
   const role = String(actorRole || "").trim().toLowerCase();
@@ -6586,6 +7052,732 @@ function mergeStorefrontConfig(raw) {
   return merged;
 }
 
+// src/lib/dhaka-restaurants-catalog.ts
+var IMG_BIRIYANI2 = "/src/assets/images/food_kacchi_biriyani_1794831373742.jpg";
+var IMG_BURGER2 = "/src/assets/images/food_gourmet_burger_1794831375029.jpg";
+var IMG_PIZZA2 = "/src/assets/images/food_artisan_pizza_1794831375026.jpg";
+var IMG_ASIAN2 = "/src/assets/images/food_asian_momos_1794831375934.jpg";
+var IMG_DESSERT2 = "/src/assets/images/food_cafe_dessert_1794831375892.jpg";
+var IMG_BANGLA2 = "/src/assets/images/food_bangla_platter_1794831377030.jpg";
+var IMG_KABAB2 = "/src/assets/images/food_tandoori_kabab_1794831377175.jpg";
+function getDefaultCoverForCuisine(cuisine) {
+  const c = cuisine.toLowerCase();
+  if (c.includes("biriyani") || c.includes("tehari")) return IMG_BIRIYANI2;
+  if (c.includes("burger") || c.includes("chicken")) return IMG_BURGER2;
+  if (c.includes("pizza")) return IMG_PIZZA2;
+  if (c.includes("chinese") || c.includes("momo") || c.includes("japanese") || c.includes("asian")) {
+    return IMG_ASIAN2;
+  }
+  if (c.includes("coffee") || c.includes("bakery") || c.includes("dessert") || c.includes("drink")) {
+    return IMG_DESSERT2;
+  }
+  if (c.includes("kabab") || c.includes("grill") || c.includes("bbq")) return IMG_KABAB2;
+  return IMG_BANGLA2;
+}
+var DHAKA_BEST_RESTAURANTS = [
+  {
+    slug: "haji-biriyani-chawkbazar",
+    name: "Haji Biriyani \u2014 Old Dhaka",
+    nameBn: "\u09B9\u09BE\u099C\u09C0 \u09AC\u09BF\u09B0\u09BF\u09AF\u09BC\u09BE\u09A8\u09BF \u2014 \u09AA\u09C1\u09B0\u09BE\u09A8 \u09A2\u09BE\u0995\u09BE",
+    cuisine: "Biriyani",
+    area: "Chawkbazar",
+    address: "70 Kazi Alauddin Road, Nazira Bazar, Old Dhaka",
+    lat: 23.7196,
+    lng: 90.4024,
+    phone: "+8801711880101",
+    email: "hajibiryani@foodora.bd",
+    description: "Iconic Old Dhaka mustard-oil mutton kacchi and chevon biriyani heritage kitchen since 1939.",
+    coverUrl: IMG_BIRIYANI2,
+    deliveryTimeMin: 35,
+    deliveryFee: 55,
+    minOrder: 240,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "12:00 PM - 11:30 PM",
+    isSponsored: true,
+    starterItems: [
+      {
+        name: "Original Haji Mutton Biriyani",
+        nameBn: "\u0990\u09A4\u09BF\u09B9\u09CD\u09AF\u09AC\u09BE\u09B9\u09C0 \u09B9\u09BE\u099C\u09C0 \u0996\u09BE\u09B8\u09BF\u09B0 \u09AC\u09BF\u09B0\u09BF\u09AF\u09BC\u09BE\u09A8\u09BF",
+        category: "Biriyani",
+        price: 260,
+        description: "Classic Old Dhaka mustard-oil mutton biriyani packed hot.",
+        imageUrl: IMG_BIRIYANI2
+      },
+      {
+        name: "Chilled Shahi Borhani (250ml)",
+        nameBn: "\u09A0\u09BE\u09A8\u09CD\u09A1\u09BE \u09B6\u09BE\u09B9\u09C0 \u09AC\u09CB\u09B0\u09B9\u09BE\u09A8\u09BF",
+        category: "Coffee & Drinks",
+        price: 70,
+        description: "Mint and spiced yogurt digestive drink.",
+        imageUrl: IMG_DESSERT2
+      }
+    ]
+  },
+  {
+    slug: "nanna-biriyani-lalbagh",
+    name: "Nanna Biriyani \u2014 Lalbagh",
+    nameBn: "\u09A8\u09BE\u09A8\u09CD\u09A8\u09BE \u09AC\u09BF\u09B0\u09BF\u09AF\u09BC\u09BE\u09A8\u09BF \u2014 \u09B2\u09BE\u09B2\u09AC\u09BE\u0997",
+    cuisine: "Biriyani",
+    area: "Lalbagh",
+    address: "Becharam Deuri, Near Tara Masjid, Lalbagh, Dhaka",
+    lat: 23.7191,
+    lng: 90.3886,
+    phone: "+8801711880102",
+    email: "nanna@foodora.bd",
+    description: "Famous for aromatic Old Dhaka Shahi Morog Polao, roast chicken, and kacchi platters.",
+    coverUrl: IMG_BIRIYANI2,
+    deliveryTimeMin: 35,
+    deliveryFee: 55,
+    minOrder: 220,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "11:30 AM - 11:00 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Nanna Special Shahi Morog Polao",
+        nameBn: "\u09A8\u09BE\u09A8\u09CD\u09A8\u09BE\u09B0 \u09B8\u09CD\u09AA\u09C7\u09B6\u09BE\u09B2 \u09B6\u09BE\u09B9\u09C0 \u09AE\u09CB\u09B0\u0997 \u09AA\u09CB\u09B2\u09BE\u0993",
+        category: "Biriyani",
+        price: 240,
+        description: "Signature ghee-cooked chinigura polao with spiced chicken roast.",
+        imageUrl: IMG_BIRIYANI2
+      },
+      {
+        name: "Beef Jali Kabab (2 pcs)",
+        nameBn: "\u0997\u09B0\u09C1\u09B0 \u099C\u09BE\u09B2\u09BF \u0995\u09BE\u09AC\u09BE\u09AC (\u09E8 \u09AA\u09BF\u09B8)",
+        category: "Kabab",
+        price: 130,
+        description: "Crisp egg-crusted minced beef kababs.",
+        imageUrl: IMG_KABAB2
+      }
+    ]
+  },
+  {
+    slug: "fakruddin-biriyani-bailey-road",
+    name: "Fakruddin Biriyani \u2014 Bailey Road",
+    nameBn: "\u09AB\u0996\u09B0\u09C1\u09A6\u09CD\u09A6\u09BF\u09A8 \u09AC\u09BF\u09B0\u09BF\u09AF\u09BC\u09BE\u09A8\u09BF \u2014 \u09AC\u09C7\u0987\u09B2\u09BF \u09B0\u09CB\u09A1",
+    cuisine: "Biriyani",
+    area: "Malibagh",
+    address: "Bailey Road Gourmet Strip, Ramna, Dhaka 1000",
+    lat: 23.7418,
+    lng: 90.4106,
+    phone: "+8801711880103",
+    email: "fakruddin@foodora.bd",
+    description: "Legendary Dhaka kacchi biriyani, shahi borhani, and traditional festive feast dishes.",
+    coverUrl: IMG_BIRIYANI2,
+    deliveryTimeMin: 30,
+    deliveryFee: 49,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "11:00 AM - 11:30 PM",
+    isSponsored: true,
+    starterItems: [
+      {
+        name: "Fakruddin Mutton Kacchi Full",
+        nameBn: "\u09AB\u0996\u09B0\u09C1\u09A6\u09CD\u09A6\u09BF\u09A8 \u0996\u09BE\u09B8\u09BF\u09B0 \u0995\u09BE\u099A\u09CD\u099A\u09BF \u09AB\u09C1\u09B2",
+        category: "Biriyani",
+        price: 420,
+        description: "Basmati kacchi biriyani with tender mutton, potato, and plum.",
+        imageUrl: IMG_BIRIYANI2
+      },
+      {
+        name: "Badam Sharbat & Shahi Firni",
+        nameBn: "\u09AC\u09BE\u09A6\u09BE\u09AE \u09B6\u09B0\u09AC\u09A4 \u0993 \u09B6\u09BE\u09B9\u09C0 \u09AB\u09BF\u09B0\u09A8\u09BF",
+        category: "Bakery & Cakes",
+        price: 150,
+        description: "Classic pistachio almond milk drink paired with creamy firni.",
+        imageUrl: IMG_DESSERT2
+      }
+    ]
+  },
+  {
+    slug: "beauty-lassi-old-dhaka",
+    name: "Beauty Lassi & Faluda \u2014 Old Dhaka",
+    nameBn: "\u09AC\u09BF\u0989\u099F\u09BF \u09B2\u09BE\u099A\u09CD\u099B\u09BF \u0993 \u09AB\u09BE\u09B2\u09C1\u09A6\u09BE \u2014 \u09AA\u09C1\u09B0\u09BE\u09A8 \u09A2\u09BE\u0995\u09BE",
+    cuisine: "Coffee & Drinks",
+    area: "Bangshal",
+    address: "30A Johnson Road, Ray Saheb Bazar, Old Dhaka",
+    lat: 23.7114,
+    lng: 90.4107,
+    phone: "+8801711880104",
+    email: "beautylassi@foodora.bd",
+    description: "Centuries-famous Old Dhaka sweet yogurt lassi, royal faluda, and lemon sharbat.",
+    coverUrl: IMG_DESSERT2,
+    deliveryTimeMin: 30,
+    deliveryFee: 45,
+    minOrder: 150,
+    priceTier: "\u09F3",
+    openingHours: "10:00 AM - 11:30 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Beauty Special Shahi Lassi",
+        nameBn: "\u09AC\u09BF\u0989\u099F\u09BF \u09B8\u09CD\u09AA\u09C7\u09B6\u09BE\u09B2 \u09B6\u09BE\u09B9\u09C0 \u09B2\u09BE\u099A\u09CD\u099B\u09BF",
+        category: "Coffee & Drinks",
+        price: 110,
+        description: "Rich Old Dhaka sweet curd lassi served chilled.",
+        imageUrl: IMG_DESSERT2
+      },
+      {
+        name: "Royal Milk Faluda Bowl",
+        nameBn: "\u09B0\u09DF\u09CD\u09AF\u09BE\u09B2 \u09AE\u09BF\u09B2\u09CD\u0995 \u09AB\u09BE\u09B2\u09C1\u09A6\u09BE",
+        category: "Bakery & Cakes",
+        price: 160,
+        description: "Layered vermicelli, basil seeds, jelly, and ice cream.",
+        imageUrl: IMG_DESSERT2
+      }
+    ]
+  },
+  {
+    slug: "chillox-dhanmondi",
+    name: "Chillox \u2014 Dhanmondi",
+    nameBn: "\u099A\u09BF\u09B2\u0995\u09CD\u09B8 \u2014 \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF",
+    cuisine: "Burger",
+    area: "Dhanmondi 27",
+    address: "House 42, Satmasjid Road, Dhanmondi, Dhaka 1209",
+    lat: 23.7495,
+    lng: 90.3712,
+    phone: "+8801711880105",
+    email: "chillox@foodora.bd",
+    description: "Dhaka\u2019s favorite juicy gourmet beef & naga chicken burgers with signature sauces.",
+    coverUrl: IMG_BURGER2,
+    deliveryTimeMin: 25,
+    deliveryFee: 45,
+    minOrder: 200,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "12:00 PM - 11:45 PM",
+    isSponsored: true,
+    starterItems: [
+      {
+        name: "Beef Cheese Overload Burger",
+        nameBn: "\u09AC\u09BF\u09AB \u099A\u09BF\u099C \u0993\u09AD\u09BE\u09B0\u09B2\u09CB\u09A1 \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        category: "Burger",
+        price: 310,
+        description: "Flame-grilled beef patty with melted cheddar and house mayo.",
+        imageUrl: IMG_BURGER2
+      },
+      {
+        name: "Naga Drums (4 pcs)",
+        nameBn: "\u09A8\u09BE\u0997\u09BE \u09A1\u09CD\u09B0\u09BE\u09AE\u09B8 (\u09EA \u09AA\u09BF\u09B8)",
+        category: "Burger",
+        price: 250,
+        description: "Crispy fried chicken wings glazed in fiery naga sauce.",
+        imageUrl: IMG_BURGER2
+      }
+    ]
+  },
+  {
+    slug: "madchef-banani",
+    name: "Madchef \u2014 Banani",
+    nameBn: "\u09AE\u09CD\u09AF\u09BE\u09A1\u09B6\u09C7\u09AB \u2014 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    cuisine: "Burger",
+    area: "Banani",
+    address: "Road 11, Block F, Banani, Dhaka 1213",
+    lat: 23.7916,
+    lng: 90.4055,
+    phone: "+8801711880106",
+    email: "madchef@foodora.bd",
+    description: "Home of the Madame Lucy stuffed burger, smoky BBQ burgers, and loaded fries.",
+    coverUrl: IMG_BURGER2,
+    deliveryTimeMin: 25,
+    deliveryFee: 49,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "12:00 PM - 11:30 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Madame Lucy Stuffed Burger",
+        nameBn: "\u09AE\u09CD\u09AF\u09BE\u09A1\u09BE\u09AE \u09B2\u09C1\u09B8\u09BF \u09B8\u09CD\u099F\u09BE\u09AB\u09A1 \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        category: "Burger",
+        price: 380,
+        description: "Cheese-stuffed beef patty with caramelized onions.",
+        imageUrl: IMG_BURGER2
+      },
+      {
+        name: "Loaded Beef Nacho Fries",
+        nameBn: "\u09B2\u09CB\u09A1\u09C7\u09A1 \u09AC\u09BF\u09AB \u09A8\u09BE\u099A\u09CB \u09AB\u09CD\u09B0\u09BE\u0987\u09B8",
+        category: "Burger",
+        price: 260,
+        description: "Crispy fries topped with beef chili, jalape\xF1o, and cheese sauce.",
+        imageUrl: IMG_BURGER2
+      }
+    ]
+  },
+  {
+    slug: "pizzaburg-dhanmondi",
+    name: "Pizzaburg \u2014 Dhanmondi",
+    nameBn: "\u09AA\u09BF\u099C\u09CD\u099C\u09BE\u09AC\u09BE\u09B0\u09CD\u0997 \u2014 \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF",
+    cuisine: "Pizza",
+    area: "Satmasjid Road",
+    address: "749 Satmasjid Road, Dhanmondi, Dhaka 1209",
+    lat: 23.7438,
+    lng: 90.3739,
+    phone: "+8801711880107",
+    email: "pizzaburg@foodora.bd",
+    description: "Popular Dhaka wood-style loaded cheese pizzas, calzones, and garlic sides.",
+    coverUrl: IMG_PIZZA2,
+    deliveryTimeMin: 30,
+    deliveryFee: 49,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "11:30 AM - 11:30 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: 'Tender Beef Sausage Pizza (10")',
+        nameBn: "\u099F\u09C7\u09A8\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BF\u09AB \u09B8\u09B8\u09C7\u099C \u09AA\u09BF\u099C\u09CD\u099C\u09BE (\u09E7\u09E6 \u0987\u099E\u09CD\u099A\u09BF)",
+        category: "Pizza",
+        price: 540,
+        description: "Loaded mozzarella with smoky beef slices and oregano.",
+        imageUrl: IMG_PIZZA2
+      },
+      {
+        name: "Cheesy Garlic Bread (6 pcs)",
+        nameBn: "\u099A\u09BF\u099C\u09BF \u0997\u09BE\u09B0\u09CD\u09B2\u09BF\u0995 \u09AC\u09CD\u09B0\u09C7\u09A1",
+        category: "Pizza",
+        price: 190,
+        description: "Baked garlic baguette slices topped with melted cheese.",
+        imageUrl: IMG_PIZZA2
+      }
+    ]
+  },
+  {
+    slug: "bfc-uttara",
+    name: "BFC (Best Fried Chicken) \u2014 Uttara",
+    nameBn: "\u09AC\u09BF\u098F\u09AB\u09B8\u09BF (\u09AC\u09C7\u09B8\u09CD\u099F \u09AB\u09CD\u09B0\u09BE\u0987\u09A1 \u099A\u09BF\u0995\u09C7\u09A8) \u2014 \u0989\u09A4\u09CD\u09A4\u09B0\u09BE",
+    cuisine: "Burger",
+    area: "Uttara Sector 7",
+    address: "Sonargaon Janapath Road, Sector 7, Uttara, Dhaka 1230",
+    lat: 23.8691,
+    lng: 90.3982,
+    phone: "+8801711880108",
+    email: "bfc@foodora.bd",
+    description: "Bangladesh\u2019s beloved crispy golden fried chicken, zinger burgers, and family buckets.",
+    coverUrl: IMG_BURGER2,
+    deliveryTimeMin: 25,
+    deliveryFee: 45,
+    minOrder: 180,
+    priceTier: "\u09F3",
+    openingHours: "11:00 AM - 11:00 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Crispy Fried Chicken (4 pcs)",
+        nameBn: "\u0995\u09CD\u09B0\u09BF\u09B8\u09CD\u09AA\u09BF \u09AB\u09CD\u09B0\u09BE\u0987\u09A1 \u099A\u09BF\u0995\u09C7\u09A8 (\u09EA \u09AA\u09BF\u09B8)",
+        category: "Burger",
+        price: 490,
+        description: "Signature crunchy golden fried chicken with coleslaw and bun.",
+        imageUrl: IMG_BURGER2
+      },
+      {
+        name: "BFC Spicy Chicken Burger",
+        nameBn: "\u09AC\u09BF\u098F\u09AB\u09B8\u09BF \u09B8\u09CD\u09AA\u09BE\u0987\u09B8\u09BF \u099A\u09BF\u0995\u09C7\u09A8 \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        category: "Burger",
+        price: 230,
+        description: "Crispy fillet with spicy mayo and iceberg lettuce.",
+        imageUrl: IMG_BURGER2
+      }
+    ]
+  },
+  {
+    slug: "handi-dhanmondi",
+    name: "Handi Indian Bistro \u2014 Dhanmondi",
+    nameBn: "\u09B9\u09BE\u09A8\u09CD\u09A1\u09BF \u0987\u09A8\u09CD\u09A1\u09BF\u09AF\u09BC\u09BE\u09A8 \u09AC\u09BF\u09B8\u09CD\u09A4\u09CD\u09B0\u09CB \u2014 \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF",
+    cuisine: "Bangladeshi",
+    area: "Dhanmondi 27",
+    address: "House 31, Road 27, Dhanmondi, Dhaka 1209",
+    lat: 23.7518,
+    lng: 90.3762,
+    phone: "+8801711880109",
+    email: "handi@foodora.bd",
+    description: "Authentic Hyderabadi dum biriyani, butter chicken, and handi Mughlai curries.",
+    coverUrl: IMG_BANGLA2,
+    deliveryTimeMin: 35,
+    deliveryFee: 55,
+    minOrder: 300,
+    priceTier: "\u09F3\u09F3\u09F3",
+    openingHours: "12:00 PM - 11:00 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Hyderabadi Chicken Dum Biriyani",
+        nameBn: "\u09B9\u09BE\u09AF\u09BC\u09A6\u09CD\u09B0\u09BE\u09AC\u09BE\u09A6\u09BF \u099A\u09BF\u0995\u09C7\u09A8 \u09A6\u09AE \u09AC\u09BF\u09B0\u09BF\u09AF\u09BC\u09BE\u09A8\u09BF",
+        category: "Biriyani",
+        price: 460,
+        description: "Slow-cooked saffron basmati rice sealed in clay pot.",
+        imageUrl: IMG_BIRIYANI2
+      },
+      {
+        name: "Murgh Makhani & Garlic Naan",
+        nameBn: "\u09AC\u09BE\u099F\u09BE\u09B0 \u099A\u09BF\u0995\u09C7\u09A8 \u0993 \u0997\u09BE\u09B0\u09CD\u09B2\u09BF\u0995 \u09A8\u09BE\u09A8",
+        category: "Bangladeshi",
+        price: 490,
+        description: "Creamy tomato butter chicken served with tandoori naan.",
+        imageUrl: IMG_BANGLA2
+      }
+    ]
+  },
+  {
+    slug: "sajna-banani",
+    name: "Sajna Restaurant \u2014 Banani",
+    nameBn: "\u09B8\u09BE\u099C\u09A8\u09BE \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u2014 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    cuisine: "Kabab",
+    area: "Banani",
+    address: "House 14, Road 11, Banani, Dhaka 1213",
+    lat: 23.7929,
+    lng: 90.4048,
+    phone: "+8801711880110",
+    email: "sajna@foodora.bd",
+    description: "Fine Mughlai & North Indian tandoori grills, seekh kababs, and mutton roghan josh.",
+    coverUrl: IMG_KABAB2,
+    deliveryTimeMin: 30,
+    deliveryFee: 50,
+    minOrder: 350,
+    priceTier: "\u09F3\u09F3\u09F3",
+    openingHours: "12:00 PM - 11:30 PM",
+    isSponsored: true,
+    starterItems: [
+      {
+        name: "Sajna Mixed Tandoori Platter",
+        nameBn: "\u09B8\u09BE\u099C\u09A8\u09BE \u09AE\u09BF\u0995\u09CD\u09B8\u09A1 \u09A4\u09A8\u09CD\u09A6\u09C1\u09B0\u09BF \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09BE\u09B0",
+        category: "Kabab",
+        price: 780,
+        description: "Chicken tikka, reshmi kabab, and mutton seekh with mint chutney.",
+        imageUrl: IMG_KABAB2
+      },
+      {
+        name: "Kashmiri Mutton Roghan Josh",
+        nameBn: "\u0995\u09BE\u09B6\u09CD\u09AE\u09C0\u09B0\u09BF \u09AE\u09BE\u099F\u09A8 \u09B0\u09CB\u0997\u09BE\u09A8 \u099C\u09CB\u09B6",
+        category: "Bangladeshi",
+        price: 620,
+        description: "Slow-braised tender lamb curry with aromatic spices.",
+        imageUrl: IMG_BANGLA2
+      }
+    ]
+  },
+  {
+    slug: "bbq-tonight-dhanmondi",
+    name: "Bar-B-Q Tonight \u2014 Dhanmondi",
+    nameBn: "\u09AC\u09BE\u09B0-\u09AC\u09BF-\u0995\u09BF\u0989 \u099F\u09C1\u09A8\u09BE\u0987\u099F \u2014 \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF",
+    cuisine: "Kabab",
+    area: "Dhanmondi 27",
+    address: "House 749, Satmasjid Road, Dhanmondi, Dhaka 1209",
+    lat: 23.7452,
+    lng: 90.3731,
+    phone: "+8801711880111",
+    email: "bbqtonight@foodora.bd",
+    description: "Charcoal-grilled mutton ribs, chicken malai boti, peshwari chapli, and fresh naan.",
+    coverUrl: IMG_KABAB2,
+    deliveryTimeMin: 30,
+    deliveryFee: 50,
+    minOrder: 320,
+    priceTier: "\u09F3\u09F3\u09F3",
+    openingHours: "12:30 PM - 11:45 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Grilled Mutton Ribs & Naan",
+        nameBn: "\u0997\u09CD\u09B0\u09BF\u09B2\u09A1 \u09AE\u09BE\u099F\u09A8 \u09B0\u09BF\u09AC\u09B8 \u0993 \u09A8\u09BE\u09A8",
+        category: "Kabab",
+        price: 740,
+        description: "Charcoal-roasted tender mutton chops with garlic naan.",
+        imageUrl: IMG_KABAB2
+      },
+      {
+        name: "Chicken Malai Boti Skewers",
+        nameBn: "\u099A\u09BF\u0995\u09C7\u09A8 \u09AE\u09BE\u09B2\u09BE\u0987 \u09AC\u09CB\u099F\u09BF",
+        category: "Kabab",
+        price: 420,
+        description: "Cream-marinated boneless chicken grilled over charcoal.",
+        imageUrl: IMG_KABAB2
+      }
+    ]
+  },
+  {
+    slug: "nirob-hotel-old-dhaka",
+    name: "Nirob Hotel \u2014 Old Dhaka",
+    nameBn: "\u09A8\u09C0\u09B0\u09AC \u09B9\u09CB\u099F\u09C7\u09B2 \u2014 \u09A8\u09BE\u099C\u09BF\u09AE\u09C1\u09A6\u09CD\u09A6\u09BF\u09A8 \u09B0\u09CB\u09A1",
+    cuisine: "Bangladeshi",
+    area: "Chawkbazar",
+    address: "113 Nazimuddin Road, Old Dhaka",
+    lat: 23.7239,
+    lng: 90.4009,
+    phone: "+8801711880112",
+    email: "nirobhotel@foodora.bd",
+    description: "Beloved traditional Bengali dining hall famous for 12+ bhorta varieties, brain fry, and deshi curry.",
+    coverUrl: IMG_BANGLA2,
+    deliveryTimeMin: 35,
+    deliveryFee: 55,
+    minOrder: 180,
+    priceTier: "\u09F3",
+    openingHours: "11:00 AM - 11:00 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "6-Bhorta & Steamed Rice Platter",
+        nameBn: "\u09EC \u09AD\u09B0\u09CD\u09A4\u09BE \u0993 \u09B8\u09BE\u09A6\u09BE \u09AD\u09BE\u09A4 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09BE\u09B0",
+        category: "Bangladeshi",
+        price: 220,
+        description: "Aloo, shutki, beguns, tomato, dal, and fish bhorta with warm rice.",
+        imageUrl: IMG_BANGLA2
+      },
+      {
+        name: "Old Dhaka Beef Kalabhuna",
+        nameBn: "\u09AA\u09C1\u09B0\u09BE\u09A8 \u09A2\u09BE\u0995\u09BE\u09B0 \u0997\u09B0\u09C1\u09B0 \u0995\u09BE\u09B2\u09BE \u09AD\u09C1\u09A8\u09BE",
+        category: "Bangladeshi",
+        price: 340,
+        description: "Slow-darkened spicy caramelized beef curry.",
+        imageUrl: IMG_BANGLA2
+      }
+    ]
+  },
+  {
+    slug: "izumi-gulshan-2",
+    name: "Izumi \u2014 Gulshan 2",
+    nameBn: "\u0987\u099C\u09C1\u09AE\u09BF \u2014 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8 \u09E8",
+    cuisine: "Chinese & Momos",
+    area: "Gulshan 2",
+    address: "House 24C, Road 113, Gulshan 2, Dhaka 1212",
+    lat: 23.7918,
+    lng: 90.4184,
+    phone: "+8801711880113",
+    email: "izumi@foodora.bd",
+    description: "Premier Japanese dining in Gulshan featuring ramen bowls, bento platters, and crispy tempura.",
+    coverUrl: IMG_ASIAN2,
+    deliveryTimeMin: 35,
+    deliveryFee: 60,
+    minOrder: 500,
+    priceTier: "\u09F3\u09F3\u09F3",
+    openingHours: "12:00 PM - 10:30 PM",
+    isSponsored: true,
+    starterItems: [
+      {
+        name: "Chef Special Chicken Ramen",
+        nameBn: "\u09B6\u09C7\u09AB \u09B8\u09CD\u09AA\u09C7\u09B6\u09BE\u09B2 \u099A\u09BF\u0995\u09C7\u09A8 \u09B0\u09BE\u09AE\u09C7\u09A8",
+        category: "Chinese & Momos",
+        price: 790,
+        description: "Rich slow-simmered broth with ajitama egg, nori, and roasted chicken.",
+        imageUrl: IMG_ASIAN2
+      },
+      {
+        name: "Crispy Prawn Tempura Bento",
+        nameBn: "\u0995\u09CD\u09B0\u09BF\u09B8\u09CD\u09AA\u09BF \u09AA\u09CD\u09B0\u09A8 \u099F\u09C7\u09AE\u09CD\u09AA\u09C1\u09B0\u09BE \u09AC\u09C7\u09A8\u09CD\u099F\u09CB",
+        category: "Chinese & Momos",
+        price: 890,
+        description: "Lightly battered tiger prawns with steamed Japanese rice and pickles.",
+        imageUrl: IMG_ASIAN2
+      }
+    ]
+  },
+  {
+    slug: "kabab-factory-uttara",
+    name: "Kabab Factory \u2014 Uttara",
+    nameBn: "\u0995\u09BE\u09AC\u09BE\u09AC \u09AB\u09CD\u09AF\u09BE\u0995\u09CD\u099F\u09B0\u09BF \u2014 \u0989\u09A4\u09CD\u09A4\u09B0\u09BE",
+    cuisine: "Kabab",
+    area: "Uttara Sector 7",
+    address: "Road 7, Sector 7, Uttara, Dhaka 1230",
+    lat: 23.8673,
+    lng: 90.3997,
+    phone: "+8801711880114",
+    email: "kababfactory@foodora.bd",
+    description: "Famous Uttara rooftop grill serving chapli kabab, beef boti, and grilled paratha combos.",
+    coverUrl: IMG_KABAB2,
+    deliveryTimeMin: 25,
+    deliveryFee: 45,
+    minOrder: 220,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "12:30 PM - 11:45 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Beef Chapli Kabab & Paratha",
+        nameBn: "\u09AC\u09BF\u09AB \u099A\u09BE\u09AA\u09B2\u09BF \u0995\u09BE\u09AC\u09BE\u09AC \u0993 \u09AA\u09B0\u09CB\u099F\u09BE",
+        category: "Kabab",
+        price: 340,
+        description: "Spiced hand-pounded beef chapli with flaky lachha paratha.",
+        imageUrl: IMG_KABAB2
+      },
+      {
+        name: "Smoked Chicken Reshmi Boti",
+        nameBn: "\u09B8\u09CD\u09AE\u09CB\u0995\u09A1 \u099A\u09BF\u0995\u09C7\u09A8 \u09B0\u09C7\u09B6\u09AE\u09BF \u09AC\u09CB\u099F\u09BF",
+        category: "Kabab",
+        price: 360,
+        description: "Tender yogurt-marinated charcoal skewers.",
+        imageUrl: IMG_KABAB2
+      }
+    ]
+  },
+  {
+    slug: "kasturi-garden-motijheel",
+    name: "Kasturi Garden \u2014 Motijheel",
+    nameBn: "\u0995\u09B8\u09CD\u09A4\u09C1\u09B0\u09C0 \u0997\u09BE\u09B0\u09CD\u09A1\u09C7\u09A8 \u2014 \u09AE\u09A4\u09BF\u099D\u09BF\u09B2",
+    cuisine: "Bangladeshi",
+    area: "Motijheel",
+    address: "Dilkusha Commercial Area, Motijheel, Dhaka 1000",
+    lat: 23.7294,
+    lng: 90.4191,
+    phone: "+8801711880115",
+    email: "kasturi@foodora.bd",
+    description: "Motijheel favorite for authentic Shorshe Ilish, Rupchanda bhuna, and Bengali executive thalis.",
+    coverUrl: IMG_BANGLA2,
+    deliveryTimeMin: 30,
+    deliveryFee: 49,
+    minOrder: 200,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "11:00 AM - 10:30 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Padma Shorshe Ilish Meal",
+        nameBn: "\u09AA\u09A6\u09CD\u09AE\u09BE\u09B0 \u09B8\u09B0\u09B7\u09C7 \u0987\u09B2\u09BF\u09B6 \u09AE\u09BF\u09B2",
+        category: "Bangladeshi",
+        price: 450,
+        description: "Mustard-cooked hilsa fillet with fragrant steamed rice and dal.",
+        imageUrl: IMG_BANGLA2
+      },
+      {
+        name: "Deshi Duck Roast & Khichuri",
+        nameBn: "\u09A6\u09C7\u09B6\u09BF \u09B9\u09BE\u0981\u09B8\u09C7\u09B0 \u09B0\u09CB\u09B8\u09CD\u099F \u0993 \u09AD\u09C1\u09A8\u09BE \u0996\u09BF\u099A\u09C1\u09DC\u09BF",
+        category: "Bangladeshi",
+        price: 390,
+        description: "Slow-cooked traditional duck curry over spiced moong dal khichuri.",
+        imageUrl: IMG_BANGLA2
+      }
+    ]
+  },
+  {
+    slug: "crimson-cup-banani",
+    name: "Crimson Cup \u2014 Banani",
+    nameBn: "\u0995\u09CD\u09B0\u09BF\u09AE\u09B8\u09A8 \u0995\u09BE\u09AA \u2014 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    cuisine: "Coffee & Drinks",
+    area: "Banani",
+    address: "House 42, Road 11, Banani, Dhaka 1213",
+    lat: 23.7921,
+    lng: 90.4051,
+    phone: "+8801711880116",
+    email: "crimsoncup@foodora.bd",
+    description: "Handcrafted espresso, iced caramel mochas, brownies, and Banani cafe snacks.",
+    coverUrl: IMG_DESSERT2,
+    deliveryTimeMin: 20,
+    deliveryFee: 39,
+    minOrder: 180,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "09:00 AM - 11:30 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Iced White Chocolate Mocha",
+        nameBn: "\u0986\u0987\u09B8\u09A1 \u09B9\u09CB\u09AF\u09BC\u09BE\u0987\u099F \u099A\u0995\u09B2\u09C7\u099F \u09AE\u09CB\u0995\u09BE",
+        category: "Coffee & Drinks",
+        price: 290,
+        description: "Double espresso shaken with white chocolate and cold milk.",
+        imageUrl: IMG_DESSERT2
+      },
+      {
+        name: "Warm Chocolate Fudge Brownie",
+        nameBn: "\u099A\u0995\u09B2\u09C7\u099F \u09AB\u09BE\u099C \u09AC\u09CD\u09B0\u09BE\u0989\u09A8\u09BF",
+        category: "Bakery & Cakes",
+        price: 220,
+        description: "Rich baked brownie topped with dark cocoa drizzle.",
+        imageUrl: IMG_DESSERT2
+      }
+    ]
+  },
+  {
+    slug: "tabaq-coffee-bashundhara",
+    name: "Tabaq Coffee \u2014 Bashundhara",
+    nameBn: "\u09A4\u09BE\u09AC\u09BE\u0995 \u0995\u09AB\u09BF \u2014 \u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE",
+    cuisine: "Coffee & Drinks",
+    area: "Bashundhara R/A",
+    address: "Block A, Bashundhara Main Road, Dhaka 1229",
+    lat: 23.8135,
+    lng: 90.4272,
+    phone: "+8801711880117",
+    email: "tabaq@foodora.bd",
+    description: "Specialty Dhaka cafe serving Spanish lattes, croissants, and baked cheesecakes.",
+    coverUrl: IMG_DESSERT2,
+    deliveryTimeMin: 22,
+    deliveryFee: 45,
+    minOrder: 200,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "08:30 AM - 11:30 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Signature Iced Spanish Latte",
+        nameBn: "\u09B8\u09BF\u0997\u09A8\u09C7\u099A\u09BE\u09B0 \u09B8\u09CD\u09AA\u09CD\u09AF\u09BE\u09A8\u09BF\u09B6 \u09B2\u09BE\u09A4\u09C7",
+        category: "Coffee & Drinks",
+        price: 310,
+        description: "Sweet condensed milk espresso served over crystal ice.",
+        imageUrl: IMG_DESSERT2
+      },
+      {
+        name: "San Sebastian Basque Cheesecake",
+        nameBn: "\u09B8\u09BE\u09A8 \u09B8\u09C7\u09AC\u09BE\u09B8\u09CD\u099F\u09BF\u09AF\u09BC\u09BE\u09A8 \u099A\u09BF\u099C\u0995\u09C7\u0995",
+        category: "Bakery & Cakes",
+        price: 390,
+        description: "Creamy caramelized crust baked cheesecake slice.",
+        imageUrl: IMG_DESSERT2
+      }
+    ]
+  },
+  {
+    slug: "peyala-cafe-gulshan",
+    name: "Peyala Cafe \u2014 Gulshan 1",
+    nameBn: "\u09AA\u09C7\u09AF\u09BC\u09BE\u09B2\u09BE \u0995\u09CD\u09AF\u09BE\u09AB\u09C7 \u2014 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8 \u09E7",
+    cuisine: "Bakery & Cakes",
+    area: "Gulshan 1",
+    address: "Gulshan Avenue, Gulshan 1, Dhaka 1212",
+    lat: 23.7805,
+    lng: 90.4167,
+    phone: "+8801711880118",
+    email: "peyala@foodora.bd",
+    description: "Fresh gourmet sandwiches, peri-peri wraps, salads, and specialty teas in Gulshan.",
+    coverUrl: IMG_DESSERT2,
+    deliveryTimeMin: 22,
+    deliveryFee: 45,
+    minOrder: 220,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "09:00 AM - 11:00 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Peri-Peri Grilled Chicken Sandwich",
+        nameBn: "\u09AA\u09C7\u09B0\u09BF-\u09AA\u09C7\u09B0\u09BF \u099A\u09BF\u0995\u09C7\u09A8 \u09B8\u09CD\u09AF\u09BE\u09A8\u09CD\u09A1\u0989\u0987\u099A",
+        category: "Bakery & Cakes",
+        price: 360,
+        description: "Toasted artisan focaccia with spiced grilled chicken and herb aioli.",
+        imageUrl: IMG_BURGER2
+      },
+      {
+        name: "Belgian Waffle & Strawberry",
+        nameBn: "\u09AC\u09C7\u09B2\u099C\u09BF\u09AF\u09BC\u09BE\u09A8 \u0993\u09AF\u09BC\u09BE\u09AB\u09B2 \u0993 \u09B8\u09CD\u099F\u09CD\u09B0\u09AC\u09C7\u09B0\u09BF",
+        category: "Bakery & Cakes",
+        price: 290,
+        description: "Crisp warm waffle served with whipped cream and berry compote.",
+        imageUrl: IMG_DESSERT2
+      }
+    ]
+  }
+];
+function normalizeRestaurantLookupName(name) {
+  return name.toLowerCase().replace(/[—–\-|,/()]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function isCuratedRestaurantAlreadyAdded(curated, existing) {
+  const targetSlug = curated.slug.toLowerCase().trim();
+  const targetName = normalizeRestaurantLookupName(curated.name);
+  const shortBrand = targetName.split(" ").slice(0, 2).join(" ");
+  return existing.some((r) => {
+    const slug = (r.slug || "").toLowerCase().trim();
+    if (slug && (slug === targetSlug || slug.startsWith(`${targetSlug}-`))) {
+      return true;
+    }
+    const norm = normalizeRestaurantLookupName(r.name || "");
+    if (!norm) return false;
+    return norm === targetName || shortBrand.length >= 6 && norm === shortBrand;
+  });
+}
+
 // src/services/delivery.ts
 var FoodoraOwnRiderProvider = class {
   constructor() {
@@ -8738,223 +9930,6 @@ function validatePaymentGatewayConfiguration(row, envConfigured = false) {
     mode,
     message: configured ? `${row.name} (${mode.toUpperCase()}) credentials and endpoint validated cleanly.` : `${row.name} is active in SANDBOX mode (ready for test checkout; add API keys anytime for live payments).`
   };
-}
-
-// src/lib/order-security.ts
-function isPositiveIntId(val) {
-  return typeof val === "number" && Number.isInteger(val) && val > 0 && Number.isSafeInteger(val);
-}
-function parsePositiveIntId(raw) {
-  if (typeof raw === "number") {
-    return isPositiveIntId(raw) ? raw : null;
-  }
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    if (!/^\d+$/.test(trimmed)) return null;
-    const num = Number(trimmed);
-    return isPositiveIntId(num) ? num : null;
-  }
-  return null;
-}
-function validateContactPhone(raw) {
-  if (typeof raw !== "string") {
-    return { valid: false, reason: "Please enter a valid contact phone number." };
-  }
-  const trimmed = raw.trim().replace(/\s+/g, " ");
-  if (!trimmed || trimmed.length > 25) {
-    return { valid: false, reason: "Phone number must be between 7 and 25 characters." };
-  }
-  if (!/^[+\d\s\-()]+$/.test(trimmed)) {
-    return {
-      valid: false,
-      reason: "Phone number can only contain digits, +, spaces, hyphens, or parentheses."
-    };
-  }
-  const digitsOnly = trimmed.replace(/\D/g, "");
-  if (digitsOnly.length < 7 || digitsOnly.length > 15) {
-    return {
-      valid: false,
-      reason: "Phone number must include 7 to 15 digits (e.g. +8801XXXXXXXXX)."
-    };
-  }
-  if (/^(\d)\1+$/.test(digitsOnly)) {
-    return {
-      valid: false,
-      reason: "Please enter a real reachable phone number."
-    };
-  }
-  return { valid: true, normalized: trimmed };
-}
-function isValidCoordinatePair(lat, lng) {
-  if (typeof lat !== "number" || typeof lng !== "number") return false;
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
-  if (lat === 0 && lng === 0) return false;
-  return true;
-}
-function isValidMediaOrProofUrl(raw) {
-  if (typeof raw !== "string") return false;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2e6) return false;
-  if (trimmed.startsWith("/uploads/") || trimmed.startsWith("/src/assets/") || trimmed.startsWith("/assets/")) {
-    return !trimmed.includes("..") && !/[\s<>"'`]/.test(trimmed);
-  }
-  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
-    return true;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
-function validateCheckoutPaymentCompatibility(paymentMethod, paymentSplitMode) {
-  const normalizedMethod = String(paymentMethod || "").trim().toLowerCase();
-  if (!normalizedMethod) {
-    return { valid: false, reason: "Please select a valid payment method." };
-  }
-  if (normalizedMethod === "cod") {
-    if (paymentSplitMode === "full_online" || paymentSplitMode === "online_food_cash_delivery") {
-      return {
-        valid: false,
-        reason: "Cash on Delivery cannot be combined with an online payment split mode."
-      };
-    }
-    return {
-      valid: true,
-      normalizedMethod: "cod",
-      effectiveSplitMode: "legacy_cod"
-    };
-  }
-  if (paymentSplitMode === "legacy_cod") {
-    return {
-      valid: false,
-      reason: "Online payment gateways cannot use legacy Cash on Delivery mode."
-    };
-  }
-  return {
-    valid: true,
-    normalizedMethod,
-    effectiveSplitMode: paymentSplitMode === "full_online" ? "full_online" : "online_food_cash_delivery"
-  };
-}
-function constantTimeEqualStrings(a, b) {
-  const encoder = new TextEncoder();
-  const bytesA = encoder.encode(a);
-  const bytesB = encoder.encode(b);
-  const maxLen = Math.max(bytesA.length, bytesB.length, 1);
-  let diff = bytesA.length ^ bytesB.length;
-  for (let i = 0; i < maxLen; i += 1) {
-    const byteA = i < bytesA.length ? bytesA[i] : 0;
-    const byteB = i < bytesB.length ? bytesB[i] : 0;
-    diff |= byteA ^ byteB;
-  }
-  return diff === 0 && bytesA.length === bytesB.length;
-}
-function canUserTrackFullOrder(ctx) {
-  const role = String(ctx.userRole || "").toLowerCase();
-  if (role === "admin" || role === "super_admin") return true;
-  if (ctx.userUid && ctx.orderCustomerUid && ctx.userUid === ctx.orderCustomerUid) return true;
-  if (ctx.userUid && ctx.orderRiderUid && ctx.userUid === ctx.orderRiderUid) return true;
-  if (ctx.userUid && ctx.restaurantOwnerUid && ctx.userUid === ctx.restaurantOwnerUid) return true;
-  const provided = String(ctx.providedToken || "").trim();
-  const expected = String(ctx.orderTrackingToken || "").trim();
-  if (provided && expected && constantTimeEqualStrings(provided, expected)) return true;
-  return false;
-}
-function sanitizeOrderDetailForPublicTracking(detail) {
-  const safeArea = String(detail.order?.deliveryArea || "Dhaka, Bangladesh").trim();
-  const sanitizedOrder = {
-    ...detail.order,
-    customerUid: "",
-    customerName: "Foodron Customer",
-    customerPhone: "",
-    customerEmail: "",
-    deliveryAddress: safeArea,
-    deliveryInstructions: "",
-    trackingToken: "",
-    paymentTxId: "",
-    riderUid: ""
-  };
-  const sanitizedRestaurant = detail.restaurant ? {
-    ...detail.restaurant,
-    ownerUid: "",
-    ownerName: "",
-    phone: "",
-    email: "",
-    tradeLicense: "",
-    nidNumber: "",
-    payoutMethod: "",
-    payoutAccount: ""
-  } : null;
-  const sanitizedRiderLocation = detail.riderLocation ? {
-    ...detail.riderLocation,
-    uid: "",
-    phone: ""
-  } : null;
-  const sanitizedNearestRider = detail.nearestRider ? {
-    ...detail.nearestRider,
-    uid: "",
-    phone: ""
-  } : null;
-  return {
-    ...detail,
-    order: sanitizedOrder,
-    restaurant: sanitizedRestaurant,
-    riderLocation: sanitizedRiderLocation,
-    nearestRider: sanitizedNearestRider,
-    emailLogs: [],
-    transactions: [],
-    publicRedacted: true
-  };
-}
-function canAccessTrackByEmailLookup(params) {
-  const email = String(params.targetEmail || "").trim().toLowerCase();
-  if (!email || !email.includes("@") || email.length > 160) {
-    return { allowed: false, statusCode: 400, reason: "Please provide a valid email address." };
-  }
-  const role = String(params.requesterRole || "").toLowerCase();
-  const isAdmin = role === "admin" || role === "super_admin";
-  const isSameAuthenticatedEmail = Boolean(
-    params.requesterUid && params.requesterEmail && params.requesterEmail.trim().toLowerCase() === email
-  );
-  const orderNumber = String(params.orderNumber || "").trim();
-  if (!orderNumber && !isAdmin && !isSameAuthenticatedEmail) {
-    return {
-      allowed: false,
-      statusCode: 400,
-      reason: "Please enter your Order Number (e.g. FD-BD-...) to verify guest tracking lookup, or sign in with this email."
-    };
-  }
-  return { allowed: true };
-}
-function consumeRateLimitSlot(buckets, key, maxRequests, windowMs, nowMs = Date.now()) {
-  const cutoff = nowMs - windowMs;
-  const existing = (buckets.get(key) || []).filter((ts) => ts > cutoff);
-  if (existing.length >= maxRequests) {
-    const oldest = existing[0] ?? nowMs;
-    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1e3));
-    buckets.set(key, existing);
-    return { allowed: false, retryAfterSec, remaining: 0 };
-  }
-  existing.push(nowMs);
-  buckets.set(key, existing);
-  if (buckets.size > 5e3) {
-    for (const [k, list] of buckets.entries()) {
-      const fresh = list.filter((ts) => ts > cutoff);
-      if (fresh.length === 0) buckets.delete(k);
-    }
-  }
-  return {
-    allowed: true,
-    retryAfterSec: 0,
-    remaining: Math.max(0, maxRequests - existing.length)
-  };
-}
-function sanitizeNoteText(raw, maxLen = 300) {
-  if (typeof raw !== "string") return "";
-  return raw.trim().slice(0, maxLen);
 }
 
 // server.ts
@@ -11580,6 +12555,27 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "Please complete all restaurant onboarding fields" });
   }
+  const phoneCheck = validateBangladeshPhone(parsed.data.phone);
+  if (phoneCheck.valid === false) {
+    return res.status(400).json({ error: phoneCheck.reason });
+  }
+  const tradeCheck = validateBangladeshTradeLicense(parsed.data.tradeLicense, { required: true });
+  if (tradeCheck.valid === false) {
+    return res.status(400).json({ error: tradeCheck.reason });
+  }
+  const nidCheck = validateBangladeshNid(parsed.data.nidNumber, { required: true });
+  if (nidCheck.valid === false) {
+    return res.status(400).json({ error: nidCheck.reason });
+  }
+  const normalizedPayoutMethod = parsed.data.payoutMethod.trim().toLowerCase();
+  if (["bkash", "nagad", "rocket", "upay"].includes(normalizedPayoutMethod)) {
+    const payoutPhoneCheck = validateBangladeshPhone(parsed.data.payoutAccount);
+    if (payoutPhoneCheck.valid === false) {
+      return res.status(400).json({
+        error: `Invalid ${parsed.data.payoutMethod} account number: ${payoutPhoneCheck.reason}`
+      });
+    }
+  }
   try {
     const isOwnerAdmin = req.user.role === "admin" || req.user.role === "super_admin";
     const existingOwned = await db.select({ id: restaurants.id }).from(restaurants).where(eq5(restaurants.ownerUid, req.user.uid)).limit(1);
@@ -11600,12 +12596,12 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
       address: parsed.data.address,
       lat: parsed.data.lat,
       lng: parsed.data.lng,
-      phone: parsed.data.phone,
+      phone: phoneCheck.normalized,
       email: parsed.data.email,
       logoUrl: parsed.data.logoUrl?.trim() || "",
       coverUrl: parsed.data.coverUrl?.trim() || IMG_BANGLA,
-      tradeLicense: parsed.data.tradeLicense,
-      nidNumber: parsed.data.nidNumber,
+      tradeLicense: tradeCheck.normalized,
+      nidNumber: nidCheck.normalized,
       payoutMethod: parsed.data.payoutMethod,
       payoutAccount: parsed.data.payoutAccount,
       deliveryFee: parsed.data.deliveryFee,
@@ -11653,6 +12649,10 @@ app.post(
     if (!parsed.success) {
       return res.status(400).json({ error: "Please complete all branch fields." });
     }
+    const branchPhoneCheck = validateBangladeshPhone(parsed.data.phone);
+    if (branchPhoneCheck.valid === false) {
+      return res.status(400).json({ error: branchPhoneCheck.reason });
+    }
     try {
       const isSuperAdmin = req.user.role === "admin" || req.user.role === "super_admin";
       const primaryRows = isSuperAdmin && parsed.data.primaryRestaurantId ? await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.primaryRestaurantId)).limit(1) : parsed.data.primaryRestaurantId ? await db.select().from(restaurants).where(
@@ -11687,7 +12687,7 @@ app.post(
         address: parsed.data.address,
         lat: parsed.data.lat,
         lng: parsed.data.lng,
-        phone: parsed.data.phone,
+        phone: branchPhoneCheck.normalized,
         email: primary.email,
         logoUrl: primary.logoUrl || "",
         coverUrl: primary.coverUrl || IMG_BANGLA,
@@ -12924,6 +13924,12 @@ app.patch(
     });
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ error: "Invalid rider update payload" });
+    if (parsed.data.phone !== void 0) {
+      const pCheck = validateBangladeshPhone(parsed.data.phone);
+      if (pCheck.valid === false) {
+        return res.status(400).json({ error: pCheck.reason });
+      }
+    }
     try {
       const existing = await db.select().from(riders).where(eq5(riders.id, riderId)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Rider not found" });
@@ -13278,6 +14284,14 @@ app.post("/api/rider-jobs/:id/apply", optionalAuth, async (req, res) => {
       error: parsed.success ? "Invalid job ID" : parsed.error.issues[0]?.message || "Invalid application"
     });
   }
+  const jobPhoneCheck = validateBangladeshPhone(parsed.data.phone);
+  if (jobPhoneCheck.valid === false) {
+    return res.status(400).json({ error: jobPhoneCheck.reason });
+  }
+  const jobNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  if (jobNidCheck.valid === false) {
+    return res.status(400).json({ error: jobNidCheck.reason });
+  }
   try {
     const jobRows = await db.select().from(riderJobs).where(eq5(riderJobs.id, jobId)).limit(1);
     if (jobRows.length === 0 || !jobRows[0].isActive) {
@@ -13289,11 +14303,11 @@ app.post("/api/rider-jobs/:id/apply", optionalAuth, async (req, res) => {
       restaurantId: job.restaurantId,
       applicantUid: req.user?.uid || "",
       fullName: parsed.data.fullName,
-      phone: parsed.data.phone,
+      phone: jobPhoneCheck.normalized,
       email: parsed.data.email.toLowerCase(),
       vehicleType: parsed.data.vehicleType,
       zone: parsed.data.zone,
-      nidNumber: parsed.data.nidNumber,
+      nidNumber: jobNidCheck.normalized,
       experienceNote: parsed.data.experienceNote,
       status: "pending"
     }).returning();
@@ -13762,10 +14776,13 @@ app.post("/api/riders/apply", async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "Please complete all rider job application fields." });
   }
-  if (!isBicycleVehicleType(parsed.data.vehicleType) && parsed.data.nidNumber.length < 4) {
-    return res.status(400).json({
-      error: "Please enter your NID or Driving License number (or select Bicycle if riding without a license)."
-    });
+  const riderPhoneCheck = validateBangladeshPhone(parsed.data.phone);
+  if (riderPhoneCheck.valid === false) {
+    return res.status(400).json({ error: riderPhoneCheck.reason });
+  }
+  const riderNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  if (riderNidCheck.valid === false) {
+    return res.status(400).json({ error: riderNidCheck.reason });
   }
   const emailLower = parsed.data.email.trim().toLowerCase();
   if (isProtectedSuperAdminEmail(emailLower)) {
@@ -13795,7 +14812,7 @@ app.post("/api/riders/apply", async (req, res) => {
       }
       await db.update(users).set({
         fullName: parsed.data.fullName,
-        phone: parsed.data.phone,
+        phone: riderPhoneCheck.normalized,
         role: existingUsers[0].role === "restaurant_owner" ? "rider" : "rider",
         updatedAt: /* @__PURE__ */ new Date()
       }).where(eq5(users.uid, uid));
@@ -13805,7 +14822,7 @@ app.post("/api/riders/apply", async (req, res) => {
         uid,
         email: emailLower,
         fullName: parsed.data.fullName,
-        phone: parsed.data.phone,
+        phone: riderPhoneCheck.normalized,
         role: "rider"
       });
       if (parsed.data.password && parsed.data.password.length >= 6) {
@@ -13821,22 +14838,22 @@ app.post("/api/riders/apply", async (req, res) => {
     const existingRider = await db.select().from(riders).where(eq5(riders.uid, uid)).limit(1);
     const inserted = existingRider.length > 0 ? await db.update(riders).set({
       fullName: parsed.data.fullName,
-      phone: parsed.data.phone,
+      phone: riderPhoneCheck.normalized,
       email: emailLower,
       vehicleType: parsed.data.vehicleType,
       zone: parsed.data.zone,
-      nidNumber: parsed.data.nidNumber,
+      nidNumber: riderNidCheck.normalized,
       currentLat: startLat,
       currentLng: startLng,
       locationUpdatedAt: /* @__PURE__ */ new Date()
     }).where(eq5(riders.uid, uid)).returning() : await db.insert(riders).values({
       uid,
       fullName: parsed.data.fullName,
-      phone: parsed.data.phone,
+      phone: riderPhoneCheck.normalized,
       email: emailLower,
       vehicleType: parsed.data.vehicleType,
       zone: parsed.data.zone,
-      nidNumber: parsed.data.nidNumber,
+      nidNumber: riderNidCheck.normalized,
       currentLat: startLat,
       currentLng: startLng,
       locationUpdatedAt: /* @__PURE__ */ new Date(),
@@ -13890,10 +14907,13 @@ app.post("/api/riders/register", requireAuth, async (req, res) => {
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid rider registration data" });
-  if (!isBicycleVehicleType(parsed.data.vehicleType) && parsed.data.nidNumber.length < 4) {
-    return res.status(400).json({
-      error: "Please enter your NID or Driving License number (Bicycle riders may leave this optional)."
-    });
+  const regPhoneCheck = validateBangladeshPhone(parsed.data.phone);
+  if (regPhoneCheck.valid === false) {
+    return res.status(400).json({ error: regPhoneCheck.reason });
+  }
+  const regNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  if (regNidCheck.valid === false) {
+    return res.status(400).json({ error: regNidCheck.reason });
   }
   try {
     const startLat = Number.isFinite(parsed.data.lat) ? Math.round(parsed.data.lat * 1e6) / 1e6 : 23.7949;
@@ -13901,21 +14921,21 @@ app.post("/api/riders/register", requireAuth, async (req, res) => {
     const existingRider = await db.select().from(riders).where(eq5(riders.uid, req.user.uid)).limit(1);
     const inserted = existingRider.length > 0 ? await db.update(riders).set({
       fullName: parsed.data.fullName,
-      phone: parsed.data.phone,
+      phone: regPhoneCheck.normalized,
       vehicleType: parsed.data.vehicleType,
       zone: parsed.data.zone,
-      nidNumber: parsed.data.nidNumber,
+      nidNumber: regNidCheck.normalized,
       currentLat: startLat,
       currentLng: startLng,
       locationUpdatedAt: /* @__PURE__ */ new Date()
     }).where(eq5(riders.uid, req.user.uid)).returning() : await db.insert(riders).values({
       uid: req.user.uid,
       fullName: parsed.data.fullName,
-      phone: parsed.data.phone,
+      phone: regPhoneCheck.normalized,
       email: parsed.data.email.trim().toLowerCase(),
       vehicleType: parsed.data.vehicleType,
       zone: parsed.data.zone,
-      nidNumber: parsed.data.nidNumber,
+      nidNumber: regNidCheck.normalized,
       currentLat: startLat,
       currentLng: startLng,
       locationUpdatedAt: /* @__PURE__ */ new Date(),
@@ -14014,8 +15034,10 @@ app.patch(
         customerUid: orders.customerUid,
         status: orders.status
       }).from(orders).where(eq5(orders.riderUid, riderUid));
+      const notifiedRestaurantIds = /* @__PURE__ */ new Set();
       for (const ord of activeRiderOrders) {
         if (!["delivered", "cancelled"].includes(ord.status)) {
+          notifiedRestaurantIds.add(ord.restaurantId);
           broadcastOrderEvent("rider:location", {
             orderId: ord.id,
             orderNumber: ord.orderNumber,
@@ -14029,6 +15051,20 @@ app.patch(
             lng: updated[0].currentLng
           });
         }
+      }
+      if (updated[0].restaurantId && !notifiedRestaurantIds.has(updated[0].restaurantId)) {
+        broadcastOrderEvent("rider:location", {
+          orderId: 0,
+          orderNumber: "",
+          restaurantId: updated[0].restaurantId,
+          restaurantName: "",
+          customerUid: "",
+          riderUid,
+          riderName: updated[0].fullName,
+          status: updated[0].isAvailable ? "ready" : "confirmed",
+          lat: updated[0].currentLat,
+          lng: updated[0].currentLng
+        });
       }
       res.json({ rider: updated[0] });
     } catch (error) {
@@ -14583,6 +15619,10 @@ app.post(
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid restaurant creation payload" });
     }
+    const adminRestPhoneCheck = validateContactPhone(parsed.data.phone);
+    if (adminRestPhoneCheck.valid === false) {
+      return res.status(400).json({ error: adminRestPhoneCheck.reason });
+    }
     try {
       const slugBase = parsed.data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
       const slug = `${slugBase}-${Date.now().toString(36).slice(-4)}`;
@@ -14597,7 +15637,7 @@ app.post(
         address: parsed.data.address,
         lat: Number.isFinite(parsed.data.lat) ? parsed.data.lat : 23.7937,
         lng: Number.isFinite(parsed.data.lng) ? parsed.data.lng : 90.4066,
-        phone: parsed.data.phone,
+        phone: adminRestPhoneCheck.normalized,
         email: parsed.data.email,
         logoUrl: parsed.data.logoUrl?.trim() || "",
         coverUrl: parsed.data.coverUrl || IMG_BANGLA,
@@ -14621,6 +15661,178 @@ app.post(
         details: JSON.stringify({ name: inserted[0].name, area: inserted[0].area })
       });
       res.status(201).json({ restaurant: inserted[0] });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+app.post(
+  "/api/admin/restaurants/import-dhaka",
+  requireAuth,
+  requireRole(["admin", "super_admin"]),
+  async (req, res) => {
+    const schema = z.object({
+      presetSlugs: z.array(z.string().min(2)).max(40).optional().default([]),
+      customRestaurants: z.array(
+        z.object({
+          name: z.string().min(2).max(120),
+          nameBn: z.string().min(1).max(120).optional(),
+          area: z.string().min(2).max(80),
+          cuisine: z.string().min(2).max(60),
+          address: z.string().min(3).max(220),
+          phone: z.string().min(6).max(40),
+          deliveryFee: z.number().int().min(0).max(500).optional().default(49),
+          minOrder: z.number().int().min(0).max(1e4).optional().default(180),
+          coverUrl: z.string().max(400).optional()
+        })
+      ).max(40).optional().default([])
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid bulk Dhaka restaurants payload" });
+    }
+    const { presetSlugs, customRestaurants } = parsed.data;
+    if (presetSlugs.length === 0 && customRestaurants.length === 0) {
+      return res.status(400).json({ error: "Select at least one restaurant or enter custom restaurants to import." });
+    }
+    for (const item of customRestaurants) {
+      const phoneCheck = validateContactPhone(item.phone);
+      if (phoneCheck.valid === false) {
+        return res.status(400).json({ error: `${item.name}: ${phoneCheck.reason}` });
+      }
+    }
+    try {
+      const existingRows = await db.select({ id: restaurants.id, slug: restaurants.slug, name: restaurants.name }).from(restaurants);
+      const addedRestaurants = [];
+      const skippedNames = [];
+      const presetSet = new Set(presetSlugs);
+      const selectedPresets = DHAKA_BEST_RESTAURANTS.filter((r) => presetSet.has(r.slug));
+      for (const preset of selectedPresets) {
+        if (isCuratedRestaurantAlreadyAdded(preset, existingRows)) {
+          skippedNames.push(preset.name);
+          continue;
+        }
+        const uniqueSlug = `${preset.slug}-${Date.now().toString(36).slice(-4)}`;
+        const [inserted] = await db.insert(restaurants).values({
+          ownerUid: req.user.uid,
+          name: preset.name,
+          nameBn: preset.nameBn,
+          slug: uniqueSlug,
+          description: preset.description,
+          cuisine: preset.cuisine,
+          area: preset.area,
+          address: preset.address,
+          lat: preset.lat,
+          lng: preset.lng,
+          phone: preset.phone,
+          email: preset.email,
+          logoUrl: "",
+          coverUrl: preset.coverUrl,
+          deliveryTimeMin: preset.deliveryTimeMin,
+          deliveryFee: preset.deliveryFee,
+          minOrder: preset.minOrder,
+          priceTier: preset.priceTier,
+          discountPct: 0,
+          openingHours: preset.openingHours,
+          deliveryMode: "platform",
+          commissionRate: "15.00",
+          subscriptionPlan: "basic",
+          isSponsored: preset.isSponsored,
+          isNew: true,
+          isOpen: true,
+          status: "approved"
+        }).returning();
+        if (inserted && preset.starterItems.length > 0) {
+          await db.insert(foodItems).values(
+            preset.starterItems.map((item, idx) => ({
+              restaurantId: inserted.id,
+              category: item.category,
+              name: item.name,
+              nameBn: item.nameBn,
+              description: item.description,
+              imageUrl: item.imageUrl,
+              price: item.price,
+              discountPrice: null,
+              inStock: true,
+              isAvailable: true,
+              isVisibleOnStorefront: true,
+              isPopular: idx === 0,
+              variationsJson: [{ name: "Regular", priceDelta: 0 }],
+              addonsJson: []
+            }))
+          );
+        }
+        if (inserted) {
+          existingRows.push({ id: inserted.id, slug: inserted.slug, name: inserted.name });
+          addedRestaurants.push(inserted);
+        }
+      }
+      for (const custom of customRestaurants) {
+        const normName = normalizeRestaurantLookupName(custom.name);
+        const already = existingRows.some(
+          (r) => normalizeRestaurantLookupName(r.name || "") === normName
+        );
+        if (already) {
+          skippedNames.push(custom.name);
+          continue;
+        }
+        const phoneCheck = validateContactPhone(custom.phone);
+        if (phoneCheck.valid === false) continue;
+        const slugBase = custom.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "dhaka-kitchen";
+        const uniqueSlug = `${slugBase}-${Date.now().toString(36).slice(-4)}`;
+        const [inserted] = await db.insert(restaurants).values({
+          ownerUid: req.user.uid,
+          name: custom.name.trim(),
+          nameBn: (custom.nameBn || custom.name).trim(),
+          slug: uniqueSlug,
+          description: `${custom.name.trim()} in ${custom.area.trim()}, Dhaka.`,
+          cuisine: custom.cuisine.trim(),
+          area: custom.area.trim(),
+          address: custom.address.trim(),
+          lat: 23.7937,
+          lng: 90.4066,
+          phone: phoneCheck.normalized,
+          email: "partner@foodora.bd",
+          logoUrl: "",
+          coverUrl: custom.coverUrl?.trim() || getDefaultCoverForCuisine(custom.cuisine),
+          deliveryTimeMin: 30,
+          deliveryFee: custom.deliveryFee,
+          minOrder: custom.minOrder,
+          priceTier: "\u09F3\u09F3",
+          discountPct: 0,
+          openingHours: "10:00 AM - 11:30 PM",
+          deliveryMode: "platform",
+          commissionRate: "15.00",
+          subscriptionPlan: "basic",
+          isSponsored: false,
+          isNew: true,
+          isOpen: true,
+          status: "approved"
+        }).returning();
+        if (inserted) {
+          existingRows.push({ id: inserted.id, slug: inserted.slug, name: inserted.name });
+          addedRestaurants.push(inserted);
+        }
+      }
+      if (addedRestaurants.length > 0) {
+        await db.insert(auditLogs).values({
+          actorUid: req.user.uid,
+          action: "restaurants_bulk_imported",
+          targetType: "restaurant",
+          targetId: addedRestaurants.map((r) => r.id).join(","),
+          details: JSON.stringify({
+            addedCount: addedRestaurants.length,
+            skippedCount: skippedNames.length,
+            names: addedRestaurants.map((r) => r.name)
+          })
+        });
+      }
+      res.status(addedRestaurants.length > 0 ? 201 : 200).json({
+        addedCount: addedRestaurants.length,
+        skippedCount: skippedNames.length,
+        addedRestaurants,
+        skippedNames
+      });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -14664,6 +15876,14 @@ app.patch(
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid admin restaurant update" });
+    let nextAdminRestPhone;
+    if (parsed.data.phone !== void 0) {
+      const pCheck = validateContactPhone(parsed.data.phone);
+      if (pCheck.valid === false) {
+        return res.status(400).json({ error: pCheck.reason });
+      }
+      nextAdminRestPhone = pCheck.normalized;
+    }
     try {
       const rows = await db.select().from(restaurants).where(eq5(restaurants.id, id)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
@@ -14674,7 +15894,7 @@ app.patch(
         cuisine: parsed.data.cuisine ?? current.cuisine,
         area: parsed.data.area ?? current.area,
         address: parsed.data.address ?? current.address,
-        phone: parsed.data.phone ?? current.phone,
+        phone: nextAdminRestPhone ?? current.phone,
         email: parsed.data.email ?? current.email,
         lat: parsed.data.lat ?? current.lat,
         lng: parsed.data.lng ?? current.lng,
@@ -15638,6 +16858,14 @@ app.post(
     if (!parsed.success) {
       return res.status(400).json({ error: "Valid email and full name are required." });
     }
+    let normalizedUserPhone = "";
+    if (parsed.data.phone && parsed.data.phone.trim()) {
+      const pCheck = validateContactPhone(parsed.data.phone);
+      if (pCheck.valid === false) {
+        return res.status(400).json({ error: pCheck.reason });
+      }
+      normalizedUserPhone = pCheck.normalized;
+    }
     const emailLower = parsed.data.email.toLowerCase();
     if ((parsed.data.role === "admin" || parsed.data.role === "super_admin") && req.user.role !== "super_admin") {
       return res.status(403).json({
@@ -15654,7 +16882,7 @@ app.post(
         uid,
         email: emailLower,
         fullName: parsed.data.fullName,
-        phone: parsed.data.phone || "",
+        phone: normalizedUserPhone,
         role: parsed.data.role,
         status: parsed.data.status
       }).returning();
@@ -15708,7 +16936,19 @@ app.patch(
         return res.status(403).json({ error: decision.reason || "Forbidden: Role change not permitted." });
       }
       const nextFullName = typeof req.body.fullName === "string" && req.body.fullName.trim().length >= 2 ? req.body.fullName.trim().slice(0, 120) : target.fullName;
-      const nextPhone = typeof req.body.phone === "string" ? req.body.phone.trim().slice(0, 40) : target.phone;
+      let nextPhone = target.phone;
+      if (typeof req.body.phone === "string") {
+        const trimmedPhone = req.body.phone.trim();
+        if (trimmedPhone) {
+          const pCheck = validateContactPhone(trimmedPhone);
+          if (pCheck.valid === false) {
+            return res.status(400).json({ error: pCheck.reason });
+          }
+          nextPhone = pCheck.normalized;
+        } else {
+          nextPhone = "";
+        }
+      }
       const nextEmail = typeof req.body.email === "string" && req.body.email.includes("@") && !isProtectedSuperAdminEmail(target.email) ? req.body.email.trim().toLowerCase() : target.email;
       const updated = await db.update(users).set({
         fullName: nextFullName,
@@ -15804,6 +17044,18 @@ app.post(
     if (!parsed.success) {
       return res.status(400).json({ error: "Valid rider name, phone, and email are required." });
     }
+    const adminRiderPhoneCheck = validateBangladeshPhone(parsed.data.phone);
+    if (adminRiderPhoneCheck.valid === false) {
+      return res.status(400).json({ error: adminRiderPhoneCheck.reason });
+    }
+    const adminRiderNidCheck = validateRiderNidOrLicense(
+      parsed.data.nidNumber || "",
+      parsed.data.vehicleType,
+      { optionalForAll: true }
+    );
+    if (adminRiderNidCheck.valid === false) {
+      return res.status(400).json({ error: adminRiderNidCheck.reason });
+    }
     try {
       const uid = `rider-${crypto4.randomUUID().slice(0, 10)}`;
       const inserted = await db.insert(riders).values({
@@ -15811,10 +17063,10 @@ app.post(
         restaurantId: parsed.data.restaurantId ?? null,
         addedByUid: req.user.uid,
         fullName: parsed.data.fullName,
-        phone: parsed.data.phone,
+        phone: adminRiderPhoneCheck.normalized,
         email: parsed.data.email.toLowerCase(),
         vehicleType: parsed.data.vehicleType,
-        nidNumber: parsed.data.nidNumber || "",
+        nidNumber: adminRiderNidCheck.normalized,
         zone: parsed.data.zone,
         status: parsed.data.status,
         isAvailable: parsed.data.status === "approved" ? parsed.data.isAvailable : false,
@@ -15866,10 +17118,30 @@ app.patch(
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid rider update payload" });
     }
+    let nextAdminRiderPhone;
+    if (parsed.data.phone !== void 0) {
+      const pCheck = validateBangladeshPhone(parsed.data.phone);
+      if (pCheck.valid === false) {
+        return res.status(400).json({ error: pCheck.reason });
+      }
+      nextAdminRiderPhone = pCheck.normalized;
+    }
     try {
       const existing = await db.select().from(riders).where(eq5(riders.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Rider not found" });
       const cur = existing[0];
+      let nextAdminRiderNid;
+      if (parsed.data.nidNumber !== void 0) {
+        const nidCheck = validateRiderNidOrLicense(
+          parsed.data.nidNumber,
+          parsed.data.vehicleType ?? cur.vehicleType,
+          { optionalForAll: true }
+        );
+        if (nidCheck.valid === false) {
+          return res.status(400).json({ error: nidCheck.reason });
+        }
+        nextAdminRiderNid = nidCheck.normalized;
+      }
       const hasCoords = typeof parsed.data.currentLat === "number" || typeof parsed.data.currentLng === "number";
       const nextStatus = parsed.data.status ?? cur.status;
       const nextIsAvailable = typeof parsed.data.isAvailable === "boolean" ? parsed.data.isAvailable : parsed.data.status === "approved" && cur.status === "pending" ? true : parsed.data.status === "suspended" ? false : cur.isAvailable;
@@ -15912,9 +17184,9 @@ app.patch(
       }
       const updated = await db.update(riders).set({
         fullName: parsed.data.fullName ?? cur.fullName,
-        phone: parsed.data.phone ?? cur.phone,
+        phone: nextAdminRiderPhone ?? cur.phone,
         email: parsed.data.email ? parsed.data.email.toLowerCase() : cur.email,
-        nidNumber: parsed.data.nidNumber !== void 0 ? parsed.data.nidNumber : cur.nidNumber,
+        nidNumber: nextAdminRiderNid !== void 0 ? nextAdminRiderNid : cur.nidNumber,
         restaurantId: parsed.data.restaurantId !== void 0 ? parsed.data.restaurantId : cur.restaurantId,
         status: nextStatus,
         isAvailable: nextIsAvailable,
@@ -17813,11 +19085,24 @@ Live Open Restaurants: ${liveRestLine}` : systemInstruction;
     });
   }
 });
+async function withQuickSeoTimeout(promise, fallback, ms = 1200) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise.catch(() => fallback),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 async function injectDynamicSeoIntoHtml(html, req) {
   try {
     const reqOrigin = getRequestOrigin(req);
     const origin = reqOrigin && !/localhost|127\.0\.0\.1/i.test(reqOrigin) ? reqOrigin : (process.env.APP_URL || reqOrigin || "https://foodron.vercel.app").replace(/\/+$/, "");
-    const settings = hasDatabaseConfig() ? await getPlatformSettingsRow().catch(() => null) : null;
+    const settings = hasDatabaseConfig() ? await withQuickSeoTimeout(getPlatformSettingsRow(), null) : null;
     const sc = mergeStorefrontConfig(settings?.storefrontConfig);
     const rawToken = (sc.googleSiteVerification || process.env.GOOGLE_SITE_VERIFICATION || "").trim();
     const restSlug = typeof req.query.restaurant === "string" ? req.query.restaurant.trim() : "";
@@ -17829,7 +19114,7 @@ async function injectDynamicSeoIntoHtml(html, req) {
       metaPixelId: sc.metaPixelId
     };
     if (restSlug && hasDatabaseConfig()) {
-      const restData = await getRestaurantBySlug(restSlug).catch(() => null);
+      const restData = await withQuickSeoTimeout(getRestaurantBySlug(restSlug), null);
       if (restData?.restaurant) {
         const r = restData.restaurant;
         const canonicalUrl = `${origin}/?restaurant=${encodeURIComponent(r.slug)}`;
@@ -17884,7 +19169,7 @@ async function injectDynamicSeoIntoHtml(html, req) {
       }
     }
     const ogImageUrl = resolveAbsoluteSeoUrl(origin, sc.heroImageUrl, "/og-banner.jpg");
-    const approvedList = hasDatabaseConfig() ? await getApprovedRestaurants().catch(() => []) : [];
+    const approvedList = hasDatabaseConfig() ? await withQuickSeoTimeout(getApprovedRestaurants(), []) : [];
     if (areaQuery || cuisineQuery) {
       const topic = areaQuery || cuisineQuery;
       const paramKey = areaQuery ? "area" : "cuisine";

@@ -1,6 +1,6 @@
 import {
   type BangladeshDeliveryServiceCode,
-  DeliveryMode,
+  type DeliveryMode,
   estimateDeliveryFeeAndEta,
   getBangladeshDeliveryServiceMeta,
   haversineDistanceKm,

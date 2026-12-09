@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bell, Heart, MapPin, Package, Plus, Star, User, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowLeft, Bell, Heart, MapPin, Package, Plus, RotateCcw, Star, User, Volume2, VolumeX, X } from 'lucide-react';
 import { apiFetch, getAuthToken } from '../lib/api';
 import { BANGLADESH_AREAS, getBangladeshAreaSelectPresets } from '../lib/i18n';
 import {
@@ -28,6 +28,7 @@ interface CustomerDashboardProps {
   onToggleFavorite: (restaurantId: number) => void;
   onSelectRestaurant: (slug: string) => void;
   onTrackOrder: (orderId: number) => void;
+  onReorderOrder?: (order: OrderRecord) => void;
   onSelectDefaultAddress: (areaName: string, lat: number, lng: number) => void;
   onBack: () => void;
 }
@@ -41,6 +42,7 @@ export function CustomerDashboard({
   onToggleFavorite,
   onSelectRestaurant,
   onTrackOrder,
+  onReorderOrder,
   onSelectDefaultAddress,
   onBack,
 }: CustomerDashboardProps) {
@@ -355,10 +357,20 @@ export function CustomerDashboard({
                           : `Pay Delivery ${formatBdt(ord.cashDueToRider ?? ord.deliveryFee, lang)} Online`}
                       </button>
                     )}
+                  {ord.itemsSnapshotJson.length > 0 && onReorderOrder && (
+                    <button
+                      type="button"
+                      onClick={() => onReorderOrder(ord)}
+                      className="px-3.5 py-2 rounded-xl border border-[#E21B70]/40 bg-white hover:bg-[#FFF0F6] text-[#E21B70] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'পুনরায় অর্ডার' : 'Reorder'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onTrackOrder(ord.id)}
-                    className="px-4 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold"
+                    className="px-4 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold cursor-pointer"
                   >
                     {lang === 'bn' ? 'ট্র্যাক করুন' : 'Track Order'}
                   </button>
