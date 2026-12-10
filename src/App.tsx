@@ -48,6 +48,7 @@ import { NearbyRestaurantsMapSection } from './components/NearbyRestaurantsMapSe
 import { OrderTrackingView } from './components/OrderTrackingView';
 import { RestaurantDetailView } from './components/RestaurantDetailView';
 import { RiderDashboard } from './components/RiderDashboard';
+import { SearchBarWithDropdown } from './components/SearchBarWithDropdown';
 import { VendorDashboard } from './components/VendorDashboard';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { apiFetch, getAuthToken } from './lib/api';
@@ -67,8 +68,13 @@ import {
   type NotificationFilterTab,
 } from './lib/notifications-logic';
 import {
+  buildInstantSearchResults,
+  matchesSearchTokens,
+} from './lib/search-logic';
+import {
   buildDhakaZoneMapOverlays,
   buildMessengerUrl,
+  buildProductRichJsonLdNode,
   buildReorderCartPayload,
   buildRestaurantUnavailableMessage,
   buildWhatsAppSupportUrl,
@@ -658,14 +664,31 @@ function MarketplaceApp() {
       upsertMeta('name', 'twitter:image', socialImageUrl);
       upsertMeta('name', 'twitter:image:alt', pageTitle);
 
-      const scriptId = 'foodora-seo-jsonld';
-      let jsonLdEl = document.getElementById(scriptId) as HTMLScriptElement | null;
+      const existingJsonLdScripts = Array.from(
+        document.querySelectorAll<HTMLScriptElement>('script[type="application/ld+json"]')
+      );
+      let jsonLdEl = existingJsonLdScripts[0] || null;
+      existingJsonLdScripts.slice(1).forEach((extra) => extra.remove());
       if (!jsonLdEl) {
         jsonLdEl = document.createElement('script');
-        jsonLdEl.id = scriptId;
         jsonLdEl.type = 'application/ld+json';
         document.head.appendChild(jsonLdEl);
       }
+      jsonLdEl.id = 'foodora-seo-jsonld';
+
+      const reviewCountsByRestId = new Map(
+        restaurants.map((r) => [r.id, Math.max(1, Number(r.reviewCount) || 12)])
+      );
+      const safeLogoUrl = resolveAbsoluteSeoUrl(
+        window.location.origin,
+        sc.brandLogoUrl,
+        '/foodron-logo-crest.jpg'
+      );
+      const safeOgImage = resolveAbsoluteSeoUrl(
+        window.location.origin,
+        sc.heroImageUrl,
+        '/og-banner.jpg'
+      );
 
       const structuredData = {
         '@context': 'https://schema.org',
@@ -685,14 +708,31 @@ function MarketplaceApp() {
             '@type': 'Organization',
             name: 'Foodron BD',
             url: `${window.location.origin}/`,
-            logo: sc.brandLogoUrl?.startsWith('http')
-              ? sc.brandLogoUrl
-              : `${window.location.origin}${sc.brandLogoUrl?.startsWith('/') ? sc.brandLogoUrl : '/src/assets/images/foodron_own_fd_crest_1796800110217.jpg'}`,
-            image: `${window.location.origin}/og-banner.jpg`,
+            logo: safeLogoUrl,
+            image: safeOgImage,
             areaServed: {
               '@type': 'Country',
               name: 'Bangladesh',
             },
+          },
+          {
+            '@type': 'FoodEstablishment',
+            name: 'Foodron BD',
+            url: `${window.location.origin}/`,
+            image: safeOgImage,
+            telephone: '+8801712345678',
+            priceRange: '৳৳',
+            servesCuisine: ['Bangladeshi', 'Kacchi Biriyani', 'Burgers', 'Pizza', 'Kabab'],
+            address: {
+              '@type': 'PostalAddress',
+              streetAddress: 'Gulshan Avenue, Gulshan 2',
+              addressLocality: 'Dhaka',
+              addressRegion: 'Dhaka',
+              postalCode: '1212',
+              addressCountry: 'BD',
+            },
+            areaServed: 'Bangladesh',
+            description: pageDesc,
           },
           ...(activeRestaurant
             ? [
@@ -744,36 +784,38 @@ function MarketplaceApp() {
               },
             ],
           },
-          {
-            '@type': 'ItemList',
-            name: pageTitle,
-            numberOfItems: storefrontProducts.length,
-            itemListElement: storefrontProducts.slice(0, 24).map((p, idx) => ({
-              '@type': 'ListItem',
-              position: idx + 1,
-              url: `${window.location.origin}/?restaurant=${encodeURIComponent(p.restaurantSlug)}`,
-              item: {
-                '@type': 'Product',
-                name: p.name,
-                category: p.category,
-                description: p.description || `${p.name} from ${p.restaurantName}`,
-                image: p.imageUrl,
-                offers: {
-                  '@type': 'Offer',
-                  priceCurrency: 'BDT',
-                  price: p.discountPrice ?? p.price,
-                  availability: p.inStock
-                    ? 'https://schema.org/InStock'
-                    : 'https://schema.org/OutOfStock',
-                  seller: {
-                    '@type': 'Restaurant',
-                    name: p.restaurantName,
-                    servesCuisine: p.restaurantCuisine,
-                  },
+          ...(storefrontProducts.length > 0
+            ? [
+                {
+                  '@type': 'ItemList',
+                  name: pageTitle,
+                  numberOfItems: storefrontProducts.length,
+                  itemListElement: storefrontProducts.slice(0, 24).map((p, idx) => ({
+                    '@type': 'ListItem',
+                    position: idx + 1,
+                    url: `${window.location.origin}/?restaurant=${encodeURIComponent(p.restaurantSlug)}`,
+                    item: buildProductRichJsonLdNode({
+                      origin: window.location.origin,
+                      id: p.id,
+                      name: p.name,
+                      category: p.category,
+                      description: p.description,
+                      imageUrl: p.imageUrl,
+                      price: p.price,
+                      discountPrice: p.discountPrice,
+                      inStock: p.inStock,
+                      isAvailable: p.isAvailable,
+                      deliveryFee: p.deliveryFee,
+                      restaurantName: p.restaurantName,
+                      restaurantSlug: p.restaurantSlug,
+                      restaurantCuisine: p.restaurantCuisine,
+                      rating: p.rating,
+                      reviewCount: reviewCountsByRestId.get(p.restaurantId) ?? 12,
+                    }),
+                  })),
                 },
-              },
-            })),
-          },
+              ]
+            : []),
           ...(activeRestaurant
             ? [
                 {
@@ -781,17 +823,26 @@ function MarketplaceApp() {
                   name: activeRestaurant.name,
                   url: canonicalUrl,
                   servesCuisine: activeRestaurant.cuisine,
-                  image: activeRestaurant.coverUrl,
+                  telephone: activeRestaurant.phone || '+8801710000000',
+                  priceRange: activeRestaurant.priceTier || '৳৳',
+                  image: resolveAbsoluteSeoUrl(
+                    window.location.origin,
+                    activeRestaurant.coverUrl,
+                    '/og-banner.jpg'
+                  ),
                   address: {
                     '@type': 'PostalAddress',
-                    streetAddress: activeRestaurant.address,
-                    addressLocality: activeRestaurant.area,
+                    streetAddress:
+                      activeRestaurant.address || `${activeRestaurant.area || 'Dhaka'}, Bangladesh`,
+                    addressLocality: activeRestaurant.area || 'Dhaka',
                     addressRegion: activeRestaurant.area || 'Bangladesh',
                     addressCountry: 'BD',
                   },
                   aggregateRating: {
                     '@type': 'AggregateRating',
                     ratingValue: Number(activeRestaurant.rating) || 4.5,
+                    bestRating: 5,
+                    worstRating: 1,
                     reviewCount: Math.max(1, activeRestaurant.reviewCount || 1),
                   },
                 },
@@ -801,16 +852,21 @@ function MarketplaceApp() {
                 name: r.name,
                 url: `${window.location.origin}/?restaurant=${encodeURIComponent(r.slug)}`,
                 servesCuisine: r.cuisine,
-                image: r.coverUrl,
+                telephone: r.phone || '+8801710000000',
+                priceRange: r.priceTier || '৳৳',
+                image: resolveAbsoluteSeoUrl(window.location.origin, r.coverUrl, '/og-banner.jpg'),
                 address: {
                   '@type': 'PostalAddress',
-                  addressLocality: r.area,
+                  streetAddress: r.address || `${r.area || 'Dhaka'}, Bangladesh`,
+                  addressLocality: r.area || 'Dhaka',
                   addressRegion: r.area || 'Bangladesh',
                   addressCountry: 'BD',
                 },
                 aggregateRating: {
                   '@type': 'AggregateRating',
                   ratingValue: Number(r.rating) || 4.5,
+                  bestRating: 5,
+                  worstRating: 1,
                   reviewCount: Math.max(1, r.reviewCount || 1),
                 },
               }))),
@@ -1597,8 +1653,23 @@ function MarketplaceApp() {
     [locationDirectory.entries]
   );
 
+  const filteredProducts = useMemo(() => {
+    return filterStorefrontProducts(storefrontProducts, {
+      cuisine: selectedCuisine,
+      query: searchQuery,
+      onlyDiscount,
+      deliveryFleet: deliveryFleetFilter,
+    });
+  }, [storefrontProducts, selectedCuisine, searchQuery, onlyDiscount, deliveryFleetFilter]);
+
+  const matchingRestaurantIdsByDish = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q) return new Set<number>();
+    return new Set(filteredProducts.map((p) => p.restaurantId));
+  }, [filteredProducts, searchQuery]);
+
   const filteredRestaurants = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     const evals = customerLocationSummary.evaluationsById;
     const list = restaurants.filter((r) => {
       if (selectedCuisine !== 'All' && !r.cuisine.toLowerCase().includes(selectedCuisine.toLowerCase())) {
@@ -1613,10 +1684,8 @@ function MarketplaceApp() {
       if (deliveryFleetFilter !== 'all' && r.deliveryMode !== deliveryFleetFilter) return false;
       if (q) {
         return (
-          r.name.toLowerCase().includes(q) ||
-          r.nameBn.toLowerCase().includes(q) ||
-          r.cuisine.toLowerCase().includes(q) ||
-          r.area.toLowerCase().includes(q)
+          matchesSearchTokens(q, [r.name, r.nameBn, r.cuisine, r.area, r.address]) ||
+          matchingRestaurantIdsByDish.has(r.id)
         );
       }
       return true;
@@ -1656,21 +1725,50 @@ function MarketplaceApp() {
     priceTierFilter,
     deliveryFleetFilter,
     searchQuery,
+    matchingRestaurantIdsByDish,
     sortBy,
   ]);
 
-  const filteredProducts = useMemo(() => {
-    return filterStorefrontProducts(storefrontProducts, {
-      cuisine: selectedCuisine,
-      query: searchQuery,
-      onlyDiscount,
-      deliveryFleet: deliveryFleetFilter,
-    });
-  }, [storefrontProducts, selectedCuisine, searchQuery, onlyDiscount, deliveryFleetFilter]);
+  const instantSearchResult = useMemo(
+    () =>
+      buildInstantSearchResults({
+        query: searchQuery,
+        filteredProducts,
+        filteredRestaurants,
+        allProducts: storefrontProducts,
+        allRestaurants: restaurants,
+      }),
+    [searchQuery, filteredProducts, filteredRestaurants, storefrontProducts, restaurants]
+  );
+
+  const hasActiveSearchOcclusionFilters =
+    selectedCuisine !== 'All' ||
+    onlyDiscount ||
+    onlyFreeFirst ||
+    onlyAvailableHere ||
+    Boolean(priceTierFilter) ||
+    deliveryFleetFilter !== 'all';
+
+  const resetCatalogFiltersKeepingSearch = () => {
+    setSelectedCuisine('All');
+    setOnlyDiscount(false);
+    setOnlyFreeFirst(false);
+    setOnlyAvailableHere(false);
+    setPriceTierFilter('');
+    setDeliveryFleetFilter('all');
+  };
+
+  const scrollToStorefrontSection = (elementId: string) => {
+    const target = document.getElementById(elementId);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   const visibleHomepageProducts = useMemo(() => {
-    return showAllProducts ? filteredProducts : filteredProducts.slice(0, 8);
-  }, [filteredProducts, showAllProducts]);
+    const source = searchQuery.trim() ? instantSearchResult.matchedProducts : filteredProducts;
+    return showAllProducts ? source : source.slice(0, 8);
+  }, [searchQuery, instantSearchResult.matchedProducts, filteredProducts, showAllProducts]);
 
   const totalCartItems = cartItems.reduce((s, i) => s + i.quantity, 0);
   const unreadNotifs = notifications.filter((n) => !n.isRead).length;
@@ -2481,14 +2579,26 @@ function MarketplaceApp() {
               </div>
 
               <div className="flex items-center gap-4">
-                <div className="relative w-80 xl:w-96">
-                  <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
+                <div className="w-80 xl:w-96">
+                  <SearchBarWithDropdown
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={setSearchQuery}
+                    lang={lang}
                     placeholder={t(lang, 'searchPlaceholder')}
-                    className="w-full pl-10 pr-4 py-1.5 rounded-full bg-[#F7F7F7] border border-neutral-200 text-xs focus:outline-none focus:bg-white focus:border-[#E21B70] transition-colors"
+                    searchResult={instantSearchResult}
+                    hasActiveFilters={hasActiveSearchOcclusionFilters}
+                    onClearFilters={resetCatalogFiltersKeepingSearch}
+                    onAddProduct={handleQuickAddProduct}
+                    onOpenRestaurant={openRestaurant}
+                    onViewAllResults={() => {
+                      const targetId =
+                        filteredProducts.length > 0
+                          ? 'homepage-products-heading'
+                          : 'all-restaurants-heading';
+                      scrollToStorefrontSection(targetId);
+                    }}
+                    variant="desktop"
+                    testIdPrefix="desktop-search"
                   />
                 </div>
                 <button
@@ -2966,16 +3076,26 @@ function MarketplaceApp() {
                   </button>
                 </div>
 
-                <div className="relative">
-                  <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={t(lang, 'searchPlaceholder')}
-                    className="w-full pl-9 pr-3 py-2 rounded-full bg-[#F7F7F7] border border-neutral-200 text-sm focus:outline-none focus:bg-white focus:border-[#E21B70]"
-                  />
-                </div>
+                <SearchBarWithDropdown
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  lang={lang}
+                  placeholder={t(lang, 'searchPlaceholder')}
+                  searchResult={instantSearchResult}
+                  hasActiveFilters={hasActiveSearchOcclusionFilters}
+                  onClearFilters={resetCatalogFiltersKeepingSearch}
+                  onAddProduct={handleQuickAddProduct}
+                  onOpenRestaurant={openRestaurant}
+                  onViewAllResults={() => {
+                    const targetId =
+                      filteredProducts.length > 0
+                        ? 'homepage-products-heading'
+                        : 'all-restaurants-heading';
+                    scrollToStorefrontSection(targetId);
+                  }}
+                  variant="mobile"
+                  testIdPrefix="mobile-search"
+                />
 
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <div className="inline-flex rounded-lg border border-neutral-200 p-0.5 bg-[#F7F7F7]">
@@ -3038,6 +3158,96 @@ function MarketplaceApp() {
                   </div>
                 )}
               </div>
+
+              {/* Active Search Summary Banner — Immediately Visible Feedback Above the Fold */}
+              {searchQuery.trim().length > 0 && (
+                <section
+                  data-testid="active-search-summary-banner"
+                  className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs ${
+                    filteredProducts.length + filteredRestaurants.length > 0
+                      ? 'bg-[#FFF7FA] border-[#E21B70]/30'
+                      : 'bg-amber-50 border-amber-200'
+                  }`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-extrabold ${
+                          filteredProducts.length + filteredRestaurants.length > 0
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-amber-600 text-white'
+                        }`}
+                      >
+                        <Search className="w-3 h-3" />
+                        <span>
+                          {lang === 'bn' ? 'সার্চ ফলাফল' : 'Search Results'}
+                        </span>
+                      </span>
+                      <p className="text-sm font-extrabold text-[#2E3138]">
+                        {lang === 'bn'
+                          ? `“${searchQuery.trim()}” — ${filteredProducts.length}টি খাবার · ${filteredRestaurants.length}টি রেস্টুরেন্ট পাওয়া গেছে`
+                          : `Found ${filteredProducts.length} ${
+                              filteredProducts.length === 1 ? 'dish' : 'dishes'
+                            } & ${filteredRestaurants.length} ${
+                              filteredRestaurants.length === 1 ? 'restaurant' : 'restaurants'
+                            } for “${searchQuery.trim()}”`}
+                      </p>
+                    </div>
+                    {instantSearchResult.hiddenByFiltersCount > 0 &&
+                      hasActiveSearchOcclusionFilters && (
+                        <p className="text-xs text-amber-800 font-medium">
+                          {lang === 'bn'
+                            ? `টিপস: সক্রিয় লোকেশন/কুইজিন ফিল্টারের কারণে আরও ${instantSearchResult.hiddenByFiltersCount}টি ফলাফল লুকানো আছে।`
+                            : `Tip: ${instantSearchResult.hiddenByFiltersCount} more matching items are outside your active location or cuisine filters.`}
+                        </p>
+                      )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {filteredProducts.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => scrollToStorefrontSection('homepage-products-heading')}
+                        className="px-3 py-1.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold transition-colors"
+                      >
+                        {lang === 'bn'
+                          ? `খাবার দেখুন (${filteredProducts.length})`
+                          : `Dishes (${filteredProducts.length})`}
+                      </button>
+                    )}
+                    {filteredRestaurants.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => scrollToStorefrontSection('all-restaurants-heading')}
+                        className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 hover:border-[#E21B70] text-xs font-bold text-[#2E3138] transition-colors"
+                      >
+                        {lang === 'bn'
+                          ? `রেস্টুরেন্ট (${filteredRestaurants.length})`
+                          : `Restaurants (${filteredRestaurants.length})`}
+                      </button>
+                    )}
+                    {instantSearchResult.hiddenByFiltersCount > 0 &&
+                      hasActiveSearchOcclusionFilters && (
+                        <button
+                          type="button"
+                          onClick={resetCatalogFiltersKeepingSearch}
+                          className="px-3 py-1.5 rounded-xl bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition-colors"
+                        >
+                          {lang === 'bn' ? 'ফিল্টার সরিয়ে সব দেখান' : 'Show All Matches'}
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      data-testid="banner-clear-search-btn"
+                      onClick={() => setSearchQuery('')}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 hover:border-red-400 hover:text-red-600 text-xs font-semibold text-neutral-600 inline-flex items-center gap-1 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'সার্চ মুছুন' : 'Clear'}</span>
+                    </button>
+                  </div>
+                </section>
+              )}
 
               {/* First Section: Locate Me & Live Nearby Restaurants Map */}
               <NearbyRestaurantsMapSection
@@ -3257,17 +3467,19 @@ function MarketplaceApp() {
               <section
                 aria-labelledby="homepage-products-heading"
                 data-testid="homepage-products-section"
-                itemScope
-                itemType="https://schema.org/ItemList"
                 className="space-y-3.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2
                       id="homepage-products-heading"
-                      className="text-xl font-extrabold text-[#2E3138] tracking-tight"
+                      className="text-xl font-extrabold text-[#2E3138] tracking-tight scroll-mt-24"
                     >
-                      {lang === 'bn'
+                      {searchQuery.trim()
+                        ? lang === 'bn'
+                          ? `“${searchQuery.trim()}” — মিলে যাওয়া খাবার`
+                          : `Matching Dishes for “${searchQuery.trim()}”`
+                        : lang === 'bn'
                         ? 'জনপ্রিয় খাবার — ১ ক্লিকে অর্ডার করুন'
                         : 'Order Popular Food Now'}{' '}
                       <span className="text-sm font-semibold text-neutral-400 tabular-nums">
@@ -3323,16 +3535,12 @@ function MarketplaceApp() {
                       return (
                         <article
                           key={product.id}
-                          itemProp="itemListElement"
-                          itemScope
-                          itemType="https://schema.org/Product"
                           className="group bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70]/45 hover:shadow-md transition-all overflow-hidden flex flex-col"
                         >
                           <div className="relative aspect-[16/10] bg-neutral-100 overflow-hidden">
                             <img
                               src={product.imageUrl}
                               alt={product.name}
-                              itemProp="image"
                               referrerPolicy="no-referrer"
                               onError={(e) => {
                                 const img = e.currentTarget;
@@ -3383,10 +3591,7 @@ function MarketplaceApp() {
                                   </span>
                                 )}
                               </div>
-                              <h3
-                                itemProp="name"
-                                className="font-bold text-sm text-[#2E3138] leading-snug line-clamp-1"
-                              >
+                              <h3 className="font-bold text-sm text-[#2E3138] leading-snug line-clamp-1">
                                 {lang === 'bn' ? product.nameBn : product.name}
                               </h3>
                               <button
@@ -3404,14 +3609,7 @@ function MarketplaceApp() {
                             </div>
 
                             <div className="flex items-center justify-between gap-2 pt-1 border-t border-neutral-100">
-                              <div
-                                itemProp="offers"
-                                itemScope
-                                itemType="https://schema.org/Offer"
-                                className="tabular-nums"
-                              >
-                                <meta itemProp="priceCurrency" content="BDT" />
-                                <meta itemProp="price" content={String(finalPrice)} />
+                              <div className="tabular-nums">
                                 <span className="font-extrabold text-sm text-[#E21B70]">
                                   {formatBdt(finalPrice, lang)}
                                 </span>
@@ -3675,8 +3873,17 @@ function MarketplaceApp() {
               {/* All Restaurants Grid — Clean Foodpanda Unboxed Typography Below Photo */}
               <section className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-xl font-extrabold text-[#2E3138] tracking-tight">
-                    {lang === 'bn' ? sc.restaurantsHeadingBn : sc.restaurantsHeadingEn}{' '}
+                  <h2
+                    id="all-restaurants-heading"
+                    className="text-xl font-extrabold text-[#2E3138] tracking-tight scroll-mt-24"
+                  >
+                    {searchQuery.trim()
+                      ? lang === 'bn'
+                        ? `“${searchQuery.trim()}” — মিলে যাওয়া রেস্টুরেন্ট`
+                        : `Matching Restaurants for “${searchQuery.trim()}”`
+                      : lang === 'bn'
+                      ? sc.restaurantsHeadingBn
+                      : sc.restaurantsHeadingEn}{' '}
                     <span className="text-sm font-semibold text-neutral-400 tabular-nums">
                       ({filteredRestaurants.length})
                     </span>

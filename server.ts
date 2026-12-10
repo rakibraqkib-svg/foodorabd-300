@@ -11959,16 +11959,17 @@ async function injectDynamicSeoIntoHtml(
                 { '@type': 'ListItem', position: 3, name: r.name, item: canonicalUrl },
               ],
             },
-            {
+              {
               '@type': 'Restaurant',
               name: r.name,
               url: canonicalUrl,
               servesCuisine: r.cuisine,
+              telephone: r.phone || '+8801710000000',
               image: ogImageUrl,
               priceRange: r.priceTier || '৳৳',
               address: {
                 '@type': 'PostalAddress',
-                streetAddress: r.address,
+                streetAddress: r.address || `${r.area || 'Dhaka'}, Bangladesh`,
                 addressLocality: r.area,
                 addressRegion: r.area || 'Dhaka',
                 addressCountry: 'BD',
@@ -11976,6 +11977,8 @@ async function injectDynamicSeoIntoHtml(
               aggregateRating: {
                 '@type': 'AggregateRating',
                 ratingValue: Number(r.rating) || 4.7,
+                bestRating: 5,
+                worstRating: 1,
                 reviewCount: Math.max(1, Number(r.reviewCount) || 1),
               },
             },

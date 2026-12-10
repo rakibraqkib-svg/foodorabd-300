@@ -3411,6 +3411,7 @@ test('resolveAbsoluteSeoUrl, buildDefaultSeoJsonLdGraph, and injectDynamicSeoHea
   const {
     resolveAbsoluteSeoUrl,
     buildDefaultSeoJsonLdGraph,
+    buildProductRichJsonLdNode,
     injectDynamicSeoHead,
   } = await import('./marketplace-logic');
 
@@ -3438,15 +3439,54 @@ test('resolveAbsoluteSeoUrl, buildDefaultSeoJsonLdGraph, and injectDynamicSeoHea
         slug: 'sultans-dine-gulshan',
         cuisine: 'Biriyani',
         area: 'Gulshan 2',
+        address: 'Road 71, Gulshan 2',
+        phone: '+8801711111111',
+        priceTier: '৳৳',
         rating: 4.9,
         reviewCount: 42,
       },
     ],
   });
   assert.ok(graph.some((n) => n['@type'] === 'WebSite'));
-  assert.ok(graph.some((n) => n['@type'] === 'Organization'));
-  assert.ok(graph.some((n) => n['@type'] === 'FAQPage'));
-  assert.ok(graph.some((n) => n['@type'] === 'Restaurant' && n.name === "Sultan's Dine"));
+  const orgNode = graph.find((n) => n['@type'] === 'Organization') as Record<string, unknown>;
+  assert.equal(orgNode.logo, 'https://foodron.vercel.app/foodron-logo-crest.jpg');
+  const restNode = graph.find((n) => n['@type'] === 'Restaurant' && n.name === "Sultan's Dine") as Record<string, unknown>;
+  assert.ok(restNode);
+  assert.equal(restNode.telephone, '+8801711111111');
+  assert.equal(restNode.priceRange, '৳৳');
+
+  const productNode = buildProductRichJsonLdNode({
+    origin: 'https://foodron.vercel.app',
+    id: 101,
+    name: 'Kacchi Biriyani',
+    category: 'Biriyani',
+    imageUrl: '/uploads/kacchi.jpg',
+    price: 499,
+    discountPrice: 449,
+    inStock: true,
+    isAvailable: true,
+    deliveryFee: 45,
+    restaurantName: "Sultan's Dine",
+    restaurantSlug: 'sultans-dine-gulshan',
+    restaurantCuisine: 'Biriyani',
+    rating: 4.9,
+    reviewCount: 42,
+  }) as {
+    image: string[];
+    aggregateRating: { ratingValue: number; bestRating: number };
+    offers: {
+      price: string;
+      priceValidUntil: string;
+      shippingDetails: { shippingDestination: { addressCountry: string } };
+      hasMerchantReturnPolicy: { applicableCountry: string };
+    };
+  };
+  assert.equal(productNode.image[0], 'https://foodron.vercel.app/uploads/kacchi.jpg');
+  assert.equal(productNode.offers.price, '449');
+  assert.equal(productNode.offers.priceValidUntil, '2027-12-31');
+  assert.equal(productNode.offers.shippingDetails.shippingDestination.addressCountry, 'BD');
+  assert.equal(productNode.offers.hasMerchantReturnPolicy.applicableCountry, 'BD');
+  assert.equal(productNode.aggregateRating.bestRating, 5);
 
   const base =
     '<html><head><title>Old</title><meta name="description" content="Old" /><link rel="canonical" href="http://old" /><meta property="og:title" content="Old" /><meta property="og:image" content="/bad" /><script type="application/ld+json">{}</script></head><body></body></html>';

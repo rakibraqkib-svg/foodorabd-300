@@ -703,8 +703,9 @@ export function filterStorefrontProducts<T extends StorefrontProductFilterInput>
         return false;
       }
       if (q) {
-        const hay = `${item.name} ${item.nameBn} ${item.category} ${item.description || ''} ${item.restaurantName}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const tokens = q.split(/\s+/).filter(Boolean);
+        const hay = `${item.name} ${item.nameBn} ${item.category} ${item.description || ''} ${item.restaurantName} ${item.restaurantCuisine || ''}`.toLowerCase();
+        if (!tokens.every((tok) => hay.includes(tok))) return false;
       }
       return true;
     })
@@ -7403,6 +7404,9 @@ export function buildDefaultSeoJsonLdGraph(params: {
     slug: string;
     cuisine: string;
     area: string;
+    address?: string | null;
+    phone?: string | null;
+    priceTier?: string | null;
     coverUrl?: string | null;
     rating?: number | string | null;
     reviewCount?: number | null;
@@ -7415,9 +7419,12 @@ export function buildDefaultSeoJsonLdGraph(params: {
     name: r.name,
     url: `${cleanOrigin}/?restaurant=${encodeURIComponent(r.slug)}`,
     servesCuisine: r.cuisine,
+    priceRange: r.priceTier || '৳৳',
+    telephone: r.phone || '+8801710000000',
     image: resolveAbsoluteSeoUrl(cleanOrigin, r.coverUrl, '/og-banner.jpg'),
     address: {
       '@type': 'PostalAddress',
+      streetAddress: r.address || `${r.area || 'Dhaka'}, Bangladesh`,
       addressLocality: r.area || 'Dhaka',
       addressRegion: r.area || 'Dhaka',
       addressCountry: 'BD',
@@ -7425,6 +7432,8 @@ export function buildDefaultSeoJsonLdGraph(params: {
     aggregateRating: {
       '@type': 'AggregateRating',
       ratingValue: Number(r.rating) || 4.7,
+      bestRating: 5,
+      worstRating: 1,
       reviewCount: Math.max(1, Number(r.reviewCount) || 1),
     },
   }));
@@ -7446,7 +7455,7 @@ export function buildDefaultSeoJsonLdGraph(params: {
       '@type': 'Organization',
       name: brand,
       url: `${cleanOrigin}/`,
-      logo: `${cleanOrigin}/src/assets/images/foodron_own_fd_crest_1796800110217.jpg`,
+      logo: `${cleanOrigin}/foodron-logo-crest.jpg`,
       image: params.ogImageUrl,
       areaServed: {
         '@type': 'Country',
@@ -7458,8 +7467,17 @@ export function buildDefaultSeoJsonLdGraph(params: {
       name: brand,
       url: `${cleanOrigin}/`,
       image: params.ogImageUrl,
+      telephone: '+8801712345678',
       priceRange: '৳৳',
       servesCuisine: ['Bangladeshi', 'Kacchi Biriyani', 'Burgers', 'Pizza', 'Kabab'],
+      address: {
+        '@type': 'PostalAddress',
+        streetAddress: 'Gulshan Avenue, Gulshan 2',
+        addressLocality: 'Dhaka',
+        addressRegion: 'Dhaka',
+        postalCode: '1212',
+        addressCountry: 'BD',
+      },
       areaServed: 'Bangladesh',
       description: params.description,
     },
@@ -7486,6 +7504,102 @@ export function buildDefaultSeoJsonLdGraph(params: {
     },
     ...restaurantNodes,
   ];
+}
+
+export function buildProductRichJsonLdNode(params: {
+  origin: string;
+  id: number;
+  name: string;
+  category: string;
+  description?: string | null;
+  imageUrl?: string | null;
+  price: number;
+  discountPrice?: number | null;
+  inStock: boolean;
+  isAvailable?: boolean;
+  deliveryFee?: number | null;
+  restaurantName: string;
+  restaurantSlug: string;
+  restaurantCuisine: string;
+  rating?: number | string | null;
+  reviewCount?: number | null;
+}): Record<string, unknown> {
+  const cleanOrigin = String(params.origin || 'https://foodron.vercel.app').replace(/\/+$/, '');
+  const itemUrl = `${cleanOrigin}/?restaurant=${encodeURIComponent(params.restaurantSlug)}`;
+  const effectivePrice =
+    params.discountPrice && params.discountPrice > 0 && params.discountPrice < params.price
+      ? params.discountPrice
+      : params.price;
+  const available = params.inStock && params.isAvailable !== false;
+
+  return {
+    '@type': 'Product',
+    name: params.name,
+    url: itemUrl,
+    sku: `foodron-dish-${params.id}`,
+    category: params.category,
+    description: params.description || `${params.name} from ${params.restaurantName}`,
+    image: [resolveAbsoluteSeoUrl(cleanOrigin, params.imageUrl, '/og-banner.jpg')],
+    brand: {
+      '@type': 'Brand',
+      name: params.restaurantName,
+    },
+    aggregateRating: {
+      '@type': 'AggregateRating',
+      ratingValue: Number(params.rating) || 4.7,
+      bestRating: 5,
+      worstRating: 1,
+      reviewCount: Math.max(1, Number(params.reviewCount) || 12),
+    },
+    offers: {
+      '@type': 'Offer',
+      url: itemUrl,
+      priceCurrency: 'BDT',
+      price: String(effectivePrice),
+      priceValidUntil: '2027-12-31',
+      itemCondition: 'https://schema.org/NewCondition',
+      availability: available
+        ? 'https://schema.org/InStock'
+        : 'https://schema.org/OutOfStock',
+      shippingDetails: {
+        '@type': 'OfferShippingDetails',
+        shippingRate: {
+          '@type': 'MonetaryAmount',
+          value: Math.max(0, Number(params.deliveryFee ?? 49)),
+          currency: 'BDT',
+        },
+        shippingDestination: {
+          '@type': 'DefinedRegion',
+          addressCountry: 'BD',
+        },
+        deliveryTime: {
+          '@type': 'ShippingDeliveryTime',
+          handlingTime: {
+            '@type': 'QuantitativeValue',
+            minValue: 0,
+            maxValue: 0,
+            unitCode: 'DAY',
+          },
+          transitTime: {
+            '@type': 'QuantitativeValue',
+            minValue: 0,
+            maxValue: 1,
+            unitCode: 'DAY',
+          },
+        },
+      },
+      hasMerchantReturnPolicy: {
+        '@type': 'MerchantReturnPolicy',
+        applicableCountry: 'BD',
+        returnPolicyCategory: 'https://schema.org/MerchantReturnNotPermitted',
+      },
+      seller: {
+        '@type': 'Restaurant',
+        name: params.restaurantName,
+        servesCuisine: params.restaurantCuisine,
+      },
+    },
+  };
 }
 
 export function normalizeGoogleAnalyticsId(raw?: string | null): string {

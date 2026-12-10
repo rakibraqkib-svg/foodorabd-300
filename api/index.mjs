@@ -5987,9 +5987,12 @@ function buildDefaultSeoJsonLdGraph(params) {
     name: r.name,
     url: `${cleanOrigin}/?restaurant=${encodeURIComponent(r.slug)}`,
     servesCuisine: r.cuisine,
+    priceRange: r.priceTier || "\u09F3\u09F3",
+    telephone: r.phone || "+8801710000000",
     image: resolveAbsoluteSeoUrl(cleanOrigin, r.coverUrl, "/og-banner.jpg"),
     address: {
       "@type": "PostalAddress",
+      streetAddress: r.address || `${r.area || "Dhaka"}, Bangladesh`,
       addressLocality: r.area || "Dhaka",
       addressRegion: r.area || "Dhaka",
       addressCountry: "BD"
@@ -5997,6 +6000,8 @@ function buildDefaultSeoJsonLdGraph(params) {
     aggregateRating: {
       "@type": "AggregateRating",
       ratingValue: Number(r.rating) || 4.7,
+      bestRating: 5,
+      worstRating: 1,
       reviewCount: Math.max(1, Number(r.reviewCount) || 1)
     }
   }));
@@ -6017,7 +6022,7 @@ function buildDefaultSeoJsonLdGraph(params) {
       "@type": "Organization",
       name: brand,
       url: `${cleanOrigin}/`,
-      logo: `${cleanOrigin}/src/assets/images/foodron_own_fd_crest_1796800110217.jpg`,
+      logo: `${cleanOrigin}/foodron-logo-crest.jpg`,
       image: params.ogImageUrl,
       areaServed: {
         "@type": "Country",
@@ -6029,8 +6034,17 @@ function buildDefaultSeoJsonLdGraph(params) {
       name: brand,
       url: `${cleanOrigin}/`,
       image: params.ogImageUrl,
+      telephone: "+8801712345678",
       priceRange: "\u09F3\u09F3",
       servesCuisine: ["Bangladeshi", "Kacchi Biriyani", "Burgers", "Pizza", "Kabab"],
+      address: {
+        "@type": "PostalAddress",
+        streetAddress: "Gulshan Avenue, Gulshan 2",
+        addressLocality: "Dhaka",
+        addressRegion: "Dhaka",
+        postalCode: "1212",
+        addressCountry: "BD"
+      },
       areaServed: "Bangladesh",
       description: params.description
     },
@@ -19301,11 +19315,12 @@ async function injectDynamicSeoIntoHtml(html, req) {
               name: r.name,
               url: canonicalUrl,
               servesCuisine: r.cuisine,
+              telephone: r.phone || "+8801710000000",
               image: ogImageUrl2,
               priceRange: r.priceTier || "\u09F3\u09F3",
               address: {
                 "@type": "PostalAddress",
-                streetAddress: r.address,
+                streetAddress: r.address || `${r.area || "Dhaka"}, Bangladesh`,
                 addressLocality: r.area,
                 addressRegion: r.area || "Dhaka",
                 addressCountry: "BD"
@@ -19313,6 +19328,8 @@ async function injectDynamicSeoIntoHtml(html, req) {
               aggregateRating: {
                 "@type": "AggregateRating",
                 ratingValue: Number(r.rating) || 4.7,
+                bestRating: 5,
+                worstRating: 1,
                 reviewCount: Math.max(1, Number(r.reviewCount) || 1)
               }
             }
