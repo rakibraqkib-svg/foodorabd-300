@@ -23,9 +23,14 @@ import {
   riderJobs,
   riders,
   riderWalletLedger,
+  serviceAreas,
   users,
   vendorAdminMessages,
 } from './schema.ts';
+import {
+  FOODRON_SERVICE_AREAS,
+  normalizeFoodronServiceArea,
+} from '../lib/foodron-directory-logic.ts';
 import {
   DEFAULT_AI_PROVIDERS,
   DEFAULT_PAYMENT_GATEWAYS,
@@ -39,15 +44,66 @@ import {
   summarizeRiderWalletLedger,
 } from '../lib/marketplace-logic.ts';
 
+export async function getFoodronServiceAreas() {
+  try {
+    return await withDbRetry(async () => {
+      let rows = await db.select().from(serviceAreas).orderBy(asc(serviceAreas.id));
+      if (rows.length === 0) {
+        await db
+          .insert(serviceAreas)
+          .values(
+            FOODRON_SERVICE_AREAS.map((a) => ({
+              code: a.code,
+              name: a.name,
+              nameBn: a.nameBn,
+              isActive: true,
+              deliveryFee: a.defaultDeliveryFee,
+              minOrder: a.defaultMinOrder,
+              lat: a.lat,
+              lng: a.lng,
+            }))
+          )
+          .onConflictDoNothing();
+        rows = await db.select().from(serviceAreas).orderBy(asc(serviceAreas.id));
+      }
+      return rows;
+    });
+  } catch (error) {
+    console.error('Failed to load service areas:', error);
+    return FOODRON_SERVICE_AREAS.map((a, idx) => ({
+      id: idx + 1,
+      code: a.code,
+      name: a.name,
+      nameBn: a.nameBn,
+      isActive: true,
+      deliveryFee: a.defaultDeliveryFee,
+      minOrder: a.defaultMinOrder,
+      lat: a.lat,
+      lng: a.lng,
+      updatedAt: new Date(),
+    }));
+  }
+}
+
 export async function getApprovedRestaurants() {
   try {
-    return await withDbRetry(() =>
-      db
-        .select()
-        .from(restaurants)
-        .where(eq(restaurants.status, 'approved'))
-        .orderBy(desc(restaurants.isSponsored), desc(restaurants.rating))
-    );
+    return await withDbRetry(async () => {
+      const [rows, areas] = await Promise.all([
+        db
+          .select()
+          .from(restaurants)
+          .where(eq(restaurants.status, 'approved'))
+          .orderBy(desc(restaurants.orderingEnabled), asc(restaurants.id)),
+        getFoodronServiceAreas(),
+      ]);
+      const activeNames = new Set(
+        areas.filter((a) => a.isActive).map((a) => a.name)
+      );
+      return rows.filter((r) => {
+        const normalized = normalizeFoodronServiceArea(r.area);
+        return normalized ? activeNames.has(normalized.name) : false;
+      });
+    });
   } catch (error) {
     console.error('Failed to load approved restaurants:', error);
     throw new Error('Failed to load restaurants', { cause: error });
@@ -67,50 +123,70 @@ export async function getAllRestaurantsAdmin() {
 
 export async function getStorefrontProducts() {
   try {
-    const rows = await withDbRetry(() =>
-      db
-        .select({
-          id: foodItems.id,
-          restaurantId: foodItems.restaurantId,
-          category: foodItems.category,
-          name: foodItems.name,
-          nameBn: foodItems.nameBn,
-          description: foodItems.description,
-          imageUrl: foodItems.imageUrl,
-          price: foodItems.price,
-          discountPrice: foodItems.discountPrice,
-          variationsJson: foodItems.variationsJson,
-          addonsJson: foodItems.addonsJson,
-          inStock: foodItems.inStock,
-          isAvailable: foodItems.isAvailable,
-          isPopular: foodItems.isPopular,
-          isVisibleOnStorefront: foodItems.isVisibleOnStorefront,
-          restaurantName: restaurants.name,
-          restaurantNameBn: restaurants.nameBn,
-          restaurantSlug: restaurants.slug,
-          restaurantLogoUrl: restaurants.logoUrl,
-          restaurantCoverUrl: restaurants.coverUrl,
-          restaurantArea: restaurants.area,
-          restaurantCuisine: restaurants.cuisine,
-          deliveryTimeMin: restaurants.deliveryTimeMin,
-          deliveryFee: restaurants.deliveryFee,
-          deliveryMode: restaurants.deliveryMode,
-          minOrder: restaurants.minOrder,
-          rating: restaurants.rating,
-          isOpen: restaurants.isOpen,
-        })
-        .from(foodItems)
-        .innerJoin(restaurants, eq(foodItems.restaurantId, restaurants.id))
-        .where(
-          and(
-            eq(restaurants.status, 'approved'),
-            eq(foodItems.isVisibleOnStorefront, true),
-            eq(foodItems.isAvailable, true)
+    const [rows, areas] = await withDbRetry(() =>
+      Promise.all([
+        db
+          .select({
+            id: foodItems.id,
+            restaurantId: foodItems.restaurantId,
+            category: foodItems.category,
+            name: foodItems.name,
+            nameBn: foodItems.nameBn,
+            description: foodItems.description,
+            imageUrl: foodItems.imageUrl,
+            price: foodItems.price,
+            basePrice: foodItems.basePrice,
+            discountPrice: foodItems.discountPrice,
+            sourceItemUrl: foodItems.sourceItemUrl,
+            lastSyncedAt: foodItems.lastSyncedAt,
+            menuVerifiedAt: foodItems.menuVerifiedAt,
+            variationsJson: foodItems.variationsJson,
+            addonsJson: foodItems.addonsJson,
+            inStock: foodItems.inStock,
+            isAvailable: foodItems.isAvailable,
+            isPopular: foodItems.isPopular,
+            isVisibleOnStorefront: foodItems.isVisibleOnStorefront,
+            restaurantName: restaurants.name,
+            restaurantNameBn: restaurants.nameBn,
+            restaurantSlug: restaurants.slug,
+            restaurantStoreType: restaurants.storeType,
+            restaurantLogoUrl: restaurants.logoUrl,
+            restaurantCoverUrl: restaurants.coverUrl,
+            restaurantArea: restaurants.area,
+            restaurantCuisine: restaurants.cuisine,
+            deliveryTimeMin: restaurants.deliveryTimeMin,
+            deliveryFee: restaurants.deliveryFee,
+            deliveryMode: restaurants.deliveryMode,
+            pricingMode: restaurants.pricingMode,
+            commissionRate: restaurants.commissionRate,
+            commissionType: restaurants.commissionType,
+            minOrder: restaurants.minOrder,
+            rating: restaurants.rating,
+            isOpen: restaurants.isOpen,
+            orderingEnabled: restaurants.orderingEnabled,
+            availabilityOverride: restaurants.availabilityOverride,
+            openingTime: restaurants.openingTime,
+            closingTime: restaurants.closingTime,
+            openingHours: restaurants.openingHours,
+          })
+          .from(foodItems)
+          .innerJoin(restaurants, eq(foodItems.restaurantId, restaurants.id))
+          .where(
+            and(
+              eq(restaurants.status, 'approved'),
+              eq(foodItems.isVisibleOnStorefront, true),
+              eq(foodItems.isAvailable, true)
+            )
           )
-        )
-        .orderBy(desc(foodItems.isPopular), desc(foodItems.inStock), desc(foodItems.id))
+          .orderBy(desc(foodItems.isPopular), desc(foodItems.inStock), desc(foodItems.id)),
+        getFoodronServiceAreas(),
+      ])
     );
-    return rows;
+    const activeNames = new Set(areas.filter((a) => a.isActive).map((a) => a.name));
+    return rows.filter((row) => {
+      const normalized = normalizeFoodronServiceArea(row.restaurantArea);
+      return normalized ? activeNames.has(normalized.name) : false;
+    });
   } catch (error) {
     console.error('Failed to load storefront products:', error);
     throw new Error('Failed to load storefront products', { cause: error });
@@ -248,7 +324,13 @@ export async function getOrderById(orderId: number) {
         distanceToRestaurantKm: number;
       } | null = null;
 
-      if (!riderLocation && order.deliveryMode === 'platform' && order.status !== 'delivered' && order.status !== 'cancelled') {
+      if (
+        !riderLocation &&
+        order.deliveryMode === 'platform' &&
+        order.status !== 'delivered' &&
+        order.status !== 'cancelled' &&
+        order.status !== 'rejected'
+      ) {
         const rest = restRows[0];
         const targetLat = rest ? rest.lat : order.deliveryLat;
         const targetLng = rest ? rest.lng : order.deliveryLng;
@@ -705,8 +787,10 @@ export async function getAdminWorkspace() {
         allTransactions,
         allWalletLedger,
         allReviews,
+        allServiceAreas,
+        recentEmailLogs,
       ] = await Promise.all([
-        db.select().from(restaurants).orderBy(desc(restaurants.createdAt)),
+        db.select().from(restaurants).orderBy(desc(restaurants.orderingEnabled), asc(restaurants.id)),
         db.select().from(foodItems).orderBy(desc(foodItems.id)),
         db.select().from(orders).orderBy(desc(orders.createdAt)),
         db.select().from(users).orderBy(desc(users.createdAt)),
@@ -723,6 +807,8 @@ export async function getAdminWorkspace() {
         db.select().from(paymentTransactions).orderBy(desc(paymentTransactions.createdAt)).limit(250),
         db.select().from(riderWalletLedger).orderBy(desc(riderWalletLedger.createdAt)).limit(300),
         db.select().from(reviews).orderBy(desc(reviews.createdAt)).limit(200),
+        getFoodronServiceAreas(),
+        db.select().from(orderEmailLogs).orderBy(desc(orderEmailLogs.sentAt)).limit(80),
       ]);
 
       const adminPinEmailSet = new Set<string>(PROTECTED_SUPER_ADMIN_EMAILS);
@@ -773,6 +859,8 @@ export async function getAdminWorkspace() {
         paymentTransactions: allTransactions,
         riderWalletLedger: allWalletLedger,
         reviews: allReviews,
+        serviceAreas: allServiceAreas,
+        emailLogs: recentEmailLogs,
       };
     });
   } catch (error) {

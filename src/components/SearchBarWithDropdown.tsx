@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   Clock,
+  Pencil,
   Plus,
   Search,
   Sparkles,
@@ -34,6 +35,7 @@ interface SearchBarWithDropdownProps {
   onViewAllResults: () => void;
   variant?: 'desktop' | 'mobile';
   testIdPrefix?: string;
+  inputId?: string;
 }
 
 function HighlightedText({ text, query }: { text: string; query: string }) {
@@ -69,6 +71,7 @@ export function SearchBarWithDropdown({
   onViewAllResults,
   variant = 'desktop',
   testIdPrefix = 'search',
+  inputId,
 }: SearchBarWithDropdownProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -78,7 +81,7 @@ export function SearchBarWithDropdown({
   );
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
+    const handleClickOutside = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
@@ -89,10 +92,10 @@ export function SearchBarWithDropdown({
         inputRef.current?.blur();
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
@@ -113,6 +116,7 @@ export function SearchBarWithDropdown({
 
   const handleClear = () => {
     onChange('');
+    setRecentSearches(loadRecentSearches());
     setOpen(true);
     inputRef.current?.focus();
   };
@@ -122,6 +126,7 @@ export function SearchBarWithDropdown({
     if (value.trim()) {
       commitRecentSearch(value);
       setOpen(false);
+      inputRef.current?.blur();
       onViewAllResults();
     }
   };
@@ -138,10 +143,20 @@ export function SearchBarWithDropdown({
         <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           ref={inputRef}
+          id={inputId ?? `${testIdPrefix}-input`}
           type="text"
+          inputMode="search"
+          enterKeyHint="search"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           data-testid={`${testIdPrefix}-input`}
           value={value}
           onFocus={() => {
+            setRecentSearches(loadRecentSearches());
+            setOpen(true);
+          }}
+          onClick={() => {
             setRecentSearches(loadRecentSearches());
             setOpen(true);
           }}
@@ -155,20 +170,22 @@ export function SearchBarWithDropdown({
           autoComplete="off"
           className={`w-full rounded-full bg-[#F7F7F7] border border-neutral-200 focus:outline-none focus:bg-white focus:border-[#E21B70] transition-colors ${
             variant === 'mobile'
-              ? 'pl-9 pr-9 py-2 text-sm'
+              ? 'pl-9 pr-11 py-2 text-base sm:text-sm'
               : 'pl-10 pr-16 py-1.5 text-xs'
           }`}
         />
 
-        {trimmed ? (
+        {value.length > 0 ? (
           <button
             type="button"
             data-testid={`${testIdPrefix}-clear-btn`}
+            onPointerDown={(e) => e.preventDefault()}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={handleClear}
-            aria-label={lang === 'bn' ? 'সার্চ মুছুন' : 'Clear search'}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-neutral-400 hover:text-[#2E3138] hover:bg-neutral-200/70 transition-colors"
+            aria-label={lang === 'bn' ? 'সার্চ মুছে নতুন লিখুন' : 'Clear and rewrite search'}
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 inline-flex items-center justify-center rounded-full text-neutral-500 hover:text-[#2E3138] hover:bg-neutral-200/70 touch-manipulation transition-colors"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         ) : (
           variant === 'desktop' && (
@@ -245,7 +262,7 @@ export function SearchBarWithDropdown({
               </div>
             </div>
           ) : (
-            <div className="max-h-[70vh] overflow-y-auto divide-y divide-neutral-100">
+            <div className="max-h-[60vh] sm:max-h-[70vh] overflow-y-auto divide-y divide-neutral-100">
               {/* Clear Live Status Strip */}
               <div
                 data-testid={`${testIdPrefix}-status-bar`}
@@ -274,20 +291,35 @@ export function SearchBarWithDropdown({
                   </span>
                 </div>
 
-                {totalMatches > 0 && (
+                <div className="flex items-center gap-2.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      commitRecentSearch(trimmed);
-                      setOpen(false);
-                      onViewAllResults();
-                    }}
-                    className="text-[11px] font-bold text-[#E21B70] hover:underline inline-flex items-center gap-1"
+                    data-testid={`${testIdPrefix}-rewrite-btn`}
+                    onPointerDown={(e) => e.preventDefault()}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleClear}
+                    className="px-2 py-1 rounded-lg bg-white border border-neutral-200 hover:border-[#E21B70] text-[11px] font-bold text-[#2E3138] hover:text-[#E21B70] inline-flex items-center gap-1 touch-manipulation transition-colors"
                   >
-                    <span>{lang === 'bn' ? 'নিচে সব দেখুন' : 'Jump to results'}</span>
-                    <ArrowDown className="w-3 h-3" />
+                    <Pencil className="w-3 h-3" />
+                    <span>{lang === 'bn' ? 'নতুন লিখুন' : 'Rewrite'}</span>
                   </button>
-                )}
+
+                  {totalMatches > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        commitRecentSearch(trimmed);
+                        setOpen(false);
+                        inputRef.current?.blur();
+                        onViewAllResults();
+                      }}
+                      className="text-[11px] font-bold text-[#E21B70] hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>{lang === 'bn' ? 'নিচে সব দেখুন' : 'Jump to results'}</span>
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Filter Occlusion Tip */}
@@ -460,10 +492,12 @@ export function SearchBarWithDropdown({
                   <div className="pt-1 flex items-center justify-center gap-2">
                     <button
                       type="button"
+                      onPointerDown={(e) => e.preventDefault()}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={handleClear}
-                      className="px-3 py-1.5 rounded-lg bg-[#E21B70] text-white text-xs font-bold"
+                      className="px-3 py-1.5 rounded-lg bg-[#E21B70] text-white text-xs font-bold touch-manipulation"
                     >
-                      {lang === 'bn' ? 'সার্চ মুছুন' : 'Clear Search'}
+                      {lang === 'bn' ? 'সার্চ মুছে নতুন লিখুন' : 'Clear & Rewrite'}
                     </button>
                     {hasActiveFilters && onClearFilters && (
                       <button
@@ -486,6 +520,7 @@ export function SearchBarWithDropdown({
                     onClick={() => {
                       commitRecentSearch(trimmed);
                       setOpen(false);
+                      inputRef.current?.blur();
                       onViewAllResults();
                     }}
                     className="font-bold text-[#E21B70] hover:underline inline-flex items-center gap-1"

@@ -10,8 +10,10 @@ export const BUILTIN_PAYMENT_METHODS = ['bkash', 'nagad', 'sslcommerz', 'cod'] a
 export type BuiltinPaymentMethod = (typeof BUILTIN_PAYMENT_METHODS)[number];
 export type PaymentMethod = string;
 export type OrderStatus =
+  | 'pending_confirmation'
   | 'confirmed'
   | 'accepted'
+  | 'rejected'
   | 'preparing'
   | 'ready'
   | 'rider_assigned'
@@ -255,9 +257,11 @@ export function calculateOrderFinancials(params: OrderFinancialParams): OrderFin
 }
 
 const VALID_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
-  confirmed: ['accepted', 'preparing', 'ready', 'rider_assigned', 'cancelled'],
-  accepted: ['preparing', 'ready', 'rider_assigned', 'cancelled'],
-  preparing: ['ready', 'rider_assigned', 'cancelled'],
+  pending_confirmation: ['accepted', 'rejected', 'preparing', 'ready', 'cancelled'],
+  confirmed: ['accepted', 'rejected', 'preparing', 'ready', 'rider_assigned', 'cancelled'],
+  accepted: ['preparing', 'ready', 'rider_assigned', 'on_the_way', 'cancelled'],
+  rejected: [],
+  preparing: ['ready', 'rider_assigned', 'on_the_way', 'cancelled'],
   ready: ['rider_assigned', 'picked_up', 'on_the_way', 'delivered', 'cancelled'],
   rider_assigned: ['picked_up', 'on_the_way', 'delivered', 'cancelled'],
   picked_up: ['on_the_way', 'delivered'],
@@ -1628,6 +1632,14 @@ export function buildOrderTrackingEmailPayload(input: {
     string,
     { en: string; bn: string; subEn: string; subBn: string; accent: string; step: number }
   > = {
+    pending_confirmation: {
+      en: 'Pending Restaurant Confirmation',
+      bn: 'রেস্টুরেন্টের কনফার্মেশনের অপেক্ষায়',
+      subEn: 'Your order has been emailed to the restaurant and is waiting for confirmation.',
+      subBn: 'আপনার অর্ডারটি রেস্টুরেন্টের ইমেইলে পাঠানো হয়েছে, কনফার্মেশনের অপেক্ষায় আছে।',
+      accent: '#D97706',
+      step: 1,
+    },
     confirmed: {
       en: 'Order Confirmed & Invoice Ready',
       bn: 'অর্ডার কনফার্ম ও ইনভয়েস তৈরি হয়েছে',
@@ -1651,6 +1663,14 @@ export function buildOrderTrackingEmailPayload(input: {
       subBn: 'রেস্টুরেন্ট আপনার অর্ডারটি গ্রহণ করেছে ও প্রস্তুতি শুরু করছে।',
       accent: '#E21B70',
       step: 2,
+    },
+    rejected: {
+      en: 'Order Rejected by Restaurant',
+      bn: 'রেস্টুরেন্ট অর্ডারটি বাতিল করেছে',
+      subEn: 'The restaurant could not fulfill this order right now. Any prepaid amount will be refunded.',
+      subBn: 'দুঃখিত, রেস্টুরেন্ট এই মুহূর্তে অর্ডারটি গ্রহণ করতে পারেনি।',
+      accent: '#DC2626',
+      step: 0,
     },
     preparing: {
       en: 'Preparing Fresh Food',
@@ -1685,10 +1705,10 @@ export function buildOrderTrackingEmailPayload(input: {
       step: 4,
     },
     on_the_way: {
-      en: 'Rider Is On The Way',
-      bn: 'রাইডার আপনার ঠিকানায় আসছেন',
-      subEn: 'Get ready! Follow live rider GPS on the map link below.',
-      subBn: 'প্রস্তুত থাকুন! নিচের লিংকে রাইডারের লাইভ অবস্থান ম্যাপে দেখতে পারবেন।',
+      en: 'Out for Delivery',
+      bn: 'ডেলিভারির পথে রয়েছে',
+      subEn: 'Get ready! Your order is on the way to your address.',
+      subBn: 'প্রস্তুত থাকুন! আপনার খাবার ডেলিভারির পথে রয়েছে।',
       accent: '#059669',
       step: 4,
     },
@@ -1873,18 +1893,20 @@ export function buildOrderTrackingEmailPayload(input: {
          </div>`
       : '';
 
+  const safeCustomerName = String(input.customerName || '').trim() || 'Valued Customer';
   const html = `<!doctype html>
 <html>
   <body style="font-family:Arial,sans-serif;background:#f7f7f7;padding:24px;color:#2E3138;">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb;">
       <div style="background:${info.accent};padding:14px 24px;color:#ffffff;">
-        <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;opacity:0.92;">Foodron BD · Order Invoice &amp; Live Tracking</p>
+        <span style="display:inline-block;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,0.22);color:#ffffff;font-size:10px;font-weight:bold;letter-spacing:0.05em;text-transform:uppercase;margin-bottom:6px;">TO: CUSTOMER / USER · কাস্টমার ইনভয়েস</span>
+        <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;opacity:0.92;">Foodron BD · Customer Order Invoice &amp; Live Tracking</p>
         <h2 style="margin:4px 0 2px;font-size:20px;color:#ffffff;">${escapeXml(info.en)}</h2>
         <p style="margin:0;font-size:13px;font-weight:bold;opacity:0.95;">${escapeXml(info.bn)}</p>
       </div>
       <div style="padding:22px 24px;">
         <p style="margin:0 0 10px;font-size:12px;color:#6B7280;">Invoice: <strong>${escapeXml(invoiceNumber)}</strong> · Issued: ${escapeXml(issuedAt)}</p>
-        <p style="margin:0 0 8px;font-size:14px;">Hi ${escapeXml(input.customerName)},</p>
+        <p style="margin:0 0 8px;font-size:15px;font-weight:bold;color:#111827;">Dear ${escapeXml(safeCustomerName)} (Customer),</p>
         <p style="margin:0 0 6px;font-size:14px;">Your order <strong>${escapeXml(input.orderNumber)}</strong> from <strong>${escapeXml(input.restaurantName)}</strong> is now <strong>${escapeXml(niceStatus)}</strong>.</p>
         <p style="margin:0 0 4px;font-size:12px;color:#4B5563;">${escapeXml(info.subEn)}</p>
         <p style="margin:0 0 12px;font-size:12px;color:#6B7280;">${escapeXml(info.subBn)}</p>
@@ -1927,7 +1949,8 @@ export function buildOrderTrackingEmailPayload(input: {
     ? `\nOnline Food Payment: BDT ${onlineFoodPart}\nCash to Rider (Delivery Charge): BDT ${cashRiderPart}`
     : '';
 
-  const text = `Foodron BD — Invoice ${invoiceNumber} | Order ${input.orderNumber} (${info.en} / ${info.bn})
+  const text = `Dear ${safeCustomerName} (Customer),
+Foodron BD — Invoice ${invoiceNumber} | Order ${input.orderNumber} (${info.en} / ${info.bn})
 ${info.subEn}
 ${info.subBn}
 Restaurant: ${input.restaurantName}
@@ -1938,6 +1961,140 @@ ${input.etaMinutes ? `Estimated Arrival: ~${formatDurationEstimate(input.etaMinu
       ? `Rider: ${input.riderName}${input.riderPhone ? ` (${input.riderPhone})` : ''}\n`
       : ''
   }${input.statusNote ? `Update: ${input.statusNote}\n` : ''}Track live on map: ${trackingUrl}`;
+
+  return { subject, trackingUrl, html, text };
+}
+
+export type EmailRecipientRole = 'customer' | 'restaurant' | 'rider' | 'admin';
+
+export function buildRiderOrderAssignmentEmailPayload(input: {
+  origin: string;
+  orderId: number;
+  orderNumber: string;
+  trackingToken?: string | null;
+  riderName: string;
+  riderPhone?: string | null;
+  restaurantName: string;
+  restaurantArea?: string | null;
+  restaurantAddress?: string | null;
+  customerName: string;
+  customerPhone?: string | null;
+  deliveryArea: string;
+  deliveryAddress?: string | null;
+  paymentMethod: string;
+  paymentStatus?: string | null;
+  paymentSplitMode?: string | null;
+  totalAmount: number;
+  cashDueToRider?: number | null;
+  riderEarningAmount?: number | null;
+  etaMinutes?: number | null;
+  items?: Array<{
+    name: string;
+    quantity: number;
+    variation?: string;
+    lineTotal: number;
+  }>;
+}): {
+  subject: string;
+  trackingUrl: string;
+  html: string;
+  text: string;
+} {
+  const trackingUrl = buildOrderTrackingUrl(input.origin, input.orderId, input.trackingToken);
+  const safeRiderName = String(input.riderName || '').trim() || 'Delivery Rider';
+  const subject = `🛵 [Rider Dispatch] Order ${input.orderNumber} — Pickup: ${input.restaurantName}`;
+
+  const isCod = String(input.paymentMethod || '').toLowerCase() === 'cod';
+  const isFullOnline = !isCod && input.paymentSplitMode === 'full_online';
+  const cashToCollect = isFullOnline
+    ? 0
+    : typeof input.cashDueToRider === 'number' && input.cashDueToRider >= 0
+    ? Math.round(input.cashDueToRider)
+    : isCod
+    ? Math.round(input.totalAmount)
+    : 0;
+
+  const itemsList = Array.isArray(input.items) ? input.items : [];
+  const itemsHtml =
+    itemsList.length > 0
+      ? `<div style="border-top:1px solid #BFDBFE;margin-top:10px;padding-top:8px;">
+          <p style="margin:0 0 6px;font-size:12px;font-weight:bold;color:#1E3A8A;">Items to Pick Up (${itemsList.length}):</p>
+          <ul style="margin:0;padding-left:16px;font-size:12px;color:#1F2937;">
+            ${itemsList
+              .slice(0, 20)
+              .map(
+                (it) =>
+                  `<li style="margin:2px 0;"><strong>${it.quantity}x</strong> ${escapeXml(it.name)}${
+                    it.variation ? ` (${escapeXml(it.variation)})` : ''
+                  }</li>`
+              )
+              .join('')}
+          </ul>
+        </div>`
+      : '';
+
+  const html = `<!doctype html>
+<html>
+  <body style="font-family:Arial,sans-serif;background:#F3F4F6;padding:24px;color:#2E3138;">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #E5E7EB;">
+      <div style="background:#1D4ED8;padding:16px 24px;color:#ffffff;">
+        <span style="display:inline-block;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,0.22);color:#ffffff;font-size:10px;font-weight:bold;letter-spacing:0.05em;text-transform:uppercase;margin-bottom:6px;">TO: DELIVERY RIDER · রাইডার ডেলিভারি</span>
+        <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;opacity:0.92;">Foodron BD · Rider Delivery Assignment</p>
+        <h2 style="margin:4px 0 2px;font-size:20px;color:#ffffff;">New Delivery Assigned · ${escapeXml(input.orderNumber)}</h2>
+        <p style="margin:0;font-size:13px;font-weight:bold;opacity:0.95;">নতুন ডেলিভারি অ্যাসাইনমেন্ট · পিকআপের জন্য প্রস্তুত</p>
+      </div>
+      <div style="padding:22px 24px;">
+        <p style="margin:0 0 6px;font-size:15px;font-weight:bold;color:#111827;">Dear Rider ${escapeXml(safeRiderName)},</p>
+        <p style="margin:0 0 14px;font-size:12px;color:#4B5563;">প্রিয় রাইডার ${escapeXml(safeRiderName)}, আপনাকে অর্ডার <strong>${escapeXml(input.orderNumber)}</strong> ডেলিভারির জন্য নির্বাচন করা হয়েছে।</p>
+
+        <div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:12px;padding:14px;font-size:13px;margin-bottom:16px;">
+          <p style="margin:4px 0;"><strong>Pickup Restaurant:</strong> ${escapeXml(input.restaurantName)}${
+            input.restaurantArea ? ` (${escapeXml(input.restaurantArea)})` : ''
+          }</p>
+          ${
+            input.restaurantAddress
+              ? `<p style="margin:4px 0;"><strong>Pickup Address:</strong> ${escapeXml(input.restaurantAddress)}</p>`
+              : ''
+          }
+          <p style="margin:8px 0 4px;padding-top:8px;border-top:1px dashed #93C5FD;"><strong>Dropoff Customer:</strong> ${escapeXml(input.customerName)}${
+            input.customerPhone ? ` (${escapeXml(input.customerPhone)})` : ''
+          }</p>
+          <p style="margin:4px 0;"><strong>Delivery Area:</strong> ${escapeXml(input.deliveryArea)}</p>
+          ${
+            input.deliveryAddress
+              ? `<p style="margin:4px 0;"><strong>Delivery Address:</strong> ${escapeXml(input.deliveryAddress)}</p>`
+              : ''
+          }
+          <p style="margin:8px 0 4px;padding-top:8px;border-top:1px dashed #93C5FD;"><strong>Cash to Collect from Customer:</strong> <span style="color:#B45309;font-weight:bold;">৳${cashToCollect}</span>${
+            cashToCollect === 0 ? ' (Prepaid Online)' : ''
+          }</p>
+          ${
+            typeof input.riderEarningAmount === 'number' && input.riderEarningAmount > 0
+              ? `<p style="margin:4px 0;"><strong>Your Rider Earning:</strong> <span style="color:#059669;font-weight:bold;">৳${input.riderEarningAmount}</span></p>`
+              : ''
+          }
+          ${
+            typeof input.etaMinutes === 'number' && input.etaMinutes > 0
+              ? `<p style="margin:4px 0;"><strong>Target ETA:</strong> ~${formatDurationEstimate(input.etaMinutes, 'en')}</p>`
+              : ''
+          }
+          ${itemsHtml}
+        </div>
+
+        <a href="${escapeXml(trackingUrl)}" style="display:inline-block;background:#1D4ED8;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px;font-size:14px;">Open Live Delivery Route · রুট দেখুন</a>
+        <p style="margin:14px 0 0;font-size:11px;color:#6B7280;word-break:break-all;">Direct link: ${escapeXml(trackingUrl)}</p>
+      </div>
+    </div>
+  </body>
+</html>`;
+
+  const text = `Dear Rider ${safeRiderName},
+New Foodron BD Delivery Assignment: ${input.orderNumber}
+Pickup: ${input.restaurantName}${input.restaurantAddress ? ` — ${input.restaurantAddress}` : ''}
+Dropoff Customer: ${input.customerName}${input.customerPhone ? ` (${input.customerPhone})` : ''}
+Delivery Address: ${input.deliveryAddress || input.deliveryArea}
+Cash to Collect: BDT ${cashToCollect}
+Open Live Route: ${trackingUrl}`;
 
   return { subject, trackingUrl, html, text };
 }
@@ -1958,11 +2115,187 @@ export const ORDER_EMAIL_TEMPLATE_PRESETS: readonly OrderEmailTemplatePreset[] =
   { status: 'cancelled', titleEn: 'Order Cancelled', titleBn: 'অর্ডার বাতিল', badgeColor: '#DC2626' },
 ];
 
+export interface RoleEmailTemplatePreset {
+  id: string;
+  recipientRole: EmailRecipientRole;
+  roleLabelEn: string;
+  roleLabelBn: string;
+  titleEn: string;
+  titleBn: string;
+  badgeColor: string;
+}
+
+export const ROLE_EMAIL_TEMPLATE_PRESETS: readonly RoleEmailTemplatePreset[] = [
+  {
+    id: 'confirmed',
+    recipientRole: 'customer',
+    roleLabelEn: 'Customer',
+    roleLabelBn: 'কাস্টমার',
+    titleEn: 'Customer · Confirmed',
+    titleBn: 'কাস্টমার · অর্ডার কনফার্ম',
+    badgeColor: '#E21B70',
+  },
+  {
+    id: 'preparing',
+    recipientRole: 'customer',
+    roleLabelEn: 'Customer',
+    roleLabelBn: 'কাস্টমার',
+    titleEn: 'Customer · Preparing',
+    titleBn: 'কাস্টমার · রান্না হচ্ছে',
+    badgeColor: '#D97706',
+  },
+  {
+    id: 'rider_assigned',
+    recipientRole: 'customer',
+    roleLabelEn: 'Customer',
+    roleLabelBn: 'কাস্টমার',
+    titleEn: 'Customer · Rider Assigned',
+    titleBn: 'কাস্টমার · রাইডার নির্ধারিত',
+    badgeColor: '#2563EB',
+  },
+  {
+    id: 'on_the_way',
+    recipientRole: 'customer',
+    roleLabelEn: 'Customer',
+    roleLabelBn: 'কাস্টমার',
+    titleEn: 'Customer · On The Way',
+    titleBn: 'কাস্টমার · পথে আছেন',
+    badgeColor: '#059669',
+  },
+  {
+    id: 'delivered',
+    recipientRole: 'customer',
+    roleLabelEn: 'Customer',
+    roleLabelBn: 'কাস্টমার',
+    titleEn: 'Customer · Delivered',
+    titleBn: 'কাস্টমার · ডেলিভারি সম্পন্ন',
+    badgeColor: '#059669',
+  },
+  {
+    id: 'cancelled',
+    recipientRole: 'customer',
+    roleLabelEn: 'Customer',
+    roleLabelBn: 'কাস্টমার',
+    titleEn: 'Customer · Cancelled',
+    titleBn: 'কাস্টমার · অর্ডার বাতিল',
+    badgeColor: '#DC2626',
+  },
+  {
+    id: 'restaurant_new_order',
+    recipientRole: 'restaurant',
+    roleLabelEn: 'Restaurant Owner',
+    roleLabelBn: 'রেস্টুরেন্ট মালিক',
+    titleEn: 'Restaurant Owner · New Order',
+    titleBn: 'রেস্টুরেন্ট মালিক · নতুন অর্ডার',
+    badgeColor: '#E21B70',
+  },
+  {
+    id: 'rider_dispatch',
+    recipientRole: 'rider',
+    roleLabelEn: 'Rider',
+    roleLabelBn: 'রাইডার',
+    titleEn: 'Rider · Delivery Dispatch',
+    titleBn: 'রাইডার · ডেলিভারি অ্যাসাইনমেন্ট',
+    badgeColor: '#1D4ED8',
+  },
+  {
+    id: 'admin_order_alert',
+    recipientRole: 'admin',
+    roleLabelEn: 'Admin',
+    roleLabelBn: 'অ্যাডমিন',
+    titleEn: 'Admin · Live Order Alert',
+    titleBn: 'অ্যাডমিন · অর্ডার মনিটরিং',
+    badgeColor: '#111827',
+  },
+];
+
+export function resolveEmailLogRecipientRole(
+  statusEvent?: string | null,
+  subject?: string | null
+): EmailRecipientRole {
+  const ev = String(statusEvent || '').trim().toLowerCase();
+  const sub = String(subject || '').trim().toLowerCase();
+  if (ev.startsWith('admin_') || sub.includes('[admin alert]')) {
+    return 'admin';
+  }
+  if (ev.startsWith('restaurant_order_') || sub.includes('new foodron customer order')) {
+    return 'restaurant';
+  }
+  if (ev === 'rider_dispatch' || sub.includes('[rider dispatch]')) {
+    return 'rider';
+  }
+  return 'customer';
+}
+
 export function getOrderEmailTemplatePreview(
   status: string,
   origin: string = 'https://foodora.bd',
   recipientEmail: string = 'customer@gmail.com'
 ) {
+  if (status === 'rider_dispatch') {
+    return buildRiderOrderAssignmentEmailPayload({
+      origin,
+      orderId: 99999,
+      orderNumber: 'FD-BD-84210',
+      trackingToken: 'demo-preview-token',
+      riderName: 'Ariful Islam',
+      riderPhone: '01711-000222',
+      restaurantName: "Sultan's Dine — Gulshan",
+      restaurantArea: 'Gulshan 2',
+      restaurantAddress: 'House 41, Road 52, Gulshan-2, Dhaka 1212',
+      customerName: 'Tanjim Rahman',
+      customerPhone: '01712-345678',
+      deliveryArea: 'Banani',
+      deliveryAddress: 'House 14, Road 11, Banani, Dhaka 1213',
+      paymentMethod: 'bkash',
+      paymentStatus: 'paid',
+      paymentSplitMode: 'online_food_cash_delivery',
+      totalAmount: 655,
+      cashDueToRider: 45,
+      riderEarningAmount: 40,
+      etaMinutes: 22,
+      items: [
+        { name: 'Mutton Kacchi (Half)', quantity: 1, lineTotal: 450 },
+        { name: 'Jali Kabab & Borhani', quantity: 1, lineTotal: 200 },
+      ],
+    });
+  }
+
+  if (status === 'restaurant_new_order' || status === 'admin_order_alert') {
+    return buildMerchantOrderAlertEmailPayload({
+      origin,
+      orderId: 99999,
+      orderNumber: 'FD-BD-84210',
+      trackingToken: 'demo-preview-token',
+      eventKind: 'new_order',
+      recipientRole: status === 'admin_order_alert' ? 'admin' : 'restaurant',
+      restaurantName: "Sultan's Dine — Gulshan",
+      customerName: 'Tanjim Rahman',
+      customerPhone: '01712-345678',
+      deliveryArea: 'Banani',
+      deliveryAddress: 'House 14, Road 11, Banani, Dhaka 1213',
+      totalAmount: 655,
+      paymentMethod: 'bkash',
+      paymentStatus: 'paid',
+      status: 'confirmed',
+      riderName: 'Ariful Islam',
+      items: [
+        {
+          name: 'Mutton Kacchi (Half)',
+          imageUrl: '/src/assets/images/food_kacchi_biriyani_1794831373742.jpg',
+          quantity: 1,
+          lineTotal: 450,
+        },
+        {
+          name: 'Jali Kabab & Borhani',
+          imageUrl: '/src/assets/images/food_tandoori_kabab_1794831377175.jpg',
+          quantity: 1,
+          lineTotal: 200,
+        },
+      ],
+    });
+  }
+
   return buildOrderTrackingEmailPayload({
     origin,
     orderId: 99999,
@@ -2448,6 +2781,7 @@ export function buildMerchantOrderAlertEmailPayload(input: {
   orderNumber: string;
   trackingToken?: string | null;
   eventKind: 'new_order' | 'status_update';
+  recipientRole?: 'restaurant' | 'admin';
   restaurantName: string;
   customerName: string;
   customerPhone?: string | null;
@@ -2476,13 +2810,18 @@ export function buildMerchantOrderAlertEmailPayload(input: {
   const trackingUrl = buildOrderTrackingUrl(input.origin, input.orderId, input.trackingToken);
   const niceStatus = input.status.replace(/_/g, ' ').toUpperCase();
   const isNew = input.eventKind === 'new_order';
+  const isAdminRecipient = input.recipientRole === 'admin';
   const headlineEn = isNew
     ? `New Order Received: ${input.orderNumber}`
     : `Order Update (${input.orderNumber}): ${niceStatus}`;
   const headlineBn = isNew
     ? `নতুন অর্ডার এসেছে: ${input.orderNumber}`
     : `অর্ডার স্ট্যাটাস আপডেট: ${niceStatus}`;
-  const subject = isNew
+  const subject = isAdminRecipient
+    ? isNew
+      ? `🔔 [Admin Alert] Foodron BD New Order ${input.orderNumber} (৳${input.totalAmount}) — ${input.restaurantName}`
+      : `📦 [Admin Alert] Foodron BD Order Update ${input.orderNumber} — ${niceStatus}`
+    : isNew
     ? `🔔 Foodron BD New Order Alert ${input.orderNumber} (৳${input.totalAmount}) — ${input.restaurantName}`
     : `📦 Foodron BD Order Update ${input.orderNumber} — ${niceStatus}`;
 
@@ -2512,13 +2851,27 @@ export function buildMerchantOrderAlertEmailPayload(input: {
         </table>`
       : '';
 
+  const roleBadgeHtml = isAdminRecipient
+    ? `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#111827;color:#ffffff;font-size:10px;font-weight:bold;letter-spacing:0.05em;text-transform:uppercase;margin-bottom:8px;">TO: PLATFORM ADMIN · অ্যাডমিন নোটিফিকেশন</span>`
+    : `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#FFF0F6;border:1px solid #FBCFE8;color:#E21B70;font-size:10px;font-weight:bold;letter-spacing:0.05em;text-transform:uppercase;margin-bottom:8px;">TO: RESTAURANT OWNER · রেস্টুরেন্ট মালিক</span>`;
+
+  const greetingHtml = isAdminRecipient
+    ? `<p style="margin:0 0 10px;font-size:14px;font-weight:bold;color:#111827;">Dear Admin (Foodron BD Operations),</p>`
+    : `<p style="margin:0 0 10px;font-size:14px;font-weight:bold;color:#111827;">Dear ${escapeXml(
+        input.restaurantName
+      )} Partner (Restaurant Owner),</p>`;
+
   const html = `<!doctype html>
 <html>
   <body style="font-family:Arial,sans-serif;background:#f7f7f7;padding:24px;color:#2E3138;">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;padding:24px;border:1px solid #e5e7eb;">
-      <p style="margin:0 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;color:#E21B70;">Foodron BD · Store &amp; Admin Live Order Alert</p>
+      ${roleBadgeHtml}
+      <p style="margin:0 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;color:#E21B70;">${
+        isAdminRecipient ? 'Foodron BD · Platform Admin Alert' : 'Foodron BD · Restaurant Partner Alert'
+      }</p>
       <h2 style="margin:0 0 4px;color:#2E3138;font-size:20px;">${escapeXml(headlineEn)}</h2>
-      <p style="margin:0 0 12px;font-size:13px;color:#E21B70;font-weight:bold;">${escapeXml(headlineBn)}</p>
+      <p style="margin:0 0 10px;font-size:13px;color:#E21B70;font-weight:bold;">${escapeXml(headlineBn)}</p>
+      ${greetingHtml}
       <div style="background:#FFF0F6;border:1px solid #FBCFE8;border-radius:12px;padding:14px;font-size:13px;margin-bottom:16px;">
         <p style="margin:4px 0;"><strong>Restaurant:</strong> ${escapeXml(input.restaurantName)}</p>
         <p style="margin:4px 0;"><strong>Customer:</strong> ${escapeXml(input.customerName)}${
@@ -2538,7 +2891,11 @@ export function buildMerchantOrderAlertEmailPayload(input: {
         ${itemsHtml}
       </div>
       <a href="${escapeXml(trackingUrl)}" style="display:inline-block;background:#E21B70;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px;font-size:14px;">Open Live Order View · অর্ডার দেখুন</a>
-      <p style="margin:12px 0 0;font-size:11px;color:#9CA3AF;">Notification dispatched to Admin (${escapeXml(PRIMARY_SUPER_ADMIN_EMAIL)}) &amp; Store Kitchen.</p>
+      <p style="margin:12px 0 0;font-size:11px;color:#9CA3AF;">${
+        isAdminRecipient
+          ? `Platform Admin Alert sent to ${escapeXml(PRIMARY_SUPER_ADMIN_EMAIL)}.`
+          : `Restaurant Partner Dispatch for ${escapeXml(input.restaurantName)}.`
+      }</p>
       <p style="margin:6px 0 0;font-size:12px;color:#6b7280;word-break:break-all;">Direct link: ${escapeXml(trackingUrl)}</p>
     </div>
   </body>
@@ -2552,7 +2909,12 @@ export function buildMerchantOrderAlertEmailPayload(input: {
           .join('\n')}`
       : '';
 
-  const text = `${headlineEn} (${headlineBn})
+  const text = `${
+    isAdminRecipient
+      ? 'Dear Admin (Foodron BD Operations),'
+      : `Dear ${input.restaurantName} Partner (Restaurant Owner),`
+  }
+${headlineEn} (${headlineBn})
 Restaurant: ${input.restaurantName}
 Customer: ${input.customerName}${input.customerPhone ? ` (${input.customerPhone})` : ''}
 Area: ${input.deliveryArea}${input.deliveryAddress ? `\nAddress: ${input.deliveryAddress}` : ''}
@@ -5495,25 +5857,61 @@ export function calculateZoneDistanceDeliveryFee(input: {
 }
 
 export interface SplitOrderFinancialBreakdown extends OrderFinancialBreakdown {
-  paymentSplitMode: 'online_food_cash_delivery' | 'full_online' | 'legacy_cod';
+  paymentSplitMode:
+    | 'online_food_cash_delivery'
+    | 'full_online'
+    | 'legacy_cod'
+    | 'pay_after_delivery_bkash';
   onlineFoodPayable: number;
   cashDueToRider: number;
   customerTotalCost: number;
   riderEarningAmount: number;
   foodoraDeliveryCommission: number;
+  affiliateBaseSubtotal: number;
 }
 
 export function calculateSplitOrderFinancials(
   params: OrderFinancialParams & {
     paymentMethod?: string | null;
-    paymentSplitMode?: 'online_food_cash_delivery' | 'full_online' | 'legacy_cod' | string | null;
+    paymentSplitMode?:
+      | 'online_food_cash_delivery'
+      | 'full_online'
+      | 'legacy_cod'
+      | 'pay_after_delivery_bkash'
+      | string
+      | null;
     riderEarningRule?: DeliveryFinancialConfig['riderEarningRule'] | null;
+    pricingMode?: 'commission_deduct' | 'affiliate_markup' | string | null;
+    affiliateBaseSubtotal?: number | null;
   }
 ): SplitOrderFinancialBreakdown {
-  const base = calculateOrderFinancials(params);
+  const baseComputed = calculateOrderFinancials(params);
+  const pricingMode =
+    String(params.pricingMode || '').trim().toLowerCase() === 'affiliate_markup'
+      ? 'affiliate_markup'
+      : 'commission_deduct';
+  const rawBaseSub = Math.max(0, Math.round(Number(params.affiliateBaseSubtotal) || 0));
+
+  let base = baseComputed;
+  let effectiveAffiliateBaseSubtotal = 0;
+  if (pricingMode === 'affiliate_markup' && rawBaseSub > 0 && baseComputed.netFoodRevenue > 0) {
+    effectiveAffiliateBaseSubtotal = Math.min(baseComputed.netFoodRevenue, rawBaseSub);
+    const markupCommission = Math.max(
+      0,
+      baseComputed.netFoodRevenue - effectiveAffiliateBaseSubtotal
+    );
+    base = {
+      ...baseComputed,
+      platformCommission: markupCommission,
+      restaurantEarnings: effectiveAffiliateBaseSubtotal,
+    };
+  }
+
   const method = String(params.paymentMethod || 'bkash').trim().toLowerCase();
   const isLegacyCod = method === 'cod';
   const requestedSplitMode = String(params.paymentSplitMode || '').trim().toLowerCase();
+  const isPayAfterDeliveryBkash =
+    !isLegacyCod && requestedSplitMode === 'pay_after_delivery_bkash';
   const isFullOnline = !isLegacyCod && requestedSplitMode === 'full_online';
   const rule = params.riderEarningRule || DEFAULT_DELIVERY_FINANCIAL_CONFIG.riderEarningRule;
 
@@ -5539,6 +5937,20 @@ export function calculateSplitOrderFinancials(
       customerTotalCost: base.totalPayable,
       riderEarningAmount,
       foodoraDeliveryCommission,
+      affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal,
+    };
+  }
+
+  if (isPayAfterDeliveryBkash) {
+    return {
+      ...base,
+      paymentSplitMode: 'pay_after_delivery_bkash',
+      onlineFoodPayable: 0,
+      cashDueToRider: 0,
+      customerTotalCost: base.totalPayable,
+      riderEarningAmount,
+      foodoraDeliveryCommission,
+      affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal,
     };
   }
 
@@ -5551,6 +5963,7 @@ export function calculateSplitOrderFinancials(
       customerTotalCost: base.totalPayable,
       riderEarningAmount,
       foodoraDeliveryCommission,
+      affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal,
     };
   }
 
@@ -5566,6 +5979,7 @@ export function calculateSplitOrderFinancials(
     customerTotalCost,
     riderEarningAmount,
     foodoraDeliveryCommission,
+    affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal,
   };
 }
 
@@ -5579,6 +5993,10 @@ export function canVendorProcessPrepaidOrder(order: {
   if (next === 'cancelled') {
     return { allowed: true };
   }
+  const splitMode = String(order.paymentSplitMode || '').trim().toLowerCase();
+  if (splitMode === 'pay_after_delivery_bkash') {
+    return { allowed: true };
+  }
   const method = String(order.paymentMethod || '').trim().toLowerCase();
   const pStatus = String(order.paymentStatus || '').trim().toLowerCase();
   if (method !== 'cod' && pStatus !== 'paid') {
@@ -5589,6 +6007,52 @@ export function canVendorProcessPrepaidOrder(order: {
     };
   }
   return { allowed: true };
+}
+
+export function evaluatePostDeliveryBkashPayment(order: {
+  status?: string | null;
+  paymentMethod?: string | null;
+  paymentStatus?: string | null;
+  paymentSplitMode?: string | null;
+  totalAmount?: number | null;
+}): { eligible: boolean; payableAmount: number; requiresDeliveryFirst: boolean; reason?: string } {
+  const status = String(order.status || '').trim().toLowerCase();
+  const pStatus = String(order.paymentStatus || '').trim().toLowerCase();
+  const splitMode = String(order.paymentSplitMode || '').trim().toLowerCase();
+  const total = Math.max(0, Math.round(Number(order.totalAmount) || 0));
+
+  if (splitMode !== 'pay_after_delivery_bkash') {
+    return { eligible: false, payableAmount: 0, requiresDeliveryFirst: false };
+  }
+  if (status === 'cancelled' || pStatus === 'refunded') {
+    return {
+      eligible: false,
+      payableAmount: 0,
+      requiresDeliveryFirst: false,
+      reason: 'Cancelled or refunded order cannot be paid.',
+    };
+  }
+  if (pStatus === 'paid') {
+    return {
+      eligible: false,
+      payableAmount: 0,
+      requiresDeliveryFirst: false,
+      reason: 'bKash post-delivery payment is already completed.',
+    };
+  }
+  if (status !== 'delivered') {
+    return {
+      eligible: false,
+      payableAmount: total,
+      requiresDeliveryFirst: true,
+      reason: 'bKash payment unlocks as soon as the restaurant completes delivery.',
+    };
+  }
+  return {
+    eligible: true,
+    payableAmount: total,
+    requiresDeliveryFirst: false,
+  };
 }
 
 export interface DeliveryOnlineConversionEvaluation {
@@ -5659,6 +6123,23 @@ export function evaluateDeliveryOnlineConversion(order: {
       nextOnlineFoodPaidAmount: 0,
       nextCashDueToRider: 0,
       nextPaymentStatus: 'pending',
+    };
+  }
+
+  if (
+    splitMode === 'pay_after_delivery_bkash' ||
+    splitMode === 'pay_after_delivery_online' ||
+    splitMode === 'restaurant_self_delivery'
+  ) {
+    return {
+      eligible: false,
+      reason: 'Post-delivery payment orders settle after delivery.',
+      conversionKind: 'charge_delivery_fee_only',
+      chargeAmount: 0,
+      nextPaymentSplitMode: 'full_online',
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: pStatus === 'paid' ? 'paid' : 'pending',
     };
   }
 
@@ -6714,6 +7195,7 @@ export function formatCouponShortOfferText(
 export function formatMapRestaurantOfferBadge<T extends OfferCouponSummaryLike>(params: {
   restaurantId: number;
   discountPct?: number | null;
+  orderingEnabled?: boolean | null;
   coupons?: ReadonlyArray<T>;
   lang?: 'bn' | 'en';
 }): {
@@ -6725,6 +7207,17 @@ export function formatMapRestaurantOfferBadge<T extends OfferCouponSummaryLike>(
   badgeShortText: string | null;
   couponCode: string | null;
 } {
+  if (params.orderingEnabled === false) {
+    return {
+      hasOffer: false,
+      discountPct: 0,
+      activeCoupons: [],
+      topCoupon: null,
+      badgeText: null,
+      badgeShortText: null,
+      couponCode: null,
+    };
+  }
   const lang = params.lang || 'en';
   const discountPct = Math.max(0, Math.min(90, Math.round(Number(params.discountPct) || 0)));
   const activeCoupons = (params.coupons || []).filter(
@@ -6779,9 +7272,10 @@ export function formatMapRestaurantOfferBadge<T extends OfferCouponSummaryLike>(
 }
 
 export function doesRestaurantHaveActiveOffer(
-  restaurant: { id: number; discountPct?: number | null },
+  restaurant: { id: number; discountPct?: number | null; orderingEnabled?: boolean | null },
   coupons: ReadonlyArray<OfferCouponSummaryLike> = []
 ): boolean {
+  if (restaurant.orderingEnabled === false) return false;
   if ((Number(restaurant.discountPct) || 0) > 0) return true;
   return coupons.some(
     (c) => Number(c.restaurantId) === Number(restaurant.id) && isCouponAvailableForOfferBadge(c)
@@ -6789,7 +7283,7 @@ export function doesRestaurantHaveActiveOffer(
 }
 
 export function filterRankedRestaurantsByOffer<
-  T extends { restaurant: { id: number; discountPct?: number | null } }
+  T extends { restaurant: { id: number; discountPct?: number | null; orderingEnabled?: boolean | null } }
 >(
   items: ReadonlyArray<T>,
   onlyOffers: boolean,

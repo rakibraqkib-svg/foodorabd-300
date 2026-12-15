@@ -235,12 +235,17 @@ export function AddressSearchInput({
   const [recentList, setRecentList] = useState<AddressSuggestionOption[]>(() => readRecentAddresses());
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const seqRef = useRef(0);
   const skipNextDebounceRef = useRef(false);
+  const prevValuePropRef = useRef(value);
 
   useEffect(() => {
-    skipNextDebounceRef.current = true;
-    setQuery(value);
+    if (prevValuePropRef.current !== value) {
+      prevValuePropRef.current = value;
+      skipNextDebounceRef.current = true;
+      setQuery(value);
+    }
   }, [value]);
 
   const localResults = useMemo(
@@ -305,14 +310,25 @@ export function AddressSearchInput({
   }, [query, lang]);
 
   useEffect(() => {
-    const handleOutsideClick = (ev: MouseEvent) => {
+    const handleOutsideClick = (ev: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
         setOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('pointerdown', handleOutsideClick);
+    return () => document.removeEventListener('pointerdown', handleOutsideClick);
   }, []);
+
+  const handleClearAddress = () => {
+    seqRef.current += 1;
+    setQuery('');
+    setRemoteResults([]);
+    setSearching(false);
+    setActiveIndex(-1);
+    setRecentList(readRecentAddresses());
+    setOpen(true);
+    inputRef.current?.focus();
+  };
 
   const pickOption = (opt: AddressSuggestionOption) => {
     const picked: SelectedAddressResult = {
@@ -330,6 +346,7 @@ export function AddressSearchInput({
     setQuery(opt.displayName);
     setOpen(false);
     setActiveIndex(-1);
+    inputRef.current?.blur();
     onSelectAddress(picked);
   };
 
@@ -383,8 +400,8 @@ export function AddressSearchInput({
 
   const defaultPlaceholder =
     lang === 'bn'
-      ? 'আপনার রোড, বাসা, এলাকা বা শহর লিখুন (যেমন: Road 11 Banani, Mirpur 10, Sylhet)...'
-      : 'Type road, house, area or city (e.g. Road 11 Banani, Mirpur 10, Sylhet)...';
+      ? 'আপনার রোড, বাসা বা এলাকা লিখুন (যেমন: Road 11 Banani, Gulshan 2, Bashundhara R/A)...'
+      : 'Type road, house, or area (e.g. Road 11 Banani, Gulshan 2, Bashundhara R/A)...';
 
   return (
     <div ref={containerRef} className="relative w-full">
@@ -399,10 +416,21 @@ export function AddressSearchInput({
             <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           )}
           <input
+            ref={inputRef}
             type="text"
+            inputMode="search"
+            enterKeyHint="search"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="off"
             autoFocus={autoFocus}
             value={query}
             onFocus={() => {
+              setRecentList(readRecentAddresses());
+              setOpen(true);
+            }}
+            onClick={() => {
               setRecentList(readRecentAddresses());
               setOpen(true);
             }}
@@ -414,23 +442,21 @@ export function AddressSearchInput({
             onKeyDown={handleKeyDown}
             placeholder={placeholder || defaultPlaceholder}
             aria-label={lang === 'bn' ? 'ঠিকানা খুঁজুন' : 'Search delivery address'}
-            className={`w-full pl-10 pr-8 ${
-              compact ? 'h-9 text-xs' : 'h-11 text-xs sm:text-sm'
+            className={`w-full pl-10 pr-11 ${
+              compact ? 'h-10 text-base sm:h-9 sm:text-xs' : 'h-11 text-base sm:text-sm'
             } rounded-xl border border-neutral-200 bg-[#FAFAFB] focus:bg-white text-[#2E3138] placeholder:text-neutral-400 focus:outline-none focus:border-[#E21B70] focus:ring-2 focus:ring-[#E21B70]/15 transition-all`}
           />
-          {query && (
+          {query.length > 0 && (
             <button
               type="button"
-              onClick={() => {
-                setQuery('');
-                setRemoteResults([]);
-                setActiveIndex(-1);
-                setOpen(true);
-              }}
-              aria-label={lang === 'bn' ? 'সার্চ মুছুন' : 'Clear address search'}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/60"
+              data-testid="address-search-clear-btn"
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleClearAddress}
+              aria-label={lang === 'bn' ? 'সার্চ মুছে নতুন লিখুন' : 'Clear and rewrite address'}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 inline-flex items-center justify-center rounded-full text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/70 touch-manipulation transition-colors"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           )}
         </div>

@@ -67,7 +67,7 @@ export function BrandLogo({
 
   const iconSizeClass =
     variant === 'header'
-      ? 'w-9 h-9 sm:w-10 sm:h-10 rounded-xl'
+      ? 'w-7 h-7 min-[380px]:w-8 min-[380px]:h-8 sm:w-9 sm:h-9 lg:w-10 lg:h-10 rounded-xl'
       : variant === 'modal'
         ? 'w-11 h-11 rounded-xl'
         : variant === 'preview'
@@ -76,7 +76,7 @@ export function BrandLogo({
 
   const textSizeClass =
     variant === 'header'
-      ? 'text-[19px] sm:text-[23px]'
+      ? 'text-[16px] min-[380px]:text-[18px] sm:text-[21px] lg:text-[23px]'
       : variant === 'modal'
         ? 'text-[22px]'
         : variant === 'preview'
@@ -84,7 +84,7 @@ export function BrandLogo({
           : 'text-lg';
 
   return (
-    <span className={`inline-flex items-center gap-2 sm:gap-2.5 shrink-0 ${className}`}>
+    <span className={`inline-flex items-center gap-1.5 sm:gap-2.5 shrink-0 ${className}`}>
       <span
         className={`${iconSizeClass} shrink-0 overflow-hidden shadow-[0_3px_12px_rgba(226,27,112,0.28)] ring-1 ring-[#E21B70]/15 inline-flex items-center justify-center bg-[#E21B70] transition-transform duration-200 group-hover:scale-105`}
       >

@@ -98,6 +98,12 @@ import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
 import { OnboardingGuidePanel } from './OnboardingGuidePanel';
 import { buildOrderBarcodeEntries } from '../lib/barcode';
 import { getGuideStorageKey, shouldAutoShowOnboardingGuide } from '../lib/partner-guides';
+import {
+  normalizeStoreType,
+  SHOP_CUISINE_PRESETS,
+  SHOP_PRODUCT_CATEGORIES,
+  type StoreType,
+} from '../lib/foodron-shops-logic';
 import type {
   AppUser,
   Coupon,
@@ -137,6 +143,7 @@ interface VendorDashboardProps {
   lang: Lang;
   mapsApiKey: string;
   initialOnboarding?: boolean;
+  initialStoreType?: StoreType;
   initialRestaurantId?: number | null;
   onRefreshUser: () => Promise<void>;
   onMenuMutated?: () => Promise<void>;
@@ -161,6 +168,7 @@ export function VendorDashboard({
   lang,
   mapsApiKey,
   initialOnboarding = false,
+  initialStoreType = 'restaurant',
   initialRestaurantId = null,
   onRefreshUser,
   onMenuMutated,
@@ -291,10 +299,11 @@ export function VendorDashboard({
 
   // Multi-step onboarding state
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [storeType, setStoreType] = useState<StoreType>(initialStoreType);
   const [ownerName, setOwnerName] = useState(user.fullName);
   const [restName, setRestName] = useState('');
   const [restNameBn, setRestNameBn] = useState('');
-  const [cuisine, setCuisine] = useState('Bangladeshi');
+  const [cuisine, setCuisine] = useState(initialStoreType === 'shop' ? 'Supermarket' : 'Bangladeshi');
   const [area, setArea] = useState(BANGLADESH_AREAS[0].name);
   const [address, setAddress] = useState('');
   const [coords, setCoords] = useState({
@@ -377,6 +386,11 @@ export function VendorDashboard({
   const [editLogoUrl, setEditLogoUrl] = useState('');
   const [editCoverUrl, setEditCoverUrl] = useState('');
   const [editDiscountPct, setEditDiscountPct] = useState('0');
+  const [editSourceWebsiteUrl, setEditSourceWebsiteUrl] = useState('');
+  const [editPricingMode, setEditPricingMode] = useState<'commission_deduct' | 'affiliate_markup'>(
+    'commission_deduct'
+  );
+  const [syncingWebsiteMenu, setSyncingWebsiteMenu] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Store offers & restaurant-scoped promo coupons state
@@ -451,6 +465,19 @@ export function VendorDashboard({
     if (!isAllStoresView && restaurant) return restaurant;
     return allRestaurants.find((r) => r.id === targetStoreId) || restaurant;
   }, [isAllStoresView, restaurant, allRestaurants, targetStoreId]);
+  const isShopOnboarding = storeType === 'shop';
+  const activeStoreType: StoreType = normalizeStoreType(
+    activeStoreForActions?.storeType ?? restaurant?.storeType
+  );
+  const isShopWorkspace = activeStoreType === 'shop';
+
+  useEffect(() => {
+    if (isShopWorkspace && newCategory === 'Main Course') {
+      setNewCategory('Daily Essentials');
+    } else if (!isShopWorkspace && newCategory === 'Daily Essentials') {
+      setNewCategory('Main Course');
+    }
+  }, [isShopWorkspace]);
 
   const showNotice = useCallback((text: string, ok = true) => {
     setFeedback({ ok, text });
@@ -578,6 +605,12 @@ export function VendorDashboard({
             setEditLogoUrl(res.restaurant.logoUrl || '');
             setEditCoverUrl(res.restaurant.coverUrl || '');
             setEditDiscountPct(String(res.restaurant.discountPct ?? 0));
+            setEditSourceWebsiteUrl(res.restaurant.sourceWebsiteUrl || '');
+            setEditPricingMode(
+              res.restaurant.pricingMode === 'affiliate_markup'
+                ? 'affiliate_markup'
+                : 'commission_deduct'
+            );
 
             const [keyMetaRes, ridersRes, msgRes] = await Promise.allSettled([
               apiFetch<{
@@ -800,6 +833,7 @@ export function VendorDashboard({
           ownerName,
           name: restName,
           nameBn: restNameBn || restName,
+          storeType,
           cuisine,
           area,
           address,
@@ -807,7 +841,11 @@ export function VendorDashboard({
           lng: coords.lng,
           phone,
           email,
-          description: description || `${restName} — Authentic kitchen in ${area}, Bangladesh.`,
+          description:
+            description ||
+            (isShopOnboarding
+              ? `${restName} — Verified neighborhood shop in ${area}, Bangladesh.`
+              : `${restName} — Authentic kitchen in ${area}, Bangladesh.`),
           tradeLicense,
           nidNumber,
           payoutMethod,
@@ -827,11 +865,20 @@ export function VendorDashboard({
       await onRefreshUser();
       if (onMenuMutated) await onMenuMutated();
       const isInstantLive = res.restaurant.status === 'approved';
+      const registeredAsShop = normalizeStoreType(res.restaurant.storeType) === 'shop';
       showNotice(
         isInstantLive
-          ? lang === 'bn'
+          ? registeredAsShop
+            ? lang === 'bn'
+              ? 'আপনার নিজস্ব শপ সরাসরি লাইভ হয়েছে! এখন শপের পণ্য আপলোড করতে পারেন।'
+              : 'Your shop is live immediately! You can now publish products and accept orders.'
+            : lang === 'bn'
             ? 'আপনার নিজস্ব রেস্টুরেন্ট সরাসরি লাইভ হয়েছে! এখন আপনার মেনুতে পণ্য আপলোড করতে পারেন।'
             : 'Your store is live immediately! You can now upload products and manage orders.'
+          : registeredAsShop
+          ? lang === 'bn'
+            ? 'আপনার শপের আবেদন জমা হয়েছে। সুপার অ্যাডমিন অনুমোদনের পর শপ ট্যাবে দৃশ্যমান হবে।'
+            : 'Shop application submitted! Your shop will appear in Shops once Super Admin approves.'
           : lang === 'bn'
           ? 'আপনার রেস্টুরেন্ট আবেদন জমা হয়েছে। সুপার অ্যাডমিন অনুমোদনের পর এটি মার্কেটপ্লেসে দৃশ্যমান হবে।'
           : 'Application submitted! Your restaurant is pending Super Admin approval.',
@@ -1528,6 +1575,8 @@ export function VendorDashboard({
           logoUrl: editLogoUrl.trim(),
           coverUrl: editCoverUrl.trim(),
           discountPct: Math.max(0, Math.min(90, Math.round(Number(editDiscountPct) || 0))),
+          sourceWebsiteUrl: editSourceWebsiteUrl.trim(),
+          pricingMode: editPricingMode,
         }),
       });
       showNotice(
@@ -1540,6 +1589,39 @@ export function VendorDashboard({
       showNotice(err instanceof Error ? err.message : 'Failed to save store settings', false);
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleSyncVendorWebsiteMenu = async () => {
+    const targetRest = activeStoreForActions;
+    if (!targetRest) return;
+    setSyncingWebsiteMenu(true);
+    try {
+      const res = await apiFetch<{
+        insertedCount: number;
+        updatedCount: number;
+        sourceKind: string;
+      }>('/api/vendor/menu/sync-website', {
+        method: 'POST',
+        body: JSON.stringify({
+          restaurantId: targetRest.id,
+          sourceWebsiteUrl: editSourceWebsiteUrl.trim() || undefined,
+          pricingMode: editPricingMode,
+          useFallbackPreset: true,
+        }),
+      });
+      showNotice(
+        lang === 'bn'
+          ? `ওয়েবসাইট থেকে মেনু সিঙ্ক সম্পন্ন: ${res.insertedCount}টি নতুন, ${res.updatedCount}টি আপডেট হয়েছে।`
+          : `Synced website menu (${res.sourceKind}): ${res.insertedCount} added, ${res.updatedCount} updated.`,
+        true
+      );
+      await loadWorkspace(selectedRestaurantId);
+      await onMenuMutated?.();
+    } catch (err: unknown) {
+      showNotice(err instanceof Error ? err.message : 'Website menu sync failed', false);
+    } finally {
+      setSyncingWebsiteMenu(false);
     }
   };
 
@@ -2551,6 +2633,11 @@ export function VendorDashboard({
                   >
                     {restaurant.status}
                   </span>
+                  {normalizeStoreType(restaurant.storeType) === 'shop' && (
+                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#FFF0F6] text-[#E21B70]">
+                      {lang === 'bn' ? 'শপ' : 'Shop'}
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] text-neutral-500">
                   {restaurant.area} · {restaurant.cuisine} · Commission {restaurant.commissionRate}%
@@ -2599,9 +2686,17 @@ export function VendorDashboard({
               {busyActions['toggle-open'] && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>
                 {restaurant.isOpen
-                  ? lang === 'bn'
+                  ? isShopWorkspace
+                    ? lang === 'bn'
+                      ? 'শপ খোলা'
+                      : 'Shop Open'
+                    : lang === 'bn'
                     ? 'কিচেন খোলা'
                     : 'Kitchen Open'
+                  : isShopWorkspace
+                  ? lang === 'bn'
+                    ? 'শপ বন্ধ'
+                    : 'Shop Paused'
                   : lang === 'bn'
                   ? 'কিচেন বন্ধ'
                   : 'Kitchen Paused'}
@@ -2719,23 +2814,46 @@ export function VendorDashboard({
         <div className="bg-white rounded-2xl border border-neutral-200 p-6 max-w-3xl mx-auto space-y-6">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-[#E21B70]">
-              {lang === 'bn' ? 'রেস্টুরেন্ট পার্টনার অনবোর্ডিং' : 'Multi-Vendor Onboarding'}
+              {isShopOnboarding
+                ? lang === 'bn'
+                  ? 'দোকান / শপ পার্টনার অনবোর্ডিং'
+                  : 'Shop / Dokan Partner Onboarding'
+                : lang === 'bn'
+                ? 'রেস্টুরেন্ট ও শপ পার্টনার অনবোর্ডিং'
+                : 'Multi-Vendor Onboarding'}
             </p>
             <h2 className="text-2xl font-bold text-[#2E3138] mt-1">
-              {lang === 'bn'
+              {isShopOnboarding
+                ? lang === 'bn'
+                  ? 'Foodron BD-তে আপনার শপ / দোকান যুক্ত করুন'
+                  : 'Launch Your Shop on Foodron BD'
+                : lang === 'bn'
                 ? 'Foodron BD-তে আপনার রেস্টুরেন্ট যুক্ত করুন'
                 : 'Launch Your Restaurant on Foodron BD'}
             </h2>
             <p className="text-xs text-neutral-500 mt-1">
-              {lang === 'bn'
+              {isShopOnboarding
+                ? lang === 'bn'
+                  ? 'একই নিয়মে ট্রেড লাইসেন্স ও এনআইডি তথ্য দিয়ে সুপারমার্কেট, কাঁচাবাজার বা ফার্মেসি শপ খুলুন।'
+                  : 'Register your Supermarket, Kacha Bazar, Fruit Store, or Pharmacy under the same partner rules.'
+                : lang === 'bn'
                 ? 'ট্রেড লাইসেন্স ও এনআইডি তথ্য দিয়ে আবেদন করুন। অনুমোদনের পর সরাসরি অর্ডার নিন।'
-                : 'Complete business verification, kitchen coordinates, and payout setup.'}
+                : 'Complete business verification, store coordinates, and payout setup.'}
             </p>
           </div>
 
           <div className="grid grid-cols-3 gap-2 text-xs font-semibold">
             {[
-              { id: 1 as const, label: lang === 'bn' ? '১. রেস্টুরেন্ট তথ্য' : '1. Business Profile' },
+              {
+                id: 1 as const,
+                label: isShopOnboarding
+                  ? lang === 'bn'
+                    ? '১. শপ তথ্য'
+                    : '1. Shop Profile'
+                  : lang === 'bn'
+                  ? '১. রেস্টুরেন্ট তথ্য'
+                  : '1. Business Profile',
+              },
               {
                 id: 2 as const,
                 label: lang === 'bn' ? '২. ঠিকানা ও ম্যাপ পিন' : '2. Location & Delivery',
@@ -2760,6 +2878,67 @@ export function VendorDashboard({
           <form onSubmit={handleRegisterRestaurant} className="space-y-4">
             {step === 1 && (
               <div className="space-y-3">
+                {/* Store Type Selection (Restaurant vs Shop/Dokandar) */}
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                    {lang === 'bn' ? 'স্টোরের ধরন নির্বাচন করুন' : 'Partner Business Type'}
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      data-testid="onboarding-store-type-restaurant"
+                      aria-pressed={storeType === 'restaurant'}
+                      onClick={() => {
+                        setStoreType('restaurant');
+                        if ((SHOP_CUISINE_PRESETS as readonly string[]).includes(cuisine)) {
+                          setCuisine('Bangladeshi');
+                        }
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-colors ${
+                        storeType === 'restaurant'
+                          ? 'border-[#E21B70] bg-[#FFF0F6] text-[#2E3138]'
+                          : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300'
+                      }`}
+                    >
+                      <p className="text-xs font-extrabold flex items-center gap-1.5">
+                        <Utensils className="w-3.5 h-3.5 text-[#E21B70]" />
+                        <span>{lang === 'bn' ? 'রেস্টুরেন্ট / কিচেন' : 'Restaurant / Kitchen'}</span>
+                      </p>
+                      <p className="text-[11px] text-neutral-500 mt-0.5">
+                        {lang === 'bn'
+                          ? 'বিরিয়ানি, ফাস্ট ফুড, ক্যাফে ও খাবার ডেলিভারি'
+                          : 'Cooked meals, biriyani, cafes & takeaways'}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="onboarding-store-type-shop"
+                      aria-pressed={storeType === 'shop'}
+                      onClick={() => {
+                        setStoreType('shop');
+                        if ((CUISINE_PRESET_OPTIONS as readonly string[]).includes(cuisine)) {
+                          setCuisine('Supermarket');
+                        }
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-colors ${
+                        storeType === 'shop'
+                          ? 'border-[#E21B70] bg-[#FFF0F6] text-[#2E3138]'
+                          : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300'
+                      }`}
+                    >
+                      <p className="text-xs font-extrabold flex items-center gap-1.5">
+                        <Store className="w-3.5 h-3.5 text-[#E21B70]" />
+                        <span>{lang === 'bn' ? 'শপ / দোকান / কাঁচাবাজার' : 'Shop / Grocery / Kacha Bazar'}</span>
+                      </p>
+                      <p className="text-[11px] text-neutral-500 mt-0.5">
+                        {lang === 'bn'
+                          ? 'সুপারমার্কেট, কাঁচাবাজার, ফল, মাছ-মাংস ও ফার্মেসি'
+                          : 'Supermarket, Kacha Bazar, fruits, meat & pharmacy'}
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
@@ -2774,24 +2953,43 @@ export function VendorDashboard({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                      {lang === 'bn' ? 'কুইজিন ধরন' : 'Primary Cuisine'}
+                      {isShopOnboarding
+                        ? lang === 'bn'
+                          ? 'শপ ক্যাটাগরি'
+                          : 'Shop Category'
+                        : lang === 'bn'
+                        ? 'কুইজিন ধরন'
+                        : 'Primary Cuisine'}
                     </label>
                     <SelectWithCustom
                       required
                       lang={lang}
                       value={cuisine}
                       onChange={setCuisine}
-                      storageKey="cuisines"
-                      ariaLabel="Primary Cuisine"
+                      storageKey={isShopOnboarding ? 'shop_categories' : 'cuisines'}
+                      ariaLabel={isShopOnboarding ? 'Shop Category' : 'Primary Cuisine'}
                       placeholder={
-                        lang === 'bn'
+                        isShopOnboarding
+                          ? lang === 'bn'
+                            ? 'শপের ধরন লিখুন (যেমন: সুপারশপ, কাঁচাবাজার)'
+                            : 'Custom shop category (e.g. Supermarket, Kacha Bazar)'
+                          : lang === 'bn'
                           ? 'কাস্টম কুইজিন লিখুন (যেমন: সি-ফুড, মেজবানি)'
                           : 'Custom cuisine (e.g. Seafood, Mezbani, Thai)'
                       }
                       customOptionLabel={
-                        lang === 'bn' ? '+ কাস্টম কুইজিন যোগ...' : '+ Add Custom Cuisine...'
+                        isShopOnboarding
+                          ? lang === 'bn'
+                            ? '+ কাস্টম শপ ক্যাটাগরি...'
+                            : '+ Add Custom Category...'
+                          : lang === 'bn'
+                          ? '+ কাস্টম কুইজিন যোগ...'
+                          : '+ Add Custom Cuisine...'
                       }
-                      presets={CUISINE_PRESET_OPTIONS.map((c) => ({ value: c, label: c }))}
+                      presets={(isShopOnboarding
+                        ? SHOP_CUISINE_PRESETS
+                        : CUISINE_PRESET_OPTIONS
+                      ).map((c) => ({ value: c, label: c }))}
                     />
                   </div>
                 </div>
@@ -2799,25 +2997,33 @@ export function VendorDashboard({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                      Restaurant Name (English)
+                      {isShopOnboarding ? 'Shop Name (English)' : 'Restaurant Name (English)'}
                     </label>
                     <input
                       required
                       value={restName}
                       onChange={(e) => setRestName(e.target.value)}
-                      placeholder="e.g. Dhaka Heritage Kitchen"
+                      placeholder={
+                        isShopOnboarding
+                          ? 'e.g. Mohakhali Kacha Bazar Fresh'
+                          : 'e.g. Dhaka Heritage Kitchen'
+                      }
                       className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                      রেস্টুরেন্টের নাম (বাংলা)
+                      {isShopOnboarding ? 'শপ / দোকানের নাম (বাংলা)' : 'রেস্টুরেন্টের নাম (বাংলা)'}
                     </label>
                     <input
                       required
                       value={restNameBn}
                       onChange={(e) => setRestNameBn(e.target.value)}
-                      placeholder="যেমন: ঢাকা হেরিটেজ কিচেন"
+                      placeholder={
+                        isShopOnboarding
+                          ? 'যেমন: মহাখালী কাঁচাবাজার ফ্রেশ'
+                          : 'যেমন: ঢাকা হেরিটেজ কিচেন'
+                      }
                       className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                     />
                   </div>
@@ -2825,13 +3031,23 @@ export function VendorDashboard({
 
                 <div>
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                    {lang === 'bn' ? 'রেস্টুরেন্ট বিবরণ' : 'Short Description'}
+                    {isShopOnboarding
+                      ? lang === 'bn'
+                        ? 'শপ বিবরণ'
+                        : 'Shop Description'
+                      : lang === 'bn'
+                      ? 'রেস্টুরেন্ট বিবরণ'
+                      : 'Short Description'}
                   </label>
                   <textarea
                     rows={2}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Authentic charcoal kababs, biriyani & Bengali platters"
+                    placeholder={
+                      isShopOnboarding
+                        ? 'Fresh vegetables, daily groceries, fruits & essentials delivered fast'
+                        : 'Authentic charcoal kababs, biriyani & Bengali platters'
+                    }
                     className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                   />
                 </div>
@@ -2839,7 +3055,13 @@ export function VendorDashboard({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                      {lang === 'bn' ? 'রেস্টুরেন্ট লোগো (ঐচ্ছিক)' : 'Restaurant Logo (Optional)'}
+                      {isShopOnboarding
+                        ? lang === 'bn'
+                          ? 'শপ লোগো (ঐচ্ছিক)'
+                          : 'Shop Logo (Optional)'
+                        : lang === 'bn'
+                        ? 'রেস্টুরেন্ট লোগো (ঐচ্ছিক)'
+                        : 'Restaurant Logo (Optional)'}
                     </label>
                     <div className="flex items-center gap-2">
                       {regLogoUrl && (
@@ -2964,7 +3186,13 @@ export function VendorDashboard({
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                      {lang === 'bn' ? 'বিস্তারিত কিচেন ঠিকানা' : 'Full Kitchen Address'}
+                      {isShopOnboarding
+                        ? lang === 'bn'
+                          ? 'বিস্তারিত শপ / দোকানের ঠিকানা'
+                          : 'Full Shop Address'
+                        : lang === 'bn'
+                        ? 'বিস্তারিত কিচেন ঠিকানা'
+                        : 'Full Kitchen Address'}
                     </label>
                     <input
                       required
@@ -3598,7 +3826,10 @@ export function VendorDashboard({
                   ) : (
                     <div className="space-y-3">
                       {filteredOrders.map((ord) => {
+                        const isPostDeliveryBkash =
+                          ord.paymentSplitMode === 'pay_after_delivery_bkash';
                         const isPrepaidLocked =
+                          !isPostDeliveryBkash &&
                           ord.paymentMethod !== 'cod' &&
                           ord.paymentStatus !== 'paid' &&
                           ord.status !== 'cancelled';
@@ -3611,15 +3842,18 @@ export function VendorDashboard({
                             ? 0
                             : Math.max(0, ord.totalAmount - ord.deliveryFee);
                         const cashToRiderAmount =
-                          ord.paymentSplitMode === 'full_online'
+                          ord.paymentSplitMode === 'full_online' || isPostDeliveryBkash
                             ? 0
                             : typeof ord.cashDueToRider === 'number'
                             ? ord.cashDueToRider
                             : ord.paymentMethod === 'cod'
                             ? ord.totalAmount
                             : ord.deliveryFee;
+                        const isSelfDelivery = ord.deliveryMode === 'restaurant';
                         const canDispatch =
-                          ord.status !== 'delivered' && ord.status !== 'cancelled';
+                          !isSelfDelivery &&
+                          ord.status !== 'delivered' &&
+                          ord.status !== 'cancelled';
                         const selectedRiderUid =
                           riderSelectionByOrder[ord.id] ?? ord.riderUid ?? '';
                         return (
@@ -3667,6 +3901,15 @@ export function VendorDashboard({
                                         {lang === 'bn'
                                           ? `প্রিপেইড পেমেন্ট বাকি (${formatBdt(onlineFoodAmount, lang)}) — প্রসেসিং লকড`
                                           : `Prepaid Pending (${formatBdt(onlineFoodAmount, lang)}) — Locked`}
+                                      </span>
+                                    </span>
+                                  )}
+                                  {isPostDeliveryBkash && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-800 font-semibold">
+                                      <span>
+                                        {lang === 'bn'
+                                          ? 'নিজস্ব ডেলিভারি · ডেলিভারির পর কাস্টমার বিকাশ করবে'
+                                          : 'Self-Delivery · bKash Payment After Delivery'}
                                       </span>
                                     </span>
                                   )}
@@ -3756,6 +3999,29 @@ export function VendorDashboard({
                                     <span>{lang === 'bn' ? 'রান্না শুরু করুন' : 'Start Preparing'}</span>
                                   </button>
                                 )}
+                                {isSelfDelivery &&
+                                  (ord.status === 'accepted' ||
+                                    ord.status === 'preparing' ||
+                                    ord.status === 'ready') && (
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        isPrepaidLocked ||
+                                        Boolean(busyActions[`order-${ord.id}-on_the_way`])
+                                      }
+                                      onClick={() => handleOrderStatus(ord.id, 'on_the_way')}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50"
+                                    >
+                                      {busyActions[`order-${ord.id}-on_the_way`] && (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      )}
+                                      <span>
+                                        {lang === 'bn'
+                                          ? 'নিজস্ব রাইডারে ডেলিভারিতে বের হয়েছে'
+                                          : 'Out for Self-Delivery'}
+                                      </span>
+                                    </button>
+                                  )}
                                 {ord.status === 'preparing' && (
                                   <button
                                     type="button"
@@ -3772,7 +4038,8 @@ export function VendorDashboard({
                                 {(ord.status === 'ready' ||
                                   ord.status === 'rider_assigned' ||
                                   ord.status === 'picked_up' ||
-                                  ord.status === 'on_the_way') && (
+                                  ord.status === 'on_the_way' ||
+                                  (isSelfDelivery && ord.status === 'accepted')) && (
                                   <button
                                     type="button"
                                     disabled={isPrepaidLocked || Boolean(busyActions[`order-${ord.id}-delivered`])}
@@ -3782,7 +4049,15 @@ export function VendorDashboard({
                                     {busyActions[`order-${ord.id}-delivered`] && (
                                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                     )}
-                                    <span>{lang === 'bn' ? 'ডেলিভারি সম্পন্ন' : 'Mark Delivered'}</span>
+                                    <span>
+                                      {isPostDeliveryBkash
+                                        ? lang === 'bn'
+                                          ? 'ডেলিভারি সম্পন্ন (বিকাশ চালু করুন)'
+                                          : 'Mark Delivered (Enable bKash)'
+                                        : lang === 'bn'
+                                        ? 'ডেলিভারি সম্পন্ন'
+                                        : 'Mark Delivered'}
+                                    </span>
                                   </button>
                                 )}
 
@@ -3992,6 +4267,10 @@ export function VendorDashboard({
                             ? lang === 'bn'
                               ? 'ফর্ম বন্ধ করুন'
                               : 'Hide Form'
+                            : isShopWorkspace
+                            ? lang === 'bn'
+                              ? 'নতুন শপ পণ্য যোগ করুন'
+                              : 'Add Shop Product'
                             : lang === 'bn'
                             ? 'নতুন খাবার যোগ করুন'
                             : 'Add Menu Item'}
@@ -4010,7 +4289,13 @@ export function VendorDashboard({
                         <h2 className="font-bold text-sm text-[#2E3138] flex items-center gap-1.5">
                           <Plus className="w-4 h-4 text-[#E21B70]" />
                           <span>
-                            {lang === 'bn' ? 'নতুন খাবার যোগ করুন' : 'Publish New Menu Item'}
+                            {isShopWorkspace
+                              ? lang === 'bn'
+                                ? 'নতুন শপ পণ্য যোগ করুন'
+                                : 'Publish New Shop Product'
+                              : lang === 'bn'
+                              ? 'নতুন খাবার যোগ করুন'
+                              : 'Publish New Menu Item'}
                             {activeStoreForActions ? ` · ${activeStoreForActions.name}` : ''}
                           </span>
                         </h2>
@@ -4078,13 +4363,16 @@ export function VendorDashboard({
                             lang={lang}
                             value={newCategory}
                             onChange={setNewCategory}
-                            storageKey="food_categories"
-                            ariaLabel="Dish category"
+                            storageKey={isShopWorkspace ? 'shop_product_categories' : 'food_categories'}
+                            ariaLabel="Product category"
                             placeholder="Custom category..."
                             customOptionLabel={
                               lang === 'bn' ? '+ কাস্টম ক্যাটাগরি যোগ...' : '+ Add Custom Category...'
                             }
-                            presets={FOOD_CATEGORY_PRESET_OPTIONS.map((cat) => ({
+                            presets={(isShopWorkspace
+                              ? SHOP_PRODUCT_CATEGORIES
+                              : FOOD_CATEGORY_PRESET_OPTIONS
+                            ).map((cat) => ({
                               value: cat,
                               label: cat,
                             }))}
@@ -4092,25 +4380,33 @@ export function VendorDashboard({
                         </div>
                         <div>
                           <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                            Dish Name (English)
+                            {isShopWorkspace ? 'Product Name (English)' : 'Dish Name (English)'}
                           </label>
                           <input
                             required
                             value={newName}
                             onChange={(e) => setNewName(e.target.value)}
-                            placeholder="e.g. Chicken Dum Biriyani"
+                            placeholder={
+                              isShopWorkspace
+                                ? 'e.g. Fresh Drinking Water 6 x 2L'
+                                : 'e.g. Chicken Dum Biriyani'
+                            }
                             className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                           />
                         </div>
                         <div>
                           <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                            খাবারের নাম (বাংলা)
+                            {isShopWorkspace ? 'পণ্যের নাম (বাংলা)' : 'খাবারের নাম (বাংলা)'}
                           </label>
                           <input
                             required
                             value={newNameBn}
                             onChange={(e) => setNewNameBn(e.target.value)}
-                            placeholder="যেমন: চিকেন দম বিরিয়ানি"
+                            placeholder={
+                              isShopWorkspace
+                                ? 'যেমন: ফ্রেশ ড্রিংকিং ওয়াটার (৬ x ২ লিটার)'
+                                : 'যেমন: চিকেন দম বিরিয়ানি'
+                            }
                             className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                           />
                         </div>
@@ -7097,8 +7393,53 @@ export function VendorDashboard({
                       >
                         <option value="platform">Foodron Own Rider</option>
                         <option value="third_party">Pathao Courier</option>
-                        <option value="restaurant">Restaurant Own Fleet</option>
+                        <option value="restaurant">Restaurant Own Fleet (Self-Delivery)</option>
                       </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                        {lang === 'bn' ? 'প্রাইসিং মোড' : 'Affiliate Pricing Mode'}
+                      </label>
+                      <select
+                        value={editPricingMode}
+                        onChange={(e) =>
+                          setEditPricingMode(
+                            e.target.value as 'commission_deduct' | 'affiliate_markup'
+                          )
+                        }
+                        className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                      >
+                        <option value="affiliate_markup">Affiliate Markup (Base + Comm%)</option>
+                        <option value="commission_deduct">Standard Commission Deduct</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                        {lang === 'bn' ? 'রেস্টুরেন্ট ওয়েবসাইট মেনু URL' : 'Partner Menu Website URL'}
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="url"
+                          value={editSourceWebsiteUrl}
+                          onChange={(e) => setEditSourceWebsiteUrl(e.target.value)}
+                          placeholder="https://kacchibhai.com/menu"
+                          className="flex-1 min-w-0 px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                        />
+                        <button
+                          type="button"
+                          disabled={syncingWebsiteMenu}
+                          onClick={handleSyncVendorWebsiteMenu}
+                          className="px-3 py-2 rounded-lg bg-[#2E3138] hover:bg-black text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+                        >
+                          {syncingWebsiteMenu
+                            ? lang === 'bn'
+                              ? 'সিঙ্ক...'
+                              : 'Sync...'
+                            : lang === 'bn'
+                            ? 'মেনু সিঙ্ক'
+                            : 'Sync Menu'}
+                        </button>
+                      </div>
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-neutral-700 mb-1">
@@ -7322,12 +7663,15 @@ export function VendorDashboard({
                       lang={lang}
                       value={editingItem.category}
                       onChange={(val) => setEditingItem({ ...editingItem, category: val })}
-                      storageKey="food_categories"
-                      ariaLabel="Edit dish category"
+                      storageKey={isShopWorkspace ? 'shop_product_categories' : 'food_categories'}
+                      ariaLabel="Edit product category"
                       customOptionLabel={
                         lang === 'bn' ? '+ কাস্টম ক্যাটাগরি যোগ...' : '+ Add Custom Category...'
                       }
-                      presets={FOOD_CATEGORY_PRESET_OPTIONS.map((cat) => ({
+                      presets={(isShopWorkspace
+                        ? [...SHOP_PRODUCT_CATEGORIES, ...FOOD_CATEGORY_PRESET_OPTIONS]
+                        : FOOD_CATEGORY_PRESET_OPTIONS
+                      ).map((cat) => ({
                         value: cat,
                         label: cat,
                       }))}
@@ -7648,11 +7992,23 @@ export function VendorDashboard({
                         : 'Multi-Branch Expansion'}
                     </p>
                     <h3 className="font-bold text-lg text-[#2E3138]">
-                      {lang === 'bn' ? 'নতুন শাখা যোগ করুন' : 'Add New Restaurant Branch'}
+                      {isShopWorkspace
+                        ? lang === 'bn'
+                          ? 'নতুন শপ শাখা যোগ করুন'
+                          : 'Add New Shop Branch'
+                        : lang === 'bn'
+                        ? 'নতুন শাখা যোগ করুন'
+                        : 'Add New Restaurant Branch'}
                     </h3>
                     {(primaryOwnedRestaurant || restaurant) && (
                       <p className="text-xs text-neutral-500 mt-0.5">
-                        {lang === 'bn' ? 'মূল রেস্টুরেন্ট:' : 'Primary Restaurant:'}{' '}
+                        {isShopWorkspace
+                          ? lang === 'bn'
+                            ? 'মূল শপ:'
+                            : 'Primary Shop:'
+                          : lang === 'bn'
+                          ? 'মূল রেস্টুরেন্ট:'
+                          : 'Primary Restaurant:'}{' '}
                         <span className="font-bold text-[#2E3138]">
                           {(primaryOwnedRestaurant || restaurant)!.name}
                         </span>
@@ -7850,7 +8206,11 @@ export function VendorDashboard({
                     className="w-4 h-4 accent-[#E21B70] rounded"
                   />
                   <span className="font-semibold text-[#2E3138]">
-                    {lang === 'bn'
+                    {isShopWorkspace
+                      ? lang === 'bn'
+                        ? 'মূল শপের বর্তমান পণ্যগুলো এই শাখায় কপি করুন'
+                        : 'Copy existing products from main shop to this branch'
+                      : lang === 'bn'
                       ? 'মূল রেস্টুরেন্টের বর্তমান মেনু আইটেমগুলো এই শাখায় কপি করুন'
                       : 'Copy existing menu items from main restaurant to this branch'}
                   </span>

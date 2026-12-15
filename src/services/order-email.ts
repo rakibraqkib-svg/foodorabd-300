@@ -8,6 +8,7 @@ import { foodItems, localCredentials, orderEmailLogs, users } from '../db/schema
 import {
   buildMerchantOrderAlertEmailPayload,
   buildOrderTrackingEmailPayload,
+  buildRiderOrderAssignmentEmailPayload,
   collectMerchantOrderAlertRecipients,
   DEFAULT_ORDER_EMAIL_IMAGE_PATH,
   extractEmailInlineCidPlan,
@@ -15,6 +16,10 @@ import {
   PRIMARY_SUPER_ADMIN_EMAIL,
   type ExtractedEmailCidImage,
 } from '../lib/marketplace-logic.ts';
+import {
+  buildAffiliateMerchantOrderTemplate,
+  type AffiliateOrderActionKind,
+} from '../lib/affiliate-restaurant-logic.ts';
 
 const EMAIL_CONFIG_KEY = '__email_transport_config__';
 const EMAIL_CONFIG_UID = 'sys-email-transport-config';
@@ -105,6 +110,76 @@ function decryptSecret(encoded?: string): string {
     return plain.toString('utf8');
   } catch {
     return '';
+  }
+}
+
+function resolveAffiliateActionHmacSecret(): string {
+  return (
+    process.env.ORDER_EMAIL_ACTION_SECRET ||
+    process.env.SANDBOX_SESSION_SECRET ||
+    deriveEncryptionKey().toString('hex')
+  );
+}
+
+export function createAffiliateOrderActionToken(
+  orderId: number,
+  action: AffiliateOrderActionKind,
+  ttlHours = 72
+): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      orderId,
+      action,
+      exp: Date.now() + Math.max(1, ttlHours) * 60 * 60 * 1000,
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', resolveAffiliateActionHmacSecret())
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyAffiliateOrderActionToken(tokenRaw: string): {
+  orderId: number;
+  action: AffiliateOrderActionKind;
+  exp: number;
+} | null {
+  const token = String(tokenRaw || '').trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sig] = parts;
+  if (!payloadB64 || !sig) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', resolveAffiliateActionHmacSecret())
+    .update(payloadB64)
+    .digest('base64url');
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      orderId?: unknown;
+      action?: unknown;
+      exp?: unknown;
+    };
+    const orderId = Number(parsed.orderId);
+    const exp = Number(parsed.exp);
+    const action = String(parsed.action || '');
+    if (!Number.isInteger(orderId) || orderId <= 0) return null;
+    if (!Number.isFinite(exp) || exp < Date.now()) return null;
+    if (
+      action !== 'accept' &&
+      action !== 'reject' &&
+      action !== 'on_the_way' &&
+      action !== 'delivered'
+    )
+      return null;
+    return { orderId, action, exp };
+  } catch {
+    return null;
   }
 }
 
@@ -1173,8 +1248,21 @@ export async function sendMerchantOrderAlertEmail(params: {
   ownerEmail?: string | null;
   customerName: string;
   customerPhone?: string | null;
+  customerEmail?: string | null;
   deliveryArea: string;
   deliveryAddress?: string | null;
+  specialInstructions?: string | null;
+  deliveryMode?: string | null;
+  pricingMode?: string | null;
+  paymentSplitMode?: string | null;
+  subtotal?: number | null;
+  affiliateBaseSubtotal?: number | null;
+  platformCommission?: number | null;
+  restaurantEarnings?: number | null;
+  deliveryFee?: number | null;
+  serviceFee?: number | null;
+  taxAmount?: number | null;
+  discountAmount?: number | null;
   totalAmount: number;
   paymentMethod: string;
   paymentStatus?: string | null;
@@ -1184,9 +1272,13 @@ export async function sendMerchantOrderAlertEmail(params: {
   items?: Array<{
     foodItemId?: number;
     name: string;
+    nameBn?: string;
     imageUrl?: string | null;
     quantity: number;
+    unitPrice?: number;
+    basePrice?: number;
     variation?: string;
+    addons?: Array<{ name: string; price: number }>;
     lineTotal: number;
   }>;
 }) {
@@ -1197,38 +1289,95 @@ export async function sendMerchantOrderAlertEmail(params: {
     (process.env.ORDER_ALERT_NOTIFY_EMAIL || '').trim() ||
     PRIMARY_SUPER_ADMIN_EMAIL;
 
+  const cleanRestaurantEmail = String(params.restaurantEmail || '').trim().toLowerCase();
   const recipients = collectMerchantOrderAlertRecipients({
     restaurantEmail: params.restaurantEmail,
     ownerEmail: params.ownerEmail,
     adminNotifyEmail: configuredNotify,
-    fallbackAdminEmails: [PRIMARY_SUPER_ADMIN_EMAIL, 'raqkibrony@gmail.com'],
+    fallbackAdminEmails: [PRIMARY_SUPER_ADMIN_EMAIL],
   });
   if (recipients.length === 0) return [];
 
   const enrichedItems = await enrichOrderEmailItemsWithImages(params.items);
 
-  const payload = buildMerchantOrderAlertEmailPayload({
-    origin: params.origin,
+  const cleanOrigin = params.origin.replace(/\/+$/, '');
+  const trackingUrl = `${cleanOrigin}/?order=${params.orderId}${
+    params.trackingToken ? `&token=${encodeURIComponent(params.trackingToken)}` : ''
+  }`;
+
+  const acceptUrl = `${cleanOrigin}/api/affiliate/order-action?token=${encodeURIComponent(
+    createAffiliateOrderActionToken(params.orderId, 'accept')
+  )}`;
+  const rejectUrl = `${cleanOrigin}/api/affiliate/order-action?token=${encodeURIComponent(
+    createAffiliateOrderActionToken(params.orderId, 'reject')
+  )}`;
+  const dispatchUrl = `${cleanOrigin}/api/affiliate/order-action?token=${encodeURIComponent(
+    createAffiliateOrderActionToken(params.orderId, 'on_the_way')
+  )}`;
+  const deliveredUrl = `${cleanOrigin}/api/affiliate/order-action?token=${encodeURIComponent(
+    createAffiliateOrderActionToken(params.orderId, 'delivered')
+  )}`;
+
+  const cleanOwnerEmail = String(params.ownerEmail || '').trim().toLowerCase();
+  const baseTplParams = {
+    origin: cleanOrigin,
     orderId: params.orderId,
     orderNumber: params.orderNumber,
-    trackingToken: params.trackingToken,
+    trackingUrl,
+    acceptOrderUrl: acceptUrl,
+    rejectOrderUrl: rejectUrl,
+    dispatchDeliveryUrl: dispatchUrl,
+    deliverOrderUrl: deliveredUrl,
     eventKind: params.eventKind,
     restaurantName: params.restaurantName,
     customerName: params.customerName,
-    customerPhone: params.customerPhone,
+    customerPhone: params.customerPhone || '',
+    customerEmail: params.customerEmail || '',
+    deliveryAddress: params.deliveryAddress || '',
     deliveryArea: params.deliveryArea,
-    deliveryAddress: params.deliveryAddress,
-    totalAmount: params.totalAmount,
+    specialInstructions: params.specialInstructions || '',
+    pricingMode: params.pricingMode,
+    deliveryMode: params.deliveryMode || 'restaurant',
     paymentMethod: params.paymentMethod,
     paymentStatus: params.paymentStatus,
+    paymentSplitMode: params.paymentSplitMode || 'pay_after_delivery_bkash',
     status: params.status,
     statusNote: params.statusNote,
-    riderName: params.riderName,
-    items: enrichedItems,
+    subtotal: Number(params.subtotal || params.totalAmount),
+    affiliateBaseSubtotal: Number(params.affiliateBaseSubtotal || 0),
+    platformCommission: Number(params.platformCommission || 0),
+    restaurantEarnings: Number(params.restaurantEarnings || 0),
+    deliveryFee: Number(params.deliveryFee || 0),
+    totalAmount: Number(params.totalAmount || 0),
+    items: (enrichedItems || []).map((item) => ({
+      name: item.name,
+      quantity: item.quantity,
+      unitPrice: Number(item.unitPrice || Math.round(item.lineTotal / Math.max(1, item.quantity))),
+      basePrice: typeof item.basePrice === 'number' ? item.basePrice : undefined,
+      lineTotal: item.lineTotal,
+      variation: item.variation,
+    })),
+  };
+
+  const restaurantTpl = buildAffiliateMerchantOrderTemplate({
+    ...baseTplParams,
+    recipientRole: 'restaurant',
+  });
+  const adminTpl = buildAffiliateMerchantOrderTemplate({
+    ...baseTplParams,
+    recipientRole: 'admin',
   });
 
   return Promise.allSettled(
     recipients.map(async (to) => {
+      const isRestaurantMailbox = Boolean(
+        (cleanRestaurantEmail && to === cleanRestaurantEmail) ||
+          (cleanOwnerEmail && to === cleanOwnerEmail)
+      );
+      const selectedTpl = isRestaurantMailbox ? restaurantTpl : adminTpl;
+      const statusEventLabel = isRestaurantMailbox
+        ? `restaurant_order_${params.eventKind}`
+        : `admin_alert_${params.eventKind}`;
       let dispatchResult: {
         ok: boolean;
         provider: 'smtp' | 'resend' | 'in_app_email_log';
@@ -1243,9 +1392,9 @@ export async function sendMerchantOrderAlertEmail(params: {
       if (status.configured) {
         dispatchResult = await sendTransactionalEmail({
           to,
-          subject: payload.subject,
-          html: payload.html,
-          text: payload.text,
+          subject: selectedTpl.subject,
+          html: selectedTpl.html,
+          text: selectedTpl.text,
         });
       }
       try {
@@ -1253,17 +1402,104 @@ export async function sendMerchantOrderAlertEmail(params: {
           orderId: params.orderId,
           orderNumber: params.orderNumber,
           recipientEmail: to,
-          subject: payload.subject,
-          trackingUrl: payload.trackingUrl,
-          statusEvent: `admin_alert_${params.eventKind}`,
+          subject: selectedTpl.subject,
+          trackingUrl,
+          statusEvent: statusEventLabel,
           deliveryProvider: dispatchResult.provider,
           providerStatus: dispatchResult.status,
-          htmlPreview: payload.html,
+          htmlPreview: selectedTpl.html,
         });
-      } catch (logErr) {
+      } catch {
         // non-blocking
       }
       return dispatchResult;
     })
   );
+}
+
+export async function sendRiderAssignmentEmail(params: {
+  origin: string;
+  orderId: number;
+  orderNumber: string;
+  trackingToken?: string | null;
+  riderName: string;
+  riderEmail?: string | null;
+  riderPhone?: string | null;
+  restaurantName: string;
+  restaurantArea?: string | null;
+  restaurantAddress?: string | null;
+  customerName: string;
+  customerPhone?: string | null;
+  deliveryArea: string;
+  deliveryAddress?: string | null;
+  paymentMethod: string;
+  paymentStatus?: string | null;
+  paymentSplitMode?: string | null;
+  totalAmount: number;
+  cashDueToRider?: number | null;
+  riderEarningAmount?: number | null;
+  etaMinutes?: number | null;
+  items?: Array<{
+    name: string;
+    quantity: number;
+    variation?: string;
+    lineTotal: number;
+  }>;
+}) {
+  const emailLower = String(params.riderEmail || '').trim().toLowerCase();
+  if (!emailLower || !emailLower.includes('@')) {
+    return null;
+  }
+
+  const payload = buildRiderOrderAssignmentEmailPayload({
+    origin: params.origin,
+    orderId: params.orderId,
+    orderNumber: params.orderNumber,
+    trackingToken: params.trackingToken,
+    riderName: params.riderName,
+    riderPhone: params.riderPhone,
+    restaurantName: params.restaurantName,
+    restaurantArea: params.restaurantArea,
+    restaurantAddress: params.restaurantAddress,
+    customerName: params.customerName,
+    customerPhone: params.customerPhone,
+    deliveryArea: params.deliveryArea,
+    deliveryAddress: params.deliveryAddress,
+    paymentMethod: params.paymentMethod,
+    paymentStatus: params.paymentStatus,
+    paymentSplitMode: params.paymentSplitMode,
+    totalAmount: params.totalAmount,
+    cashDueToRider: params.cashDueToRider,
+    riderEarningAmount: params.riderEarningAmount,
+    etaMinutes: params.etaMinutes,
+    items: params.items,
+  });
+
+  const dispatchResult = await sendTransactionalEmail({
+    to: emailLower,
+    subject: payload.subject,
+    html: payload.html,
+    text: payload.text,
+  });
+
+  try {
+    const inserted = await db
+      .insert(orderEmailLogs)
+      .values({
+        orderId: params.orderId,
+        orderNumber: params.orderNumber,
+        recipientEmail: emailLower,
+        subject: payload.subject,
+        trackingUrl: payload.trackingUrl,
+        statusEvent: 'rider_dispatch',
+        deliveryProvider: dispatchResult.provider,
+        providerStatus: dispatchResult.status,
+        htmlPreview: payload.html,
+      })
+      .returning();
+    return inserted[0] ?? null;
+  } catch (err) {
+    console.warn('Rider email log insert skipped:', err);
+    return null;
+  }
 }

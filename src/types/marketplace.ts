@@ -17,6 +17,7 @@ export interface Restaurant {
   name: string;
   nameBn: string;
   slug: string;
+  storeType?: 'restaurant' | 'shop' | string;
   description: string;
   cuisine: string;
   area: string;
@@ -48,7 +49,30 @@ export interface Restaurant {
   subscriptionPlan: 'free' | 'basic' | 'premium' | 'enterprise';
   deliveryMode: DeliveryMode;
   openingHours: string;
+  openingTime?: string;
+  closingTime?: string;
+  orderingEnabled?: boolean;
+  availabilityOverride?: 'auto' | 'open_now' | 'closed' | 'temporarily_unavailable' | 'ordering_paused' | string;
+  menuVerifiedAt?: string | null;
+  sourceWebsiteUrl?: string | null;
+  pricingMode?: 'commission_deduct' | 'affiliate_markup' | string;
+  lastSyncedAt?: string | null;
 }
+
+export interface ServiceAreaRecord {
+  id?: number;
+  code: 'gulshan' | 'banani' | 'bashundhara' | string;
+  name: string;
+  nameBn: string;
+  isActive: boolean;
+  deliveryFee: number;
+  minOrder: number;
+  lat: number;
+  lng: number;
+  updatedAt?: string;
+}
+
+export type FoodronServiceAreaItem = ServiceAreaRecord;
 
 export interface FoodItem {
   id: number;
@@ -60,7 +84,11 @@ export interface FoodItem {
   description: string;
   imageUrl: string;
   price: number;
+  basePrice?: number | null;
   discountPrice: number | null;
+  sourceItemUrl?: string | null;
+  lastSyncedAt?: string | null;
+  menuVerifiedAt?: string | null;
   variationsJson: Array<{ name: string; priceDelta: number }>;
   addonsJson: Array<{ name: string; price: number }>;
   inStock: boolean;
@@ -73,6 +101,7 @@ export interface StorefrontProduct extends FoodItem {
   restaurantName: string;
   restaurantNameBn: string;
   restaurantSlug: string;
+  restaurantStoreType?: 'restaurant' | 'shop' | string;
   restaurantLogoUrl: string | null;
   restaurantCoverUrl: string;
   restaurantArea: string;
@@ -80,9 +109,17 @@ export interface StorefrontProduct extends FoodItem {
   deliveryTimeMin: number;
   deliveryFee: number;
   deliveryMode: DeliveryMode;
+  pricingMode?: 'commission_deduct' | 'affiliate_markup' | string;
+  commissionRate?: string;
+  commissionType?: string;
   minOrder: number;
   rating: string;
   isOpen: boolean;
+  orderingEnabled?: boolean;
+  availabilityOverride?: string;
+  openingTime?: string;
+  closingTime?: string;
+  openingHours?: string;
 }
 
 export interface ReviewItem {
@@ -129,6 +166,7 @@ export interface OrderSnapshotItem {
   imageUrl?: string;
   quantity: number;
   unitPrice: number;
+  basePrice?: number;
   variation?: string;
   addons: Array<{ name: string; price: number }>;
   specialInstructions?: string;
@@ -176,6 +214,7 @@ export interface OrderRecord {
   restaurantPhone?: string;
   estimatedMinutes: number;
   paymentSplitMode?: string;
+  affiliateBaseSubtotal?: number;
   onlineFoodPaidAmount?: number;
   cashDueToRider?: number;
   riderEarningAmount?: number;

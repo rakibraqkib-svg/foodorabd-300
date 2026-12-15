@@ -49,6 +49,7 @@ export const restaurants = pgTable('restaurants', {
   name: text('name').notNull(),
   nameBn: text('name_bn').notNull(),
   slug: text('slug').notNull().unique(),
+  storeType: text('store_type').notNull().default('restaurant'), // restaurant | shop
   description: text('description').notNull().default(''),
   cuisine: text('cuisine').notNull(),
   area: text('area').notNull(),
@@ -79,7 +80,15 @@ export const restaurants = pgTable('restaurants', {
   fixedCommission: integer('fixed_commission').notNull().default(0),
   subscriptionPlan: text('subscription_plan').notNull().default('free'), // free | basic | premium | enterprise
   deliveryMode: text('delivery_mode').notNull().default('platform'), // platform | restaurant | third_party
-  openingHours: text('opening_hours').notNull().default('10:00 AM - 11:30 PM'),
+  openingHours: text('opening_hours').notNull().default('11:30 AM - 11:30 PM'),
+  openingTime: text('opening_time').notNull().default('11:30'),
+  closingTime: text('closing_time').notNull().default('23:30'),
+  orderingEnabled: boolean('ordering_enabled').notNull().default(true),
+  availabilityOverride: text('availability_override').notNull().default('open_now'), // auto | open_now | closed | temporarily_unavailable | ordering_paused
+  menuVerifiedAt: timestamp('menu_verified_at').defaultNow().notNull(),
+  sourceWebsiteUrl: text('source_website_url').default(''),
+  pricingMode: text('pricing_mode').notNull().default('commission_deduct'), // commission_deduct | affiliate_markup
+  lastSyncedAt: timestamp('last_synced_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -95,7 +104,10 @@ export const foodItems = pgTable('food_items', {
   description: text('description').notNull().default(''),
   imageUrl: text('image_url').notNull(),
   price: integer('price').notNull(),
+  basePrice: integer('base_price'),
   discountPrice: integer('discount_price'),
+  sourceItemUrl: text('source_item_url').default(''),
+  lastSyncedAt: timestamp('last_synced_at'),
   variationsJson: jsonb('variations_json')
     .$type<Array<{ name: string; priceDelta: number }>>()
     .notNull()
@@ -108,6 +120,7 @@ export const foodItems = pgTable('food_items', {
   isAvailable: boolean('is_available').notNull().default(true),
   isPopular: boolean('is_popular').notNull().default(false),
   isVisibleOnStorefront: boolean('is_visible_on_storefront').notNull().default(true),
+  menuVerifiedAt: timestamp('menu_verified_at').defaultNow().notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -200,6 +213,7 @@ export const orders = pgTable('orders', {
   riderName: text('rider_name').default(''),
   estimatedMinutes: integer('estimated_minutes').notNull().default(30),
   paymentSplitMode: text('payment_split_mode').notNull().default('online_food_cash_delivery'),
+  affiliateBaseSubtotal: integer('affiliate_base_subtotal').notNull().default(0),
   onlineFoodPaidAmount: integer('online_food_paid_amount').notNull().default(0),
   cashDueToRider: integer('cash_due_to_rider').notNull().default(0),
   riderEarningAmount: integer('rider_earning_amount').notNull().default(0),
@@ -215,6 +229,7 @@ export const orders = pgTable('orders', {
         nameBn: string;
         quantity: number;
         unitPrice: number;
+        basePrice?: number;
         variation?: string;
         addons: Array<{ name: string; price: number }>;
         specialInstructions?: string;
@@ -223,6 +238,40 @@ export const orders = pgTable('orders', {
     >()
     .notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const orderItems = pgTable('order_items', {
+  id: serial('id').primaryKey(),
+  orderId: integer('order_id')
+    .references(() => orders.id, { onDelete: 'cascade' })
+    .notNull(),
+  foodItemId: integer('food_item_id').notNull(),
+  name: text('name').notNull(),
+  nameBn: text('name_bn').notNull().default(''),
+  quantity: integer('quantity').notNull(),
+  unitPrice: integer('unit_price').notNull(),
+  basePrice: integer('base_price'),
+  variation: text('variation').default(''),
+  addonsJson: jsonb('addons_json')
+    .$type<Array<{ name: string; price: number }>>()
+    .notNull()
+    .default([]),
+  specialInstructions: text('special_instructions').default(''),
+  lineTotal: integer('line_total').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const serviceAreas = pgTable('service_areas', {
+  id: serial('id').primaryKey(),
+  code: text('code').notNull().unique(), // gulshan | banani | bashundhara
+  name: text('name').notNull(), // Gulshan | Banani | Bashundhara R/A
+  nameBn: text('name_bn').notNull(),
+  isActive: boolean('is_active').notNull().default(true),
+  deliveryFee: integer('delivery_fee').notNull().default(60),
+  minOrder: integer('min_order').notNull().default(250),
+  lat: doublePrecision('lat').notNull().default(23.7925),
+  lng: doublePrecision('lng').notNull().default(90.4078),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 

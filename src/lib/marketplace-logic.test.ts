@@ -62,7 +62,10 @@ import {
   normalizeFuzzyAddressText,
   resolveMapPinAppearance,
   ORDER_EMAIL_TEMPLATE_PRESETS,
+  ROLE_EMAIL_TEMPLATE_PRESETS,
   getOrderEmailTemplatePreview,
+  buildRiderOrderAssignmentEmailPayload,
+  resolveEmailLogRecipientRole,
   expandAddressSearchQueries,
   resolveOrderEmailImageUrl,
   DEFAULT_ORDER_EMAIL_IMAGE_PATH,
@@ -711,7 +714,7 @@ test('buildOrderTrackingEmailPayload formats itemized invoice, tracking URL, esc
     items: [{ name: 'Beef Shatkora', quantity: 2, unitPrice: 360, lineTotal: 720 }],
   });
 
-  assert.equal(payload.subject, 'Foodron BD · Rider Is On The Way (FD-2026-9900 / INV-FD-2026-9900)');
+  assert.equal(payload.subject, 'Foodron BD · Out for Delivery (FD-2026-9900 / INV-FD-2026-9900)');
   assert.equal(payload.trackingUrl, 'https://foodorabd1.vercel.app/?order=99&token=sec_tok_99');
   assert.ok(payload.html.includes('INV-FD-2026-9900'));
   assert.ok(payload.html.includes('Nadia &lt;Rahman&gt;'));
@@ -724,8 +727,11 @@ test('buildOrderTrackingEmailPayload formats itemized invoice, tracking URL, esc
   assert.ok(payload.html.includes('Subtotal:'));
   assert.ok(payload.html.includes('FOODORA50'));
   assert.ok(payload.html.includes('VAT / Tax:'));
-  assert.ok(payload.html.includes('রাইডার আপনার ঠিকানায় আসছেন'));
+  assert.ok(payload.html.includes('ডেলিভারির পথে রয়েছে'));
   assert.ok(payload.html.includes('https://foodorabd1.vercel.app/?order=99&amp;token=sec_tok_99'));
+  assert.ok(payload.html.includes('TO: CUSTOMER / USER'));
+  assert.ok(payload.html.includes('Dear Nadia &lt;Rahman&gt; (Customer),'));
+  assert.ok(payload.text.startsWith('Dear Nadia <Rahman> (Customer),'));
   assert.ok(payload.text.includes('INV-FD-2026-9900'));
   assert.ok(payload.text.includes('Sylhet (Zindabazar)'));
   assert.ok(payload.text.includes('+8801811223344'));
@@ -1243,6 +1249,43 @@ test('ORDER_EMAIL_TEMPLATE_PRESETS and getOrderEmailTemplatePreview generate bil
     assert.ok(preview.trackingUrl.includes('order=99999'));
     assert.ok(preview.text.includes('Foodron BD'));
   }
+  assert.equal(ROLE_EMAIL_TEMPLATE_PRESETS.length, 9);
+  for (const preset of ROLE_EMAIL_TEMPLATE_PRESETS) {
+    const preview = getOrderEmailTemplatePreview(preset.id, 'https://foodora.bd', 'buyer@gmail.com');
+    assert.ok(preview.subject.includes('FD-BD-84210'));
+    assert.ok(preview.html.includes('Dear '));
+  }
+  assert.equal(resolveEmailLogRecipientRole('admin_alert_new_order', ''), 'admin');
+  assert.equal(resolveEmailLogRecipientRole('restaurant_order_new_order', ''), 'restaurant');
+  assert.equal(resolveEmailLogRecipientRole('rider_dispatch', ''), 'rider');
+  assert.equal(resolveEmailLogRecipientRole('confirmed', ''), 'customer');
+
+  const riderDispatch = buildRiderOrderAssignmentEmailPayload({
+    origin: 'https://foodora.bd',
+    orderId: 77,
+    orderNumber: 'FD-BD-7700',
+    trackingToken: 'tok-77',
+    riderName: 'Mehedi Hasan',
+    riderPhone: '01799-001122',
+    restaurantName: "Sultan's Dine — Gulshan",
+    restaurantArea: 'Gulshan 2',
+    customerName: 'Sadia Afrin',
+    customerPhone: '01811-223344',
+    deliveryArea: 'Banani',
+    deliveryAddress: 'Road 11, Banani',
+    paymentMethod: 'bkash',
+    paymentSplitMode: 'online_food_cash_delivery',
+    totalAmount: 545,
+    cashDueToRider: 45,
+    riderEarningAmount: 40,
+    etaMinutes: 20,
+    items: [{ name: 'Mutton Kacchi', quantity: 1, lineTotal: 500 }],
+  });
+  assert.ok(riderDispatch.subject.includes('[Rider Dispatch]'));
+  assert.ok(riderDispatch.html.includes('TO: DELIVERY RIDER'));
+  assert.ok(riderDispatch.html.includes('Dear Rider Mehedi Hasan,'));
+  assert.ok(riderDispatch.html.includes('৳45'));
+  assert.ok(riderDispatch.text.startsWith('Dear Rider Mehedi Hasan,'));
 
   const paidEmail = buildOrderTrackingEmailPayload({
     origin: 'https://foodora.bd',
@@ -2797,6 +2840,18 @@ test('evaluateDeliveryOnlineConversion handles pending Online+Cash, paid Online+
     }).eligible,
     false
   );
+  assert.equal(
+    evaluateDeliveryOnlineConversion({
+      status: 'pending_confirmation',
+      paymentMethod: 'bkash',
+      paymentStatus: 'pending',
+      paymentSplitMode: 'pay_after_delivery_bkash',
+      totalAmount: 1194,
+      deliveryFee: 65,
+      cashDueToRider: 0,
+    }).eligible,
+    false
+  );
 });
 
 test('canActorDeleteUserAccount enforces strict primary super admin, self, and role-level deletion rules', () => {
@@ -2982,6 +3037,14 @@ test('formatMapRestaurantOfferBadge, filterRankedRestaurantsByOffer, and canActo
   ];
   assert.equal(doesRestaurantHaveActiveOffer(rankedMock[1].restaurant, sampleCoupons), false);
   assert.equal(doesRestaurantHaveActiveOffer(rankedMock[2].restaurant, sampleCoupons), true);
+  assert.equal(
+    doesRestaurantHaveActiveOffer({ id: 2, discountPct: 15, orderingEnabled: false }, sampleCoupons),
+    false
+  );
+  assert.equal(
+    formatMapRestaurantOfferBadge({ restaurantId: 2, discountPct: 15, orderingEnabled: false, coupons: sampleCoupons }).hasOffer,
+    false
+  );
   const onlyOffersList = filterRankedRestaurantsByOffer(rankedMock, true, sampleCoupons);
   assert.deepEqual(
     onlyOffersList.map((i) => i.restaurant.id),

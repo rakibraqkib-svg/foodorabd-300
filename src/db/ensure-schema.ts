@@ -23,6 +23,8 @@ const EXPECTED_TABLES = [
   'payment_gateways',
   'coupons',
   'orders',
+  'order_items',
+  'service_areas',
   'order_status_history',
   'order_email_logs',
   'commission_ledger',
@@ -58,40 +60,49 @@ async function runCreateTablesIfMissing(): Promise<void> {
     if (missingTables.length > 0) {
       await createMissingTables(existingSet);
     }
-    if (existingSet.has('food_items')) {
-      await db.execute(sql`
-        ALTER TABLE food_items
-        ADD COLUMN IF NOT EXISTS is_visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE;
-      `);
-    }
-    if (existingSet.has('orders')) {
-      await db.execute(sql`
-        ALTER TABLE orders
-        ADD COLUMN IF NOT EXISTS customer_email TEXT NOT NULL DEFAULT '',
-        ADD COLUMN IF NOT EXISTS tracking_token TEXT NOT NULL DEFAULT '',
-        ADD COLUMN IF NOT EXISTS payment_split_mode TEXT NOT NULL DEFAULT 'online_food_cash_delivery',
-        ADD COLUMN IF NOT EXISTS online_food_paid_amount INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS cash_due_to_rider INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS rider_earning_amount INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS foodora_delivery_commission INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS cash_collection_status TEXT NOT NULL DEFAULT 'pending',
-        ADD COLUMN IF NOT EXISTS cash_collected_amount INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS cash_collected_at TIMESTAMP;
-      `);
-    }
-    if (existingSet.has('platform_settings')) {
-      await db.execute(sql`
-        ALTER TABLE platform_settings
-        ADD COLUMN IF NOT EXISTS delivery_financial_config JSONB NOT NULL DEFAULT '{}'::jsonb;
-      `);
-    }
-    if (existingSet.has('riders')) {
-      await db.execute(sql`
-        ALTER TABLE riders
-        ADD COLUMN IF NOT EXISTS restaurant_id INTEGER,
-        ADD COLUMN IF NOT EXISTS added_by_uid TEXT NOT NULL DEFAULT '';
-      `);
-    }
+    await db.execute(sql`
+      ALTER TABLE restaurants
+      ADD COLUMN IF NOT EXISTS opening_time TEXT NOT NULL DEFAULT '11:30',
+      ADD COLUMN IF NOT EXISTS closing_time TEXT NOT NULL DEFAULT '23:30',
+      ADD COLUMN IF NOT EXISTS ordering_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      ADD COLUMN IF NOT EXISTS availability_override TEXT NOT NULL DEFAULT 'open_now',
+      ADD COLUMN IF NOT EXISTS menu_verified_at TIMESTAMP NOT NULL DEFAULT NOW(),
+      ADD COLUMN IF NOT EXISTS source_website_url TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS pricing_mode TEXT NOT NULL DEFAULT 'commission_deduct',
+      ADD COLUMN IF NOT EXISTS store_type TEXT NOT NULL DEFAULT 'restaurant',
+      ADD COLUMN IF NOT EXISTS last_synced_at TIMESTAMP;
+    `);
+    await db.execute(sql`
+      ALTER TABLE food_items
+      ADD COLUMN IF NOT EXISTS is_visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE,
+      ADD COLUMN IF NOT EXISTS base_price INTEGER,
+      ADD COLUMN IF NOT EXISTS source_item_url TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS last_synced_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS menu_verified_at TIMESTAMP NOT NULL DEFAULT NOW();
+    `);
+    await db.execute(sql`
+      ALTER TABLE orders
+      ADD COLUMN IF NOT EXISTS customer_email TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS tracking_token TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS payment_split_mode TEXT NOT NULL DEFAULT 'online_food_cash_delivery',
+      ADD COLUMN IF NOT EXISTS affiliate_base_subtotal INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS online_food_paid_amount INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS cash_due_to_rider INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS rider_earning_amount INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS foodora_delivery_commission INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS cash_collection_status TEXT NOT NULL DEFAULT 'pending',
+      ADD COLUMN IF NOT EXISTS cash_collected_amount INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS cash_collected_at TIMESTAMP;
+    `);
+    await db.execute(sql`
+      ALTER TABLE platform_settings
+      ADD COLUMN IF NOT EXISTS delivery_financial_config JSONB NOT NULL DEFAULT '{}'::jsonb;
+    `);
+    await db.execute(sql`
+      ALTER TABLE riders
+      ADD COLUMN IF NOT EXISTS restaurant_id INTEGER,
+      ADD COLUMN IF NOT EXISTS added_by_uid TEXT NOT NULL DEFAULT '';
+    `);
   } catch (err: any) {
     const code = err?.code || err?.cause?.code;
     if (code === '42501') {
@@ -159,6 +170,7 @@ async function createMissingTables(existingSet: Set<string>): Promise<void> {
         name TEXT NOT NULL,
         name_bn TEXT NOT NULL,
         slug TEXT NOT NULL UNIQUE,
+        store_type TEXT NOT NULL DEFAULT 'restaurant',
         description TEXT NOT NULL DEFAULT '',
         cuisine TEXT NOT NULL,
         area TEXT NOT NULL,
@@ -189,7 +201,15 @@ async function createMissingTables(existingSet: Set<string>): Promise<void> {
         fixed_commission INTEGER NOT NULL DEFAULT 0,
         subscription_plan TEXT NOT NULL DEFAULT 'free',
         delivery_mode TEXT NOT NULL DEFAULT 'platform',
-        opening_hours TEXT NOT NULL DEFAULT '10:00 AM - 11:30 PM',
+        opening_hours TEXT NOT NULL DEFAULT '11:30 AM - 11:30 PM',
+        opening_time TEXT NOT NULL DEFAULT '11:30',
+        closing_time TEXT NOT NULL DEFAULT '23:30',
+        ordering_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        availability_override TEXT NOT NULL DEFAULT 'open_now',
+        menu_verified_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        source_website_url TEXT DEFAULT '',
+        pricing_mode TEXT NOT NULL DEFAULT 'commission_deduct',
+        last_synced_at TIMESTAMP,
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
@@ -207,13 +227,17 @@ async function createMissingTables(existingSet: Set<string>): Promise<void> {
         description TEXT NOT NULL DEFAULT '',
         image_url TEXT NOT NULL,
         price INTEGER NOT NULL,
+        base_price INTEGER,
         discount_price INTEGER,
+        source_item_url TEXT DEFAULT '',
+        last_synced_at TIMESTAMP,
         variations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
         addons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
         in_stock BOOLEAN NOT NULL DEFAULT TRUE,
         is_available BOOLEAN NOT NULL DEFAULT TRUE,
         is_popular BOOLEAN NOT NULL DEFAULT FALSE,
         is_visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE,
+        menu_verified_at TIMESTAMP NOT NULL DEFAULT NOW(),
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
@@ -317,6 +341,7 @@ async function createMissingTables(existingSet: Set<string>): Promise<void> {
         rider_name TEXT DEFAULT '',
         estimated_minutes INTEGER NOT NULL DEFAULT 30,
         payment_split_mode TEXT NOT NULL DEFAULT 'online_food_cash_delivery',
+        affiliate_base_subtotal INTEGER NOT NULL DEFAULT 0,
         online_food_paid_amount INTEGER NOT NULL DEFAULT 0,
         cash_due_to_rider INTEGER NOT NULL DEFAULT 0,
         rider_earning_amount INTEGER NOT NULL DEFAULT 0,
@@ -326,6 +351,43 @@ async function createMissingTables(existingSet: Set<string>): Promise<void> {
         cash_collected_at TIMESTAMP,
         items_snapshot_json JSONB NOT NULL,
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+    `);
+  }
+
+  if (!existingSet.has('order_items')) {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS order_items (
+        id SERIAL PRIMARY KEY,
+        order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        food_item_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        name_bn TEXT NOT NULL DEFAULT '',
+        quantity INTEGER NOT NULL,
+        unit_price INTEGER NOT NULL,
+        base_price INTEGER,
+        variation TEXT DEFAULT '',
+        addons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+        special_instructions TEXT DEFAULT '',
+        line_total INTEGER NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+    `);
+  }
+
+  if (!existingSet.has('service_areas')) {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS service_areas (
+        id SERIAL PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        name_bn TEXT NOT NULL,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        delivery_fee INTEGER NOT NULL DEFAULT 60,
+        min_order INTEGER NOT NULL DEFAULT 250,
+        lat DOUBLE PRECISION NOT NULL DEFAULT 23.7925,
+        lng DOUBLE PRECISION NOT NULL DEFAULT 90.4078,
         updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
     `);

@@ -1,4 +1,8 @@
-export type CheckoutSplitMode = 'online_food_cash_delivery' | 'full_online' | 'legacy_cod';
+export type CheckoutSplitMode =
+  | 'online_food_cash_delivery'
+  | 'full_online'
+  | 'legacy_cod'
+  | 'pay_after_delivery_bkash';
 
 export function isPositiveIntId(val: unknown): val is number {
   return typeof val === 'number' && Number.isInteger(val) && val > 0 && Number.isSafeInteger(val);
@@ -416,11 +420,12 @@ export function validateCheckoutPaymentCompatibility(
   if (normalizedMethod === 'cod') {
     if (
       paymentSplitMode === 'full_online' ||
-      paymentSplitMode === 'online_food_cash_delivery'
+      paymentSplitMode === 'online_food_cash_delivery' ||
+      paymentSplitMode === 'pay_after_delivery_bkash'
     ) {
       return {
         valid: false,
-        reason: 'Cash on Delivery cannot be combined with an online payment split mode.',
+        reason: 'Cash on Delivery cannot be combined with an online or bKash split mode.',
       };
     }
     return {
@@ -434,6 +439,20 @@ export function validateCheckoutPaymentCompatibility(
     return {
       valid: false,
       reason: 'Online payment gateways cannot use legacy Cash on Delivery mode.',
+    };
+  }
+
+  if (paymentSplitMode === 'pay_after_delivery_bkash') {
+    if (normalizedMethod !== 'bkash') {
+      return {
+        valid: false,
+        reason: 'Pay-after-delivery mode requires bKash as the payment method.',
+      };
+    }
+    return {
+      valid: true,
+      normalizedMethod: 'bkash',
+      effectiveSplitMode: 'pay_after_delivery_bkash',
     };
   }
 

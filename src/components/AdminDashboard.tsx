@@ -106,9 +106,23 @@ import {
   ORDER_EMAIL_TEMPLATE_PRESETS,
   OrderStatus,
   PRIMARY_SUPER_ADMIN_EMAIL,
+  resolveEmailLogRecipientRole,
+  ROLE_EMAIL_TEMPLATE_PRESETS,
   VEHICLE_TYPE_PRESET_OPTIONS,
   type ZoneMapAreaOverride,
 } from '../lib/marketplace-logic';
+import { computeAffiliateMarkedUpPrice } from '../lib/affiliate-restaurant-logic';
+import {
+  computeRestaurantLiveStatus,
+  FOODRON_SERVICE_AREAS,
+  getFoodronOrderStatusLabel,
+  type AvailabilityOverride,
+} from '../lib/foodron-directory-logic';
+import {
+  normalizeStoreType,
+  SHOP_CUISINE_PRESETS,
+  SHOP_PRODUCT_CATEGORIES,
+} from '../lib/foodron-shops-logic';
 import { DEFAULT_STOREFRONT_CONFIG, mergeStorefrontConfig } from '../lib/storefront-config';
 import type {
   AdminAiProvider,
@@ -120,6 +134,7 @@ import type {
   Coupon,
   DhakaZoneCoverageItem,
   FoodItem,
+  FoodronServiceAreaItem,
   Lang,
   LedgerEntry,
   OrderEmailLog,
@@ -164,6 +179,7 @@ interface ProductFormState {
   description: string;
   imageUrl: string;
   price: string;
+  basePrice: string;
   discountPrice: string;
   inStock: boolean;
   isAvailable: boolean;
@@ -177,6 +193,7 @@ interface RestaurantFormState {
   id?: number;
   name: string;
   nameBn: string;
+  storeType: 'restaurant' | 'shop';
   cuisine: string;
   area: string;
   address: string;
@@ -193,7 +210,13 @@ interface RestaurantFormState {
   priceTier: string;
   discountPct: string;
   openingHours: string;
+  openingTime: string;
+  closingTime: string;
+  orderingEnabled: boolean;
+  availabilityOverride: AvailabilityOverride;
   deliveryMode: 'platform' | 'restaurant' | 'third_party';
+  sourceWebsiteUrl: string;
+  pricingMode: 'commission_deduct' | 'affiliate_markup';
   commissionType: 'percentage' | 'fixed';
   commissionRate: string;
   fixedCommission: string;
@@ -219,7 +242,11 @@ interface OrderEditFormState {
   discountAmount: string;
   paymentMethod: string;
   paymentStatus: 'pending' | 'paid' | 'failed' | 'refunded';
-  paymentSplitMode: 'online_food_cash_delivery' | 'full_online' | 'legacy_cod';
+  paymentSplitMode:
+    | 'online_food_cash_delivery'
+    | 'full_online'
+    | 'legacy_cod'
+    | 'pay_after_delivery_bkash';
   cashCollectionStatus: 'pending' | 'collected' | 'reversed';
   note: string;
 }
@@ -317,16 +344,22 @@ interface MessageThreadSummary {
 }
 
 const ORDER_STATUS_OPTIONS: OrderStatus[] = [
-  'confirmed',
+  'pending_confirmation',
   'accepted',
+  'rejected',
   'preparing',
   'ready',
-  'rider_assigned',
-  'picked_up',
   'on_the_way',
   'delivered',
   'cancelled',
 ];
+
+function normalizeOrderStatusOptionValue(status: OrderStatus): OrderStatus {
+  if (status === 'confirmed') return 'pending_confirmation';
+  if (status === 'rider_assigned') return 'ready';
+  if (status === 'picked_up') return 'on_the_way';
+  return ORDER_STATUS_OPTIONS.includes(status) ? status : 'pending_confirmation';
+}
 
 export function AdminDashboard({
   lang,
@@ -361,6 +394,8 @@ export function AdminDashboard({
   const [riders, setRiders] = useState<RiderRecord[]>([]);
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [dhakaZoneCoverage, setDhakaZoneCoverage] = useState<DhakaZoneCoverageItem[]>([]);
+  const [serviceAreas, setServiceAreas] = useState<FoodronServiceAreaItem[]>([]);
+  const [savingServiceAreaCode, setSavingServiceAreaCode] = useState<string | null>(null);
   const [deliveryFinancialConfig, setDeliveryFinancialConfig] =
     useState<DeliveryFinancialConfig>(DEFAULT_DELIVERY_FINANCIAL_CONFIG);
   const [savingFinancialConfig, setSavingFinancialConfig] = useState(false);
@@ -390,10 +425,15 @@ export function AdminDashboard({
 
   // Admin Panel Security PIN Change Form
   const [pinAdminEmail, setPinAdminEmail] = useState(ADMIN_PIN_DEFAULT_EMAIL);
-  const [adminPinEmails, setAdminPinEmails] = useState<string[]>([
-    PRIMARY_SUPER_ADMIN_EMAIL,
-    ADMIN_PIN_DEFAULT_EMAIL,
-  ]);
+  const [adminPinEmails, setAdminPinEmails] = useState<string[]>(() =>
+    Array.from(
+      new Set(
+        [PRIMARY_SUPER_ADMIN_EMAIL, ADMIN_PIN_DEFAULT_EMAIL]
+          .map((em) => String(em || '').trim().toLowerCase())
+          .filter(Boolean)
+      )
+    )
+  );
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
@@ -445,9 +485,7 @@ export function AdminDashboard({
   const [emailVerifyStatus, setEmailVerifyStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [testingEmail, setTestingEmail] = useState(false);
   const [testEmailRecipient, setTestEmailRecipient] = useState(PRIMARY_SUPER_ADMIN_EMAIL);
-  const [previewTemplateStatus, setPreviewTemplateStatus] = useState<
-    'confirmed' | 'preparing' | 'rider_assigned' | 'on_the_way' | 'delivered' | 'cancelled'
-  >('confirmed');
+  const [previewTemplateStatus, setPreviewTemplateStatus] = useState<string>('confirmed');
   const [emailLogs, setEmailLogs] = useState<OrderEmailLog[]>([]);
   const [resendingLogId, setResendingLogId] = useState<number | null>(null);
   const [orderSoundEnabled, setOrderSoundEnabled] = useOrderSoundSetting();
@@ -471,7 +509,9 @@ export function AdminDashboard({
   const [copiedSitemap, setCopiedSitemap] = useState(false);
 
   // Order & Dispatch Filter
-  const [orderFilter, setOrderFilter] = useState<'all' | 'active' | 'closed'>('all');
+  const [orderFilter, setOrderFilter] = useState<
+    'all' | 'pending_confirmation' | 'accepted' | 'rejected' | 'active' | 'closed'
+  >('all');
   const [orderBarcodeSearch, setOrderBarcodeSearch] = useState('');
 
   // Product Catalog Filter & Modal
@@ -518,6 +558,16 @@ export function AdminDashboard({
 
   // Restaurant Create / Edit Modal
   const [restaurantModal, setRestaurantModal] = useState<RestaurantFormState | null>(null);
+  const [syncMenuModal, setSyncMenuModal] = useState<{
+    restaurantId: number;
+    restaurantName: string;
+    sourceWebsiteUrl: string;
+    pricingMode: 'commission_deduct' | 'affiliate_markup';
+    rawFeedPayload: string;
+    error: string | null;
+  } | null>(null);
+  const [syncingMenuModal, setSyncingMenuModal] = useState(false);
+  const [syncingAllMenus, setSyncingAllMenus] = useState(false);
   const [dhakaImportOpen, setDhakaImportOpen] = useState(false);
   const [savingRestaurant, setSavingRestaurant] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -769,6 +819,8 @@ export function AdminDashboard({
         riders: RiderRecord[];
         reviews?: ReviewItem[];
         dhakaZoneCoverage?: DhakaZoneCoverageItem[];
+        serviceAreas?: FoodronServiceAreaItem[];
+        emailLogs?: OrderEmailLog[];
         deliveryFinancialConfig?: DeliveryFinancialConfig | null;
         paymentTransactions?: PaymentTransactionRecord[];
         riderWalletLedger?: RiderWalletLedgerEntry[];
@@ -789,6 +841,12 @@ export function AdminDashboard({
       }
       setRestaurants(Array.isArray(res.restaurants) ? res.restaurants : []);
       setProducts(Array.isArray(res.products) ? res.products : []);
+      if (Array.isArray(res.serviceAreas)) {
+        setServiceAreas(res.serviceAreas);
+      }
+      if (Array.isArray(res.emailLogs)) {
+        setEmailLogs(res.emailLogs);
+      }
 
       const safeResOrders = Array.isArray(res.orders) ? res.orders : [];
       const changes = detectOrderBatchChanges(orderSnapshotMapRef.current, safeResOrders);
@@ -828,7 +886,15 @@ export function AdminDashboard({
       setAuditLogs(Array.isArray(res.auditLogs) ? res.auditLogs : []);
       setSettings(res.settings ?? null);
       if (Array.isArray(res.adminPinEmails) && res.adminPinEmails.length > 0) {
-        setAdminPinEmails(res.adminPinEmails);
+        setAdminPinEmails(
+          Array.from(
+            new Set(
+              res.adminPinEmails
+                .map((em) => String(em || '').trim().toLowerCase())
+                .filter(Boolean)
+            )
+          )
+        );
       }
       if (res.settings && !silent) {
         setPlatformName(res.settings.platformName);
@@ -969,26 +1035,34 @@ export function AdminDashboard({
       if (restaurantOwnershipFilter === 'partner' && myRestaurantIds.has(r.id)) return false;
       if (restaurantZoneFilter !== 'all') {
         const restAreaLower = String(r.area || '').trim().toLowerCase();
-        const zoneObj = DHAKA_DELIVERY_ZONES.find((z) => z.code === restaurantZoneFilter);
-        if (zoneObj) {
-          const matchesZone =
-            restAreaLower.includes(zoneObj.name.toLowerCase()) ||
-            zoneObj.areas.some(
-              (a) =>
-                restAreaLower === a.name.toLowerCase() ||
-                restAreaLower.includes(a.name.toLowerCase()) ||
-                a.name.toLowerCase().includes(restAreaLower)
+        if (
+          restaurantZoneFilter === 'gulshan' ||
+          restaurantZoneFilter === 'banani' ||
+          restaurantZoneFilter === 'bashundhara'
+        ) {
+          if (!restAreaLower.includes(restaurantZoneFilter)) return false;
+        } else {
+          const zoneObj = DHAKA_DELIVERY_ZONES.find((z) => z.code === restaurantZoneFilter);
+          if (zoneObj) {
+            const matchesZone =
+              restAreaLower.includes(zoneObj.name.toLowerCase()) ||
+              zoneObj.areas.some(
+                (a) =>
+                  restAreaLower === a.name.toLowerCase() ||
+                  restAreaLower.includes(a.name.toLowerCase()) ||
+                  a.name.toLowerCase().includes(restAreaLower)
+              );
+            if (!matchesZone) return false;
+          } else if (restaurantZoneFilter === 'NATIONWIDE') {
+            const inAnyDhakaZone = DHAKA_DELIVERY_ZONES.some((z) =>
+              z.areas.some(
+                (a) =>
+                  restAreaLower === a.name.toLowerCase() ||
+                  restAreaLower.includes(a.name.toLowerCase())
+              )
             );
-          if (!matchesZone) return false;
-        } else if (restaurantZoneFilter === 'NATIONWIDE') {
-          const inAnyDhakaZone = DHAKA_DELIVERY_ZONES.some((z) =>
-            z.areas.some(
-              (a) =>
-                restAreaLower === a.name.toLowerCase() ||
-                restAreaLower.includes(a.name.toLowerCase())
-            )
-          );
-          if (inAnyDhakaZone) return false;
+            if (inAnyDhakaZone) return false;
+          }
         }
       }
       return true;
@@ -1471,6 +1545,7 @@ export function AdminDashboard({
       description: '',
       imageUrl: '',
       price: '350',
+      basePrice: '',
       discountPrice: '',
       inStock: true,
       isAvailable: true,
@@ -1867,6 +1942,7 @@ export function AdminDashboard({
       description: item.description || '',
       imageUrl: item.imageUrl || '',
       price: String(item.price),
+      basePrice: item.basePrice ? String(item.basePrice) : '',
       discountPrice: item.discountPrice ? String(item.discountPrice) : '',
       inStock: item.inStock,
       isAvailable: item.isAvailable,
@@ -1902,6 +1978,20 @@ export function AdminDashboard({
           price: Math.max(0, Math.round(Number(a.price) || 0)),
         }))
         .filter((a) => a.name.length > 0);
+      const parsedBasePrice = productModal.basePrice.trim()
+        ? Math.round(Number(productModal.basePrice))
+        : null;
+      const targetRest = restaurants.find((r) => r.id === Number(productModal.restaurantId));
+      const computedMarkedUpPrice =
+        parsedBasePrice && parsedBasePrice > 0 && targetRest?.pricingMode === 'affiliate_markup'
+          ? computeAffiliateMarkedUpPrice({
+              basePrice: parsedBasePrice,
+              pricingMode: targetRest.pricingMode,
+              commissionType: targetRest.commissionType,
+              commissionRate: targetRest.commissionRate,
+              fixedCommission: targetRest.fixedCommission,
+            }).customerPrice
+          : Number(productModal.price) || 100;
       const payload = {
         restaurantId: Number(productModal.restaurantId),
         category: productModal.category.trim(),
@@ -1909,7 +1999,8 @@ export function AdminDashboard({
         nameBn: productModal.nameBn.trim() || productModal.name.trim(),
         description: productModal.description.trim(),
         imageUrl: productModal.imageUrl.trim(),
-        price: Number(productModal.price) || 100,
+        price: computedMarkedUpPrice,
+        basePrice: parsedBasePrice && parsedBasePrice > 0 ? parsedBasePrice : null,
         discountPrice: productModal.discountPrice ? Number(productModal.discountPrice) : null,
         inStock: productModal.inStock,
         isAvailable: productModal.isAvailable,
@@ -2007,23 +2098,30 @@ export function AdminDashboard({
     setRestaurantModal({
       name: '',
       nameBn: '',
+      storeType: 'restaurant',
       cuisine: 'Bangladeshi',
-      area: BANGLADESH_AREAS[0].name,
+      area: FOODRON_SERVICE_AREAS[0].name,
       address: '',
       phone: '+8801710000000',
-      email: 'partner@foodora.bd',
-      lat: BANGLADESH_AREAS[0].lat,
-      lng: BANGLADESH_AREAS[0].lng,
+      email: 'partner@foodron.bd',
+      lat: FOODRON_SERVICE_AREAS[0].lat,
+      lng: FOODRON_SERVICE_AREAS[0].lng,
       description: '',
       logoUrl: '',
       coverUrl: '',
       deliveryTimeMin: '25',
-      deliveryFee: '49',
-      minOrder: '150',
+      deliveryFee: '60',
+      minOrder: '250',
       priceTier: '৳৳',
-      discountPct: '15',
-      openingHours: '10:00 AM - 11:30 PM',
+      discountPct: '0',
+      openingHours: '11:00 AM - 11:00 PM',
+      openingTime: '11:00',
+      closingTime: '23:00',
+      orderingEnabled: true,
+      availabilityOverride: 'open_now',
       deliveryMode: 'platform',
+      sourceWebsiteUrl: '',
+      pricingMode: 'affiliate_markup',
       commissionType: 'percentage',
       commissionRate: '15.00',
       fixedCommission: '0',
@@ -2031,7 +2129,7 @@ export function AdminDashboard({
       status: 'approved',
       isOpen: true,
       isSponsored: false,
-      isNew: true,
+      isNew: false,
     });
   };
 
@@ -2041,13 +2139,14 @@ export function AdminDashboard({
       id: r.id,
       name: r.name,
       nameBn: r.nameBn,
+      storeType: r.storeType === 'shop' ? 'shop' : 'restaurant',
       cuisine: r.cuisine,
       area: r.area,
       address: r.address,
       phone: r.phone || '+8801710000000',
-      email: r.email || 'partner@foodora.bd',
-      lat: Number(r.lat) || BANGLADESH_AREAS[0].lat,
-      lng: Number(r.lng) || BANGLADESH_AREAS[0].lng,
+      email: r.email || 'partner@foodron.bd',
+      lat: Number(r.lat) || FOODRON_SERVICE_AREAS[0].lat,
+      lng: Number(r.lng) || FOODRON_SERVICE_AREAS[0].lng,
       description: r.description,
       logoUrl: r.logoUrl || '',
       coverUrl: r.coverUrl,
@@ -2057,7 +2156,13 @@ export function AdminDashboard({
       priceTier: r.priceTier || '৳৳',
       discountPct: String(r.discountPct),
       openingHours: r.openingHours,
+      openingTime: r.openingTime || '11:00',
+      closingTime: r.closingTime || '23:00',
+      orderingEnabled: Boolean(r.orderingEnabled),
+      availabilityOverride: (r.availabilityOverride as AvailabilityOverride) || 'auto',
       deliveryMode: r.deliveryMode,
+      sourceWebsiteUrl: r.sourceWebsiteUrl || '',
+      pricingMode: r.pricingMode === 'affiliate_markup' ? 'affiliate_markup' : 'commission_deduct',
       commissionType: r.commissionType || 'percentage',
       commissionRate: r.commissionRate,
       fixedCommission: String(r.fixedCommission || 0),
@@ -2084,11 +2189,12 @@ export function AdminDashboard({
       const payload = {
         name: restaurantModal.name.trim(),
         nameBn: restaurantModal.nameBn.trim() || restaurantModal.name.trim(),
+        storeType: restaurantModal.storeType,
         cuisine: restaurantModal.cuisine.trim(),
         area: restaurantModal.area.trim(),
         address: restaurantModal.address.trim(),
         phone: restaurantModal.phone.trim() || '+8801710000000',
-        email: restaurantModal.email.trim() || 'partner@foodora.bd',
+        email: restaurantModal.email.trim() || 'partner@foodron.bd',
         lat: restaurantModal.lat,
         lng: restaurantModal.lng,
         description: restaurantModal.description.trim(),
@@ -2100,7 +2206,13 @@ export function AdminDashboard({
         priceTier: restaurantModal.priceTier.trim() || '৳৳',
         discountPct: Number(restaurantModal.discountPct) || 0,
         openingHours: restaurantModal.openingHours.trim(),
+        openingTime: restaurantModal.openingTime.trim() || '11:00',
+        closingTime: restaurantModal.closingTime.trim() || '23:00',
+        orderingEnabled: Boolean(restaurantModal.orderingEnabled),
+        availabilityOverride: restaurantModal.availabilityOverride,
         deliveryMode: restaurantModal.deliveryMode,
+        sourceWebsiteUrl: restaurantModal.sourceWebsiteUrl.trim(),
+        pricingMode: restaurantModal.pricingMode,
         commissionType: restaurantModal.commissionType,
         commissionRate: restaurantModal.commissionRate.trim(),
         fixedCommission: Math.max(0, Math.round(Number(restaurantModal.fixedCommission) || 0)),
@@ -2133,6 +2245,101 @@ export function AdminDashboard({
     }
   };
 
+  const handleQuickSyncRestaurantMenu = async (rest: Restaurant) => {
+    const busyKey = `rest-${rest.id}-sync`;
+    await withBusy(busyKey, async () => {
+      try {
+        const res = await apiFetch<{
+          insertedCount: number;
+          updatedCount: number;
+          sourceKind: string;
+        }>(`/api/admin/restaurants/${rest.id}/sync-website-menu`, {
+          method: 'POST',
+          body: JSON.stringify({
+            sourceWebsiteUrl: rest.sourceWebsiteUrl || undefined,
+            pricingMode: rest.pricingMode === 'affiliate_markup' ? 'affiliate_markup' : undefined,
+            useFallbackPreset: true,
+          }),
+        });
+        setFeedback(
+          lang === 'bn'
+            ? `"${rest.name}" মেনু সিঙ্ক সম্পন্ন: ${res.insertedCount}টি নতুন ও ${res.updatedCount}টি আপডেট হয়েছে।`
+            : `Synced "${rest.name}" menu (${res.sourceKind}): ${res.insertedCount} added, ${res.updatedCount} updated.`
+        );
+        await loadAdmin(true);
+        await onRestaurantsMutated();
+      } catch (err: unknown) {
+        setSyncMenuModal({
+          restaurantId: rest.id,
+          restaurantName: rest.name,
+          sourceWebsiteUrl: rest.sourceWebsiteUrl || '',
+          pricingMode: rest.pricingMode === 'affiliate_markup' ? 'affiliate_markup' : 'commission_deduct',
+          rawFeedPayload: '',
+          error: err instanceof Error ? err.message : 'Website sync failed',
+        });
+      }
+    });
+  };
+
+  const handleSubmitSyncMenuModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!syncMenuModal) return;
+    setSyncingMenuModal(true);
+    setSyncMenuModal((prev) => (prev ? { ...prev, error: null } : null));
+    try {
+      const res = await apiFetch<{
+        insertedCount: number;
+        updatedCount: number;
+        sourceKind: string;
+      }>(`/api/admin/restaurants/${syncMenuModal.restaurantId}/sync-website-menu`, {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceWebsiteUrl: syncMenuModal.sourceWebsiteUrl.trim() || undefined,
+          rawFeedPayload: syncMenuModal.rawFeedPayload.trim() || undefined,
+          pricingMode: syncMenuModal.pricingMode,
+          useFallbackPreset: true,
+        }),
+      });
+      setFeedback(
+        lang === 'bn'
+          ? `"${syncMenuModal.restaurantName}" মেনু সিঙ্ক সম্পন্ন: ${res.insertedCount}টি নতুন, ${res.updatedCount}টি আপডেট।`
+          : `Synced "${syncMenuModal.restaurantName}" (${res.sourceKind}): ${res.insertedCount} added, ${res.updatedCount} updated.`
+      );
+      setSyncMenuModal(null);
+      await loadAdmin(true);
+      await onRestaurantsMutated();
+    } catch (err: unknown) {
+      setSyncMenuModal((prev) =>
+        prev ? { ...prev, error: err instanceof Error ? err.message : 'Website menu sync failed' } : null
+      );
+    } finally {
+      setSyncingMenuModal(false);
+    }
+  };
+
+  const handleSyncAllPartnerMenus = async () => {
+    setSyncingAllMenus(true);
+    try {
+      const res = await apiFetch<{
+        syncedCount: number;
+        results: Array<{ name: string; status: string; insertedCount?: number; updatedCount?: number }>;
+      }>('/api/admin/restaurants/sync-all-menus', {
+        method: 'POST',
+      });
+      setFeedback(
+        lang === 'bn'
+          ? `${res.syncedCount}টি পার্টনার রেস্টুরেন্টের মেনু ও দাম ওয়েবসাইট থেকে আপডেট করা হয়েছে।`
+          : `Synced live menus & pricing across ${res.syncedCount} partner restaurant(s).`
+      );
+      await loadAdmin(true);
+      await onRestaurantsMutated();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Bulk website menu sync failed');
+    } finally {
+      setSyncingAllMenus(false);
+    }
+  };
+
   const handleUpdateRestaurant = async (
     id: number,
     patch: Partial<{
@@ -2141,11 +2348,21 @@ export function AdminDashboard({
       subscriptionPlan: 'free' | 'basic' | 'premium' | 'enterprise';
       isSponsored: boolean;
       isOpen: boolean;
+      orderingEnabled: boolean;
+      availabilityOverride: AvailabilityOverride;
+      openingTime: string;
+      closingTime: string;
+      openingHours: string;
+      email: string;
       discountPct: number;
     }>
   ) => {
     const fieldKey =
-      patch.isSponsored !== undefined
+      patch.orderingEnabled !== undefined
+        ? `rest-${id}-ordering`
+        : patch.availabilityOverride !== undefined
+        ? `rest-${id}-avail`
+        : patch.isSponsored !== undefined
         ? `rest-${id}-sponsor`
         : patch.isOpen !== undefined
         ? `rest-${id}-open`
@@ -2161,6 +2378,30 @@ export function AdminDashboard({
       await loadAdmin();
       await onRestaurantsMutated();
     });
+  };
+
+  const handleUpdateServiceArea = async (
+    code: string,
+    patch: { isActive?: boolean; deliveryFee?: number; minOrder?: number }
+  ) => {
+    setSavingServiceAreaCode(code);
+    try {
+      await apiFetch(`/api/admin/service-areas/${encodeURIComponent(code)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      setFeedback(
+        lang === 'bn'
+          ? `${code.toUpperCase()} সার্ভিস এরিয়া আপডেট হয়েছে।`
+          : `Updated ${code.toUpperCase()} service area settings.`
+      );
+      await loadAdmin(true);
+      await onRestaurantsMutated();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to update service area');
+    } finally {
+      setSavingServiceAreaCode(null);
+    }
   };
 
   const handleOrderOverride = async (
@@ -2195,7 +2436,9 @@ export function AdminDashboard({
       paymentMethod: o.paymentMethod,
       paymentStatus: o.paymentStatus,
       paymentSplitMode:
-        o.paymentSplitMode === 'full_online' || o.paymentSplitMode === 'legacy_cod'
+        o.paymentSplitMode === 'full_online' ||
+        o.paymentSplitMode === 'legacy_cod' ||
+        o.paymentSplitMode === 'pay_after_delivery_bkash'
           ? o.paymentSplitMode
           : 'online_food_cash_delivery',
       cashCollectionStatus:
@@ -2752,20 +2995,51 @@ export function AdminDashboard({
   const safeLedger = Array.isArray(ledger) ? ledger : [];
   const safeRestaurants = Array.isArray(restaurants) ? restaurants : [];
   const activeDeliveryOrders = useMemo(
-    () => safeOrders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled'),
+    () =>
+      safeOrders.filter(
+        (o) => o.status !== 'delivered' && o.status !== 'cancelled' && o.status !== 'rejected'
+      ),
+    [safeOrders]
+  );
+  const pendingConfirmationOrders = useMemo(
+    () => safeOrders.filter((o) => o.status === 'pending_confirmation'),
+    [safeOrders]
+  );
+  const acceptedOrders = useMemo(
+    () => safeOrders.filter((o) => o.status === 'accepted'),
+    [safeOrders]
+  );
+  const rejectedOrders = useMemo(
+    () => safeOrders.filter((o) => o.status === 'rejected'),
     [safeOrders]
   );
   const assignableOrders = activeDeliveryOrders;
   const filteredOrders = useMemo(() => {
     const byStatus =
-      orderFilter === 'active'
+      orderFilter === 'pending_confirmation'
+        ? pendingConfirmationOrders
+        : orderFilter === 'accepted'
+        ? acceptedOrders
+        : orderFilter === 'rejected'
+        ? rejectedOrders
+        : orderFilter === 'active'
         ? activeDeliveryOrders
         : orderFilter === 'closed'
-        ? safeOrders.filter((o) => o.status === 'delivered' || o.status === 'cancelled')
+        ? safeOrders.filter(
+            (o) => o.status === 'delivered' || o.status === 'cancelled' || o.status === 'rejected'
+          )
         : safeOrders;
     if (!orderBarcodeSearch.trim()) return byStatus;
     return byStatus.filter((o) => matchesBarcodeLookup(o, orderBarcodeSearch));
-  }, [safeOrders, orderFilter, activeDeliveryOrders, orderBarcodeSearch]);
+  }, [
+    safeOrders,
+    orderFilter,
+    pendingConfirmationOrders,
+    acceptedOrders,
+    rejectedOrders,
+    activeDeliveryOrders,
+    orderBarcodeSearch,
+  ]);
 
   const gmv = safeOrders
     .filter((o) => o.status !== 'cancelled')
@@ -4033,13 +4307,13 @@ export function AdminDashboard({
                       <span>
                         {lang === 'bn'
                           ? 'অর্ডার আপডেট ইমেইল টেমপ্লেট (কাস্টমার মেইল প্রিভিউ)'
-                          : 'Customer Order Update Email Templates (Live Preview)'}
+                          : 'Role-Based Order Email Templates (Customer, Owner, Rider, Admin)'}
                       </span>
                     </h3>
                     <p className="text-xs text-neutral-500 mt-0.5">
                       {lang === 'bn'
-                        ? 'প্রতিটি অর্ডার ধাপে কাস্টমারের Gmail ইনবক্সে যে বাংলা+ইংরেজি ইনভয়েস ও আপডেট টেমপ্লেট যাবে:'
-                        : 'Automatic bilingual templates sent to customer email on every status change:'}
+                        ? 'প্রতিটি টেমপ্লেটে প্রাপকের ভূমিকা (Customer / Restaurant Owner / Rider / Admin) এবং Dear নাম সহ প্রিভিউ:'
+                        : 'Clear recipient role headers & personalized "Dear [Name]" greetings for Customer, Restaurant Owner, Rider & Admin:'}
                     </p>
                   </div>
                   <button
@@ -4054,23 +4328,31 @@ export function AdminDashboard({
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
-                  {ORDER_EMAIL_TEMPLATE_PRESETS.map((preset) => (
+                  {ROLE_EMAIL_TEMPLATE_PRESETS.map((preset) => (
                     <button
-                      key={preset.status}
+                      key={preset.id}
                       type="button"
-                      onClick={() => setPreviewTemplateStatus(preset.status)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
-                        previewTemplateStatus === preset.status
+                      data-testid={`email-template-preset-${preset.id}`}
+                      onClick={() => setPreviewTemplateStatus(preset.id)}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors inline-flex items-center gap-1.5 ${
+                        previewTemplateStatus === preset.id
                           ? 'bg-[#2E3138] text-white border-[#2E3138]'
                           : 'bg-neutral-50 text-neutral-700 border-neutral-200 hover:border-neutral-400'
                       }`}
                     >
-                      {lang === 'bn' ? preset.titleBn : preset.titleEn}
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: preset.badgeColor }}
+                      />
+                      <span>{lang === 'bn' ? preset.titleBn : preset.titleEn}</span>
                     </button>
                   ))}
                 </div>
 
                 {(() => {
+                  const activePreset =
+                    ROLE_EMAIL_TEMPLATE_PRESETS.find((p) => p.id === previewTemplateStatus) ||
+                    ROLE_EMAIL_TEMPLATE_PRESETS[0];
                   const preview = getOrderEmailTemplatePreview(
                     previewTemplateStatus,
                     typeof window !== 'undefined' ? window.location.origin : 'https://foodora.bd',
@@ -4078,8 +4360,18 @@ export function AdminDashboard({
                   );
                   return (
                     <div className="rounded-xl border border-neutral-200 overflow-hidden bg-neutral-50">
-                      <div className="px-3 py-2 bg-neutral-100 border-b border-neutral-200 text-[11px] text-neutral-700 truncate">
-                        <strong>Subject:</strong> {preview.subject}
+                      <div className="px-3 py-2 bg-neutral-100 border-b border-neutral-200 text-[11px] text-neutral-700 flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          <strong>Subject:</strong> {preview.subject}
+                        </span>
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white shrink-0"
+                          style={{ backgroundColor: activePreset.badgeColor }}
+                        >
+                          {lang === 'bn'
+                            ? `প্রাপক: ${activePreset.roleLabelBn}`
+                            : `To: ${activePreset.roleLabelEn}`}
+                        </span>
                       </div>
                       <iframe
                         title="Order Email Template Preview"
@@ -4120,15 +4412,29 @@ export function AdminDashboard({
                   <div className="space-y-2 max-h-[410px] overflow-y-auto pr-1">
                     {emailLogs.map((log) => {
                       const isSent = log.providerStatus === 'sent';
+                      const role = resolveEmailLogRecipientRole(log.statusEvent, log.subject);
+                      const rolePill =
+                        role === 'admin'
+                          ? { label: 'Admin', cls: 'bg-neutral-900 text-white' }
+                          : role === 'restaurant'
+                          ? { label: 'Restaurant Owner', cls: 'bg-[#FFF0F6] text-[#E21B70] border border-[#E21B70]/30' }
+                          : role === 'rider'
+                          ? { label: 'Rider', cls: 'bg-blue-50 text-blue-700 border border-blue-200' }
+                          : { label: 'Customer', cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200' };
                       return (
                         <div
                           key={log.id}
                           className="p-2.5 rounded-xl border border-neutral-200 bg-neutral-50/70 text-xs space-y-1"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-[#2E3138] truncate">
-                              {log.orderNumber} · {log.statusEvent}
-                            </span>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${rolePill.cls}`}>
+                                {rolePill.label}
+                              </span>
+                              <span className="font-bold text-[#2E3138] truncate">
+                                {log.orderNumber} · {log.statusEvent}
+                              </span>
+                            </div>
                             <span
                               className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
                                 isSent
@@ -5828,11 +6134,11 @@ export function AdminDashboard({
               return (
                 <div
                   key={item.id}
-                  className={`bg-white rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                  className={`bg-white rounded-2xl border p-4 flex flex-col justify-between gap-3 ${
                     shownOnSite ? 'border-neutral-200' : 'border-red-200 bg-red-50/30'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-start gap-3 min-w-0">
                     <img
                       src={item.imageUrl}
                       alt={item.name}
@@ -5840,7 +6146,7 @@ export function AdminDashboard({
                         shownOnSite ? '' : 'opacity-60 grayscale'
                       }`}
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
                           className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${
@@ -5875,24 +6181,29 @@ export function AdminDashboard({
                           </span>
                         )}
                       </div>
-                      <h3 className="font-bold text-sm text-[#2E3138] truncate mt-0.5">
+                      <h3 className="font-bold text-sm text-[#2E3138] truncate mt-1">
                         {lang === 'bn' ? item.nameBn : item.name}
                       </h3>
                       <p className="text-[11px] text-neutral-500 truncate">
                         {restaurantNameMap.get(item.restaurantId) || `Rest #${item.restaurantId}`}
                       </p>
-                      <p className="text-xs font-bold text-[#E21B70] tabular-nums">
+                      <p className="text-xs font-bold text-[#E21B70] tabular-nums mt-0.5">
                         {formatBdt(item.discountPrice ?? item.price, lang)}
                         {item.discountPrice && (
                           <span className="ml-1.5 text-neutral-400 line-through font-normal">
                             {formatBdt(item.price, lang)}
                           </span>
                         )}
+                        {typeof item.basePrice === 'number' && item.basePrice > 0 && (
+                          <span className="ml-2 text-[11px] font-medium text-neutral-500">
+                            · Base {formatBdt(item.basePrice, lang)}
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-neutral-100">
                     <button
                       type="button"
                       disabled={Boolean(busyActions[`prod-vis-${item.id}`])}
@@ -6051,6 +6362,23 @@ export function AdminDashboard({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                disabled={syncingAllMenus}
+                onClick={handleSyncAllPartnerMenus}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-neutral-200 bg-white hover:border-[#E21B70] text-[#2E3138] text-xs font-semibold disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#E21B70] ${syncingAllMenus ? 'animate-spin' : ''}`} />
+                <span>
+                  {syncingAllMenus
+                    ? lang === 'bn'
+                      ? 'সিঙ্ক হচ্ছে...'
+                      : 'Syncing...'
+                    : lang === 'bn'
+                    ? 'সব পার্টনার মেনু সিঙ্ক'
+                    : 'Sync All Partner Menus'}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setDhakaImportOpen(true)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2E3138] hover:bg-black text-white text-xs font-semibold"
               >
@@ -6070,71 +6398,147 @@ export function AdminDashboard({
             </div>
           </div>
 
-          {/* Dhaka Restaurant Delivery Zone Structure Filter (ZONE 01 - ZONE 12) */}
-          <div className="bg-white rounded-2xl border border-neutral-200 p-3.5 space-y-2">
+          {/* FOODRON Service Areas Manager (Gulshan, Banani, Bashundhara R/A) */}
+          <div
+            data-testid="admin-service-areas-panel"
+            className="bg-white rounded-2xl border border-neutral-200 p-4 space-y-3"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
-                {lang === 'bn'
-                  ? 'ঢাকা রেস্টুরেন্ট ডেলিভারি জোন কাঠামো (ZONE 01 – ZONE 12)'
-                  : 'Dhaka Restaurant Delivery Zone Structure (ZONE 01 – ZONE 12)'}
-              </p>
-              {restaurantZoneFilter !== 'all' && (
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  {lang === 'bn'
+                    ? 'FOODRON সার্ভিস এলাকা নিয়ন্ত্রণ (শুধু ৩টি জোন: গুলশান, বনানী, বসুন্ধরা R/A)'
+                    : 'FOODRON Service Areas (Gulshan, Banani & Bashundhara R/A Only)'}
+                </p>
+                <p className="text-xs text-neutral-500">
+                  {lang === 'bn'
+                    ? 'এখান থেকে প্রতিটি সার্ভিস এলাকার অর্ডার গ্রহণ চালু/বন্ধ ও ডেলিভারি ফি নির্ধারণ করুন।'
+                    : 'Manage active ordering status, delivery fee, and minimum order per Dhaka service area.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   onClick={() => setRestaurantZoneFilter('all')}
-                  className="text-[11px] font-semibold text-[#E21B70] hover:underline"
-                >
-                  {lang === 'bn' ? 'সব জোন দেখান' : 'Reset Zone Filter'}
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setRestaurantZoneFilter('all')}
-                className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
-                  restaurantZoneFilter === 'all'
-                    ? 'bg-[#2E3138] text-white border-[#2E3138]'
-                    : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-300'
-                }`}
-              >
-                {lang === 'bn' ? 'সব জোন' : 'All Zones'}
-              </button>
-              {DHAKA_DELIVERY_ZONES.map((z) => (
-                <button
-                  key={z.code}
-                  type="button"
-                  onClick={() => setRestaurantZoneFilter(z.code)}
-                  title={z.summary}
                   className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
-                    restaurantZoneFilter === z.code
-                      ? 'bg-[#E21B70] text-white border-[#E21B70]'
-                      : 'bg-[#FFF9FB] text-neutral-700 border-neutral-200 hover:border-[#E21B70]/50'
+                    restaurantZoneFilter === 'all'
+                      ? 'bg-[#2E3138] text-white border-[#2E3138]'
+                      : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-300'
                   }`}
                 >
-                  {z.code} — {lang === 'bn' ? z.nameBn : z.name}
+                  {lang === 'bn' ? 'সব এলাকা (১০টি)' : `All Areas (${restaurants.length})`}
                 </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setRestaurantZoneFilter('NATIONWIDE')}
-                className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
-                  restaurantZoneFilter === 'NATIONWIDE'
-                    ? 'bg-[#E21B70] text-white border-[#E21B70]'
-                    : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-300'
-                }`}
-              >
-                {lang === 'bn' ? 'অন্যান্য জেলা / কাস্টম' : 'Other / Custom Area'}
-              </button>
+                {FOODRON_SERVICE_AREAS.map((sa) => (
+                  <button
+                    key={sa.code}
+                    type="button"
+                    onClick={() => setRestaurantZoneFilter(sa.code)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                      restaurantZoneFilter === sa.code
+                        ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                        : 'bg-[#FFF9FB] text-neutral-700 border-neutral-200 hover:border-[#E21B70]/50'
+                    }`}
+                  >
+                    {lang === 'bn' ? sa.nameBn : sa.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {FOODRON_SERVICE_AREAS.map((preset) => {
+                const liveArea = serviceAreas.find((s) => s.code === preset.code);
+                const isActive = liveArea ? Boolean(liveArea.isActive) : true;
+                const fee = liveArea?.deliveryFee ?? 60;
+                const minOrd = liveArea?.minOrder ?? 250;
+                const restCount = restaurants.filter((r) =>
+                  String(r.area || '').toLowerCase().includes(preset.code)
+                ).length;
+                return (
+                  <div
+                    key={preset.code}
+                    data-testid={`admin-service-area-${preset.code}`}
+                    className={`rounded-xl border p-3 space-y-2 text-xs ${
+                      isActive
+                        ? 'border-emerald-200 bg-emerald-50/40'
+                        : 'border-neutral-200 bg-neutral-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-[#2E3138]">
+                          {preset.name} ({preset.nameBn})
+                        </p>
+                        <p className="text-[11px] text-neutral-500">
+                          {restCount} {lang === 'bn' ? 'টি রেস্টুরেন্ট' : 'restaurants'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingServiceAreaCode === preset.code}
+                        onClick={() =>
+                          handleUpdateServiceArea(preset.code, { isActive: !isActive })
+                        }
+                        className={`px-2.5 py-1 rounded-lg font-bold border transition-colors ${
+                          isActive
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white text-neutral-600 border-neutral-300'
+                        }`}
+                      >
+                        {isActive ? 'Active' : 'Paused'}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-[11px] text-neutral-600 font-semibold">
+                        Delivery Fee (৳)
+                        <input
+                          type="number"
+                          min={0}
+                          max={500}
+                          defaultValue={fee}
+                          key={`sa-fee-${preset.code}-${fee}`}
+                          onBlur={(e) => {
+                            const val = Math.max(0, Math.min(500, Math.round(Number(e.target.value) || 0)));
+                            if (val !== fee) {
+                              handleUpdateServiceArea(preset.code, { deliveryFee: val });
+                            }
+                          }}
+                          className="mt-0.5 w-full px-2 py-1 rounded border border-neutral-200 bg-white text-[#2E3138] font-bold tabular-nums"
+                        />
+                      </label>
+                      <label className="text-[11px] text-neutral-600 font-semibold">
+                        Min Order (৳)
+                        <input
+                          type="number"
+                          min={0}
+                          max={10000}
+                          defaultValue={minOrd}
+                          key={`sa-min-${preset.code}-${minOrd}`}
+                          onBlur={(e) => {
+                            const val = Math.max(0, Math.min(10000, Math.round(Number(e.target.value) || 0)));
+                            if (val !== minOrd) {
+                              handleUpdateServiceArea(preset.code, { minOrder: val });
+                            }
+                          }}
+                          className="mt-0.5 w-full px-2 py-1 rounded border border-neutral-200 bg-white text-[#2E3138] font-bold tabular-nums"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
           <div className="space-y-3">
             {filteredRestaurants.map((rest) => {
               const isMine = myRestaurantIds.has(rest.id);
+              const liveStatus = computeRestaurantLiveStatus(rest);
+              const isOrderingEnabled = Boolean(rest.orderingEnabled);
               return (
                 <div
                   key={rest.id}
+                  data-testid={`admin-restaurant-card-${rest.id}`}
                   className="bg-white rounded-2xl border border-neutral-200 p-4 flex flex-wrap items-center justify-between gap-4"
                 >
                   <div className="flex items-center gap-3">
@@ -6157,14 +6561,37 @@ export function AdminDashboard({
                         <h3 className="font-bold text-sm text-[#2E3138]">
                           {rest.name} ({rest.nameBn})
                         </h3>
+                        {rest.storeType === 'shop' && (
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            Shop
+                          </span>
+                        )}
                         <span
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
                             isMine
                               ? 'bg-[#FFF0F6] text-[#E21B70] border border-[#E21B70]/25'
-                              : 'bg-blue-50 text-blue-700 border border-blue-200'
+                              : isOrderingEnabled
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
                           }`}
                         >
-                          {isMine ? 'My Store' : 'Partner'}
+                          {isMine
+                            ? 'My Store'
+                            : isOrderingEnabled
+                            ? 'Ordering Enabled'
+                            : 'Directory Only'}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                            liveStatus.code === 'open_now'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : liveStatus.code === 'ordering_paused' ||
+                                liveStatus.code === 'temporarily_unavailable'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : 'bg-neutral-100 text-neutral-700 border border-neutral-200'
+                          }`}
+                        >
+                          {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
                         </span>
                         <span
                           className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded ${
@@ -6177,20 +6604,84 @@ export function AdminDashboard({
                         >
                           {rest.status}
                         </span>
-                        {rest.discountPct > 0 && (
+                        {rest.discountPct > 0 && isOrderingEnabled && (
                           <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-400 text-[#1F2937]">
                             🏷️ {rest.discountPct}% OFF
                           </span>
                         )}
                       </div>
                       <p className="text-xs text-neutral-500">
-                        {rest.area} · {rest.cuisine} · Fee ৳{rest.deliveryFee} · Min ৳{rest.minOrder} · Mode:{' '}
-                        {rest.deliveryMode}
+                        {rest.area} · {rest.cuisine} · {rest.openingHours} · Fee ৳{rest.deliveryFee} · Min ৳{rest.minOrder}
+                        {rest.email ? ` · Gmail: ${rest.email}` : ''}
+                      </p>
+                      <p className="text-[11px] text-neutral-400 truncate max-w-xl">
+                        {rest.address}
+                        {rest.menuVerifiedAt
+                          ? ` · Menu verified ${new Date(rest.menuVerifiedAt).toLocaleDateString('en-GB', {
+                              day: 'numeric',
+                              month: 'short',
+                              year: 'numeric',
+                            })}`
+                          : ''}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      data-testid={`admin-toggle-ordering-${rest.id}`}
+                      disabled={Boolean(busyActions[`rest-${rest.id}-ordering`])}
+                      onClick={() =>
+                        handleUpdateRestaurant(rest.id, { orderingEnabled: !isOrderingEnabled })
+                      }
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-bold disabled:opacity-60 ${
+                        isOrderingEnabled
+                          ? 'border-emerald-500 bg-emerald-600 text-white'
+                          : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                      }`}
+                    >
+                      {busyActions[`rest-${rest.id}-ordering`] && (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      )}
+                      <span>
+                        {isOrderingEnabled ? 'Ordering Enabled ✓' : 'Enable Ordering'}
+                      </span>
+                    </button>
+
+                    <select
+                      data-testid={`admin-avail-select-${rest.id}`}
+                      value={(rest.availabilityOverride as AvailabilityOverride) || 'auto'}
+                      disabled={Boolean(busyActions[`rest-${rest.id}-avail`])}
+                      aria-label={`Availability override for ${rest.name}`}
+                      onChange={(e) =>
+                        handleUpdateRestaurant(rest.id, {
+                          availabilityOverride: e.target.value as AvailabilityOverride,
+                        })
+                      }
+                      className="px-2 py-1 border border-neutral-200 rounded bg-white font-semibold text-[#2E3138]"
+                    >
+                      <option value="auto">Auto (Dhaka Hours)</option>
+                      <option value="open_now">Force Open Now</option>
+                      <option value="closed">Force Closed</option>
+                      <option value="temporarily_unavailable">Temporarily Unavailable</option>
+                      <option value="ordering_paused">Ordering Paused</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(busyActions[`rest-${rest.id}-sync`])}
+                      onClick={() => handleQuickSyncRestaurantMenu(rest)}
+                      aria-label={`Sync website menu for ${rest.name}`}
+                      className="px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${
+                          busyActions[`rest-${rest.id}-sync`] ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>{lang === 'bn' ? 'মেনু সিঙ্ক' : 'Sync Menu'}</span>
+                    </button>
                     {onOpenVendorStore && (
                       <button
                         type="button"
@@ -6198,7 +6689,7 @@ export function AdminDashboard({
                         className="px-2.5 py-1 rounded border border-[#E21B70]/40 bg-[#FFF0F6] text-[#E21B70] hover:bg-[#FFE4EF] font-semibold inline-flex items-center gap-1"
                       >
                         <Store className="w-3 h-3" />
-                        <span>{lang === 'bn' ? 'মেনু ও API হাব' : 'Menu & API Hub'}</span>
+                        <span>{lang === 'bn' ? 'মেনু ও দাম' : 'Manage Menu'}</span>
                       </button>
                     )}
                     <button
@@ -6210,28 +6701,6 @@ export function AdminDashboard({
                       <Pencil className="w-3 h-3" />
                       <span>Edit</span>
                     </button>
-
-                  <label className="inline-flex items-center gap-1 text-neutral-700 font-semibold">
-                    <span>Offer %</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={90}
-                      key={`offer-${rest.id}-${rest.discountPct}`}
-                      defaultValue={rest.discountPct}
-                      aria-label={`Offer % for ${rest.name}`}
-                      onBlur={(e) => {
-                        const nextPct = Math.max(
-                          0,
-                          Math.min(90, Math.round(Number(e.target.value) || 0))
-                        );
-                        if (nextPct !== rest.discountPct) {
-                          handleUpdateRestaurant(rest.id, { discountPct: nextPct });
-                        }
-                      }}
-                      className="w-14 px-2 py-1 border border-amber-300 bg-amber-50/70 rounded text-center tabular-nums font-bold text-[#2E3138]"
-                    />
-                  </label>
 
                   <label className="inline-flex items-center gap-1 text-neutral-600">
                     <span>Comm %</span>
@@ -6247,38 +6716,6 @@ export function AdminDashboard({
                     />
                   </label>
 
-                  <select
-                    value={rest.subscriptionPlan}
-                    onChange={(e) =>
-                      handleUpdateRestaurant(rest.id, {
-                        subscriptionPlan: e.target.value as 'free' | 'basic' | 'premium' | 'enterprise',
-                      })
-                    }
-                    aria-label={`Plan for ${rest.name}`}
-                    className="px-2 py-1 border border-neutral-200 rounded bg-white"
-                  >
-                    <option value="free">Free</option>
-                    <option value="basic">Basic</option>
-                    <option value="premium">Premium</option>
-                    <option value="enterprise">Enterprise</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    disabled={Boolean(busyActions[`rest-${rest.id}-sponsor`])}
-                    onClick={() => handleUpdateRestaurant(rest.id, { isSponsored: !rest.isSponsored })}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-semibold disabled:opacity-60 ${
-                      rest.isSponsored
-                        ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
-                        : 'border-neutral-200 text-neutral-600'
-                    }`}
-                  >
-                    {busyActions[`rest-${rest.id}-sponsor`] && (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    )}
-                    <span>{rest.isSponsored ? 'Sponsored' : 'Sponsor'}</span>
-                  </button>
-
                   <button
                     type="button"
                     disabled={Boolean(busyActions[`rest-${rest.id}-open`])}
@@ -6292,7 +6729,7 @@ export function AdminDashboard({
                     {busyActions[`rest-${rest.id}-open`] && (
                       <Loader2 className="w-3 h-3 animate-spin" />
                     )}
-                    <span>{rest.isOpen ? 'Open' : 'Closed'}</span>
+                    <span>{rest.isOpen ? 'Active' : 'Closed'}</span>
                   </button>
 
                   {rest.status !== 'approved' ? (
@@ -6506,7 +6943,7 @@ export function AdminDashboard({
 
                       <div className="grid grid-cols-2 gap-1.5">
                         <select
-                          value={o.status}
+                          value={normalizeOrderStatusOptionValue(o.status)}
                           aria-label={`Active order status for ${o.orderNumber}`}
                           onChange={(e) =>
                             handleOrderOverride(o.id, { status: e.target.value as OrderStatus })
@@ -6515,7 +6952,7 @@ export function AdminDashboard({
                         >
                           {ORDER_STATUS_OPTIONS.map((st) => (
                             <option key={st} value={st}>
-                              {st.replace(/_/g, ' ')}
+                              {getFoodronOrderStatusLabel(st, lang)}
                             </option>
                           ))}
                         </select>
@@ -6651,22 +7088,43 @@ export function AdminDashboard({
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 {[
                   {
+                    id: 'all' as const,
+                    label: lang === 'bn' ? `সব অর্ডার (${orders.length})` : `All Orders (${orders.length})`,
+                  },
+                  {
+                    id: 'pending_confirmation' as const,
+                    label:
+                      lang === 'bn'
+                        ? `রেস্টুরেন্ট পেন্ডিং (${pendingConfirmationOrders.length})`
+                        : `Pending Confirmation (${pendingConfirmationOrders.length})`,
+                  },
+                  {
+                    id: 'accepted' as const,
+                    label:
+                      lang === 'bn'
+                        ? `গৃহীত (${acceptedOrders.length})`
+                        : `Accepted (${acceptedOrders.length})`,
+                  },
+                  {
+                    id: 'rejected' as const,
+                    label:
+                      lang === 'bn'
+                        ? `বাতিল / রিজেক্টেড (${rejectedOrders.length})`
+                        : `Rejected (${rejectedOrders.length})`,
+                  },
+                  {
                     id: 'active' as const,
                     label:
                       lang === 'bn'
-                        ? `অ্যাক্টিভ ডেলিভারি (${activeDeliveryOrders.length})`
-                        : `Active Delivery Orders (${activeDeliveryOrders.length})`,
-                  },
-                  {
-                    id: 'all' as const,
-                    label: lang === 'bn' ? `সব অর্ডার (${orders.length})` : `All Orders (${orders.length})`,
+                        ? `চলমান অর্ডার (${activeDeliveryOrders.length})`
+                        : `Active (${activeDeliveryOrders.length})`,
                   },
                   {
                     id: 'closed' as const,
                     label:
                       lang === 'bn'
                         ? `সম্পন্ন / বাতিল (${orders.length - activeDeliveryOrders.length})`
-                        : `Completed / Cancelled (${orders.length - activeDeliveryOrders.length})`,
+                        : `Closed (${orders.length - activeDeliveryOrders.length})`,
                   },
                 ].map((flt) => (
                   <button
@@ -6693,8 +7151,8 @@ export function AdminDashboard({
                   aria-label={lang === 'bn' ? 'বারকোড বা অর্ডার নম্বর স্ক্যান করুন' : 'Scan or search barcode, order number, or consignment'}
                   placeholder={
                     lang === 'bn'
-                      ? 'বারকোড / INV-FD / কনসাইনমেন্ট খুঁজুন...'
-                      : 'Scan barcode, INV-FD, or order #...'
+                      ? 'বারকোড / FD-1001 খুঁজুন...'
+                      : 'Scan barcode or FD-1001...'
                   }
                   className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-neutral-200 bg-neutral-50 focus:bg-white focus:border-[#E21B70] text-xs font-mono-nums outline-none"
                 />
@@ -6729,7 +7187,7 @@ export function AdminDashboard({
                     </td>
                     <td className="py-2.5">
                       <select
-                        value={o.status}
+                        value={normalizeOrderStatusOptionValue(o.status)}
                         aria-label={`Order status for ${o.orderNumber}`}
                         onChange={(e) =>
                           handleOrderOverride(o.id, { status: e.target.value as OrderStatus })
@@ -6738,7 +7196,7 @@ export function AdminDashboard({
                       >
                         {ORDER_STATUS_OPTIONS.map((st) => (
                           <option key={st} value={st}>
-                            {st.replace(/_/g, ' ')}
+                            {getFoodronOrderStatusLabel(st, lang)}
                           </option>
                         ))}
                       </select>
@@ -6765,6 +7223,24 @@ export function AdminDashboard({
                     </td>
                     <td className="py-2.5 text-right font-semibold">{formatBdt(o.totalAmount, lang)}</td>
                     <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                      {o.status === 'pending_confirmation' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOrderOverride(o.id, { status: 'accepted' })}
+                            className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                          >
+                            {lang === 'bn' ? 'Accept' : 'Accept'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOrderOverride(o.id, { status: 'rejected' })}
+                            className="px-2 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-bold"
+                          >
+                            {lang === 'bn' ? 'Reject' : 'Reject'}
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => openEditOrderModal(o)}
@@ -6831,6 +7307,106 @@ export function AdminDashboard({
                 ))}
               </tbody>
             </table>
+          </div>
+
+          {/* Restaurant & Customer Order Email Delivery Logs */}
+          <div
+            data-testid="admin-order-email-logs-card"
+            className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Mail className="w-4 h-4 text-[#E21B70]" />
+                <h3 className="font-bold text-sm text-[#2E3138]">
+                  {lang === 'bn'
+                    ? `অর্ডার ইমেইল ডেলিভারি লগ (${emailLogs.length})`
+                    : `Restaurant & Customer Email Delivery Logs (${emailLogs.length})`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadAdmin(true)}
+                className="px-2.5 py-1 rounded-lg border border-neutral-200 hover:border-[#E21B70] text-xs font-semibold text-neutral-700 inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>{lang === 'bn' ? 'রিফ্রেশ' : 'Refresh'}</span>
+              </button>
+            </div>
+            {emailLogs.length === 0 ? (
+              <p className="text-xs text-neutral-500">
+                {lang === 'bn'
+                  ? 'এখনো কোনো অর্ডার ইমেইল পাঠানো হয়নি।'
+                  : 'No restaurant or customer order emails logged yet.'}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead>
+                    <tr className="border-b border-neutral-200 text-neutral-500">
+                      <th className="py-2">Order</th>
+                      <th className="py-2">Recipient Email</th>
+                      <th className="py-2">Event / Subject</th>
+                      <th className="py-2">Delivery Status</th>
+                      <th className="py-2 text-right">Time / Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {emailLogs.slice(0, 25).map((log) => {
+                      const role = resolveEmailLogRecipientRole(log.statusEvent, log.subject);
+                      const rolePill =
+                        role === 'admin'
+                          ? { label: 'Admin', cls: 'bg-neutral-900 text-white' }
+                          : role === 'restaurant'
+                          ? { label: 'Restaurant Owner', cls: 'bg-[#FFF0F6] text-[#E21B70] border border-[#E21B70]/30' }
+                          : role === 'rider'
+                          ? { label: 'Rider', cls: 'bg-blue-50 text-blue-700 border border-blue-200' }
+                          : { label: 'Customer', cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200' };
+                      return (
+                      <tr key={log.id} className="border-b border-neutral-100">
+                        <td className="py-2 font-mono-nums font-bold">{log.orderNumber}</td>
+                        <td className="py-2">
+                          <span className={`inline-block mr-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold ${rolePill.cls}`}>
+                            {rolePill.label}
+                          </span>
+                          <span>{log.recipientEmail}</span>
+                        </td>
+                        <td className="py-2">
+                          <span className="font-semibold text-[#2E3138]">{log.statusEvent}</span>
+                          <div className="text-[11px] text-neutral-400 truncate max-w-xs">{log.subject}</div>
+                        </td>
+                        <td className="py-2">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              log.providerStatus === 'sent'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            {log.providerStatus === 'sent'
+                              ? `Sent (${log.deliveryProvider})`
+                              : `${log.providerStatus} (${log.deliveryProvider})`}
+                          </span>
+                        </td>
+                        <td className="py-2 text-right whitespace-nowrap space-x-2">
+                          <span className="text-[11px] text-neutral-400">
+                            {new Date(log.sentAt).toLocaleString()}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={resendingLogId === log.id}
+                            onClick={() => handleResendEmailLog(log.id)}
+                            className="px-2 py-0.5 rounded border border-neutral-200 hover:border-[#E21B70] text-[11px] font-bold"
+                          >
+                            {resendingLogId === log.id ? 'Sending...' : 'Resend'}
+                          </button>
+                        </td>
+                      </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       ) : tab === 'finance' ? (
@@ -8348,7 +8924,13 @@ export function AdminDashboard({
                   customOptionLabel={
                     lang === 'bn' ? '+ কাস্টম ক্যাটাগরি যোগ...' : '+ Add Custom Category...'
                   }
-                  presets={FOOD_CATEGORY_PRESET_OPTIONS.map((cat) => ({ value: cat, label: cat }))}
+                  presets={(
+                    normalizeStoreType(
+                      restaurants.find((r) => r.id === productModal.restaurantId)?.storeType
+                    ) === 'shop'
+                      ? [...SHOP_PRODUCT_CATEGORIES, ...FOOD_CATEGORY_PRESET_OPTIONS]
+                      : FOOD_CATEGORY_PRESET_OPTIONS
+                  ).map((cat) => ({ value: cat, label: cat }))}
                 />
               </div>
               <div>
@@ -8372,14 +8954,57 @@ export function AdminDashboard({
                 />
               </div>
               <div>
-                <label className="block font-semibold text-neutral-700 mb-1">Price (BDT ৳)</label>
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  {lang === 'bn' ? 'কাস্টমার দাম (BDT ৳)' : 'Storefront Price (BDT ৳)'}
+                </label>
                 <input
                   required
                   type="number"
                   min="10"
                   value={productModal.price}
                   onChange={(e) => setProductModal({ ...productModal, price: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  {lang === 'bn'
+                    ? 'রেস্টুরেন্ট মূল দাম (অপশনাল ৳)'
+                    : 'Partner Base Menu Price (Optional ৳)'}
+                </label>
+                <input
+                  type="number"
+                  min="10"
+                  placeholder="e.g. 420"
+                  value={productModal.basePrice}
+                  onChange={(e) => {
+                    const nextBaseStr = e.target.value;
+                    const nextBase = Math.round(Number(nextBaseStr));
+                    const targetRest = restaurants.find(
+                      (r) => r.id === Number(productModal.restaurantId)
+                    );
+                    if (
+                      nextBaseStr.trim() &&
+                      nextBase > 0 &&
+                      targetRest?.pricingMode === 'affiliate_markup'
+                    ) {
+                      const markedUp = computeAffiliateMarkedUpPrice({
+                        basePrice: nextBase,
+                        pricingMode: targetRest.pricingMode,
+                        commissionType: targetRest.commissionType,
+                        commissionRate: targetRest.commissionRate,
+                        fixedCommission: targetRest.fixedCommission,
+                      }).customerPrice;
+                      setProductModal({
+                        ...productModal,
+                        basePrice: nextBaseStr,
+                        price: String(markedUp),
+                      });
+                    } else {
+                      setProductModal({ ...productModal, basePrice: nextBaseStr });
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
                 />
               </div>
               <div>
@@ -8394,7 +9019,7 @@ export function AdminDashboard({
                   onChange={(e) =>
                     setProductModal({ ...productModal, discountPrice: e.target.value })
                   }
-                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
                 />
               </div>
             </div>
@@ -8716,23 +9341,54 @@ export function AdminDashboard({
                 />
               </div>
               <div>
-                <label className="block font-semibold text-neutral-700 mb-1">Cuisine</label>
+                <label className="block font-semibold text-neutral-700 mb-1">Store Type</label>
+                <select
+                  value={restaurantModal.storeType}
+                  onChange={(e) => {
+                    const nextType = e.target.value as 'restaurant' | 'shop';
+                    setRestaurantModal({
+                      ...restaurantModal,
+                      storeType: nextType,
+                      cuisine:
+                        nextType === 'shop' &&
+                        (restaurantModal.cuisine === 'Bangladeshi' || !restaurantModal.cuisine)
+                          ? 'Supermarket'
+                          : nextType === 'restaurant' && restaurantModal.cuisine === 'Supermarket'
+                          ? 'Bangladeshi'
+                          : restaurantModal.cuisine,
+                    });
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="restaurant">Restaurant</option>
+                  <option value="shop">Shop (Grocery / Pharmacy / Bazar)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  {restaurantModal.storeType === 'shop' ? 'Shop Category' : 'Category / Cuisine'}
+                </label>
                 <SelectWithCustom
                   required
                   lang={lang}
                   value={restaurantModal.cuisine}
                   onChange={(val) => setRestaurantModal({ ...restaurantModal, cuisine: val })}
-                  storageKey="cuisines"
-                  ariaLabel="Restaurant cuisine"
+                  storageKey={restaurantModal.storeType === 'shop' ? 'shop_categories' : 'cuisines'}
+                  ariaLabel="Store category or cuisine"
                   placeholder={
-                    lang === 'bn'
+                    restaurantModal.storeType === 'shop'
+                      ? 'Custom category (e.g. Supermarket, Kacha Bazar)'
+                      : lang === 'bn'
                       ? 'কাস্টম কুইজিন লিখুন (যেমন: মেজবানি)'
                       : 'Custom cuisine (e.g. Seafood, Mezbani)'
                   }
                   customOptionLabel={
-                    lang === 'bn' ? '+ কাস্টম কুইজিন যোগ...' : '+ Add Custom Cuisine...'
+                    lang === 'bn' ? '+ কাস্টম ধরন যোগ...' : '+ Add Custom Category...'
                   }
-                  presets={CUISINE_PRESET_OPTIONS.map((c) => ({ value: c, label: c }))}
+                  presets={(restaurantModal.storeType === 'shop'
+                    ? SHOP_CUISINE_PRESETS
+                    : CUISINE_PRESET_OPTIONS
+                  ).map((c) => ({ value: c, label: c }))}
                 />
               </div>
               <div>
@@ -8864,14 +9520,58 @@ export function AdminDashboard({
                 />
               </div>
               <div>
-                <label className="block font-semibold text-neutral-700 mb-1">Opening Hours</label>
+                <label className="block font-semibold text-neutral-700 mb-1">Opening Hours Label</label>
                 <input
                   value={restaurantModal.openingHours}
                   onChange={(e) =>
                     setRestaurantModal({ ...restaurantModal, openingHours: e.target.value })
                   }
+                  placeholder="11:00 AM - 11:00 PM"
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold text-neutral-700 mb-1">Opens (24h Dhaka)</label>
+                  <input
+                    type="time"
+                    value={restaurantModal.openingTime}
+                    onChange={(e) =>
+                      setRestaurantModal({ ...restaurantModal, openingTime: e.target.value })
+                    }
+                    className="w-full px-2.5 py-2 text-sm border border-neutral-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-neutral-700 mb-1">Closes (24h Dhaka)</label>
+                  <input
+                    type="time"
+                    value={restaurantModal.closingTime}
+                    onChange={(e) =>
+                      setRestaurantModal({ ...restaurantModal, closingTime: e.target.value })
+                    }
+                    className="w-full px-2.5 py-2 text-sm border border-neutral-200 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">Availability Override</label>
+                <select
+                  value={restaurantModal.availabilityOverride}
+                  onChange={(e) =>
+                    setRestaurantModal({
+                      ...restaurantModal,
+                      availabilityOverride: e.target.value as AvailabilityOverride,
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="auto">Auto (Opening Hours)</option>
+                  <option value="open_now">Open Now</option>
+                  <option value="closed">Closed</option>
+                  <option value="temporarily_unavailable">Temporarily Unavailable</option>
+                  <option value="ordering_paused">Ordering Paused</option>
+                </select>
               </div>
               <div>
                 <label className="block font-semibold text-neutral-700 mb-1">Contact Phone</label>
@@ -8930,9 +9630,43 @@ export function AdminDashboard({
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
                 >
                   <option value="platform">Foodron Platform Fleet</option>
-                  <option value="restaurant">Own Restaurant Rider</option>
+                  <option value="restaurant">Own Restaurant Rider (Self-Delivery)</option>
                   <option value="third_party">3rd Party Courier</option>
                 </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  {lang === 'bn' ? 'প্রাইসিং মডেল (Affiliate)' : 'Commission Pricing Mode'}
+                </label>
+                <select
+                  value={restaurantModal.pricingMode}
+                  onChange={(e) =>
+                    setRestaurantModal({
+                      ...restaurantModal,
+                      pricingMode: e.target.value as 'commission_deduct' | 'affiliate_markup',
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="affiliate_markup">Affiliate Markup (Base Price + Comm%)</option>
+                  <option value="commission_deduct">Standard (Deduct Comm% from Menu)</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  {lang === 'bn'
+                    ? 'পার্টনার ওয়েবসাইট / মেনু URL (Auto-Sync)'
+                    : 'Partner Website / Menu URL (for Auto-Sync)'}
+                </label>
+                <input
+                  type="url"
+                  value={restaurantModal.sourceWebsiteUrl}
+                  onChange={(e) =>
+                    setRestaurantModal({ ...restaurantModal, sourceWebsiteUrl: e.target.value })
+                  }
+                  placeholder="https://kacchibhai.com/menu"
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
               </div>
               <div>
                 <label className="block font-semibold text-neutral-700 mb-1">Store Status</label>
@@ -9020,6 +9754,17 @@ export function AdminDashboard({
                 />
               </div>
               <div className="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1 font-semibold text-neutral-700">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-emerald-700">
+                  <input
+                    type="checkbox"
+                    data-testid="restaurant-modal-ordering-enabled"
+                    checked={restaurantModal.orderingEnabled}
+                    onChange={(e) =>
+                      setRestaurantModal({ ...restaurantModal, orderingEnabled: e.target.checked })
+                    }
+                  />
+                  <span>Ordering Enabled (Live Customer Email Orders)</span>
+                </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -9028,7 +9773,7 @@ export function AdminDashboard({
                       setRestaurantModal({ ...restaurantModal, isOpen: e.target.checked })
                     }
                   />
-                  <span>Store Open</span>
+                  <span>Store Active</span>
                 </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -9199,6 +9944,7 @@ export function AdminDashboard({
             setRestaurantModal({
               name: preset.name,
               nameBn: preset.nameBn,
+              storeType: 'restaurant',
               cuisine: preset.cuisine,
               area: preset.area,
               address: preset.address,
@@ -9215,9 +9961,15 @@ export function AdminDashboard({
               priceTier: preset.priceTier,
               discountPct: '0',
               openingHours: preset.openingHours,
-              deliveryMode: 'platform',
+              openingTime: '11:00',
+              closingTime: '23:00',
+              orderingEnabled: true,
+              availabilityOverride: 'open_now',
+              deliveryMode: preset.deliveryMode || 'restaurant',
+              sourceWebsiteUrl: preset.sourceWebsiteUrl || '',
+              pricingMode: preset.pricingMode || 'affiliate_markup',
               commissionType: 'percentage',
-              commissionRate: '15.00',
+              commissionRate: preset.commissionRate || '15.00',
               fixedCommission: '0',
               subscriptionPlan: 'basic',
               status: 'approved',
@@ -9227,6 +9979,122 @@ export function AdminDashboard({
             });
           }}
         />
+      )}
+
+      {/* Partner Restaurant Website Menu Sync Modal */}
+      {syncMenuModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSubmitSyncMenuModal}
+            className="bg-white rounded-2xl border border-neutral-200 max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-base text-[#2E3138]">
+                  {lang === 'bn'
+                    ? `${syncMenuModal.restaurantName} — ওয়েবসাইট মেনু সিঙ্ক`
+                    : `${syncMenuModal.restaurantName} — Website Menu Sync`}
+                </h3>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  {lang === 'bn'
+                    ? 'পার্টনার ওয়েবসাইট থেকে আপডেটেড মেনু, দাম ও তথ্য নিয়ে কমিশন যোগ করে সাইটে দেখাবে।'
+                    : 'Fetches updated dishes and prices from the partner website and applies your affiliate markup.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSyncMenuModal(null)}
+                aria-label="Close website sync modal"
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {syncMenuModal.error && (
+              <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                {syncMenuModal.error}
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  {lang === 'bn' ? 'পার্টনার ওয়েবসাইট / মেনু URL' : 'Partner Menu Website URL'}
+                </label>
+                <input
+                  type="url"
+                  value={syncMenuModal.sourceWebsiteUrl}
+                  onChange={(e) =>
+                    setSyncMenuModal({ ...syncMenuModal, sourceWebsiteUrl: e.target.value })
+                  }
+                  placeholder="https://kacchibhai.com/menu"
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  {lang === 'bn' ? 'প্রাইসিং মোড' : 'Pricing Mode'}
+                </label>
+                <select
+                  value={syncMenuModal.pricingMode}
+                  onChange={(e) =>
+                    setSyncMenuModal({
+                      ...syncMenuModal,
+                      pricingMode: e.target.value as 'commission_deduct' | 'affiliate_markup',
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                >
+                  <option value="affiliate_markup">Affiliate Markup (Base Price + Comm%)</option>
+                  <option value="commission_deduct">Standard (Keep Base Menu Price)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  {lang === 'bn'
+                    ? 'কাস্টম মেনু JSON / HTML ফিড (যদি ওয়েবসাইট স্ক্র্যাপিং ব্লক করে)'
+                    : 'Optional JSON / HTML Menu Feed (if site blocks automated fetch)'}
+                </label>
+                <textarea
+                  rows={5}
+                  value={syncMenuModal.rawFeedPayload}
+                  onChange={(e) =>
+                    setSyncMenuModal({ ...syncMenuModal, rawFeedPayload: e.target.value })
+                  }
+                  placeholder='[{"name":"Basmati Kacchi (Half)","basePrice":480,"category":"Kacchi"}]'
+                  className="w-full px-3 py-2 text-xs font-mono border border-neutral-200 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setSyncMenuModal(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700"
+              >
+                {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={syncingMenuModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingMenuModal ? 'animate-spin' : ''}`} />
+                <span>
+                  {syncingMenuModal
+                    ? lang === 'bn'
+                      ? 'সিঙ্ক হচ্ছে...'
+                      : 'Syncing...'
+                    : lang === 'bn'
+                    ? 'এখনই মেনু সিঙ্ক করুন'
+                    : 'Fetch & Sync Menu'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Payment Gateway API Configuration Modal (bKash / Nagad / SSLCommerz / Future Gateways) */}
@@ -9897,6 +10765,7 @@ export function AdminDashboard({
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
                 >
                   <option value="online_food_cash_delivery">Online Food + Cash Delivery</option>
+                  <option value="pay_after_delivery_bkash">Self-Delivery + bKash After Delivery</option>
                   <option value="full_online">Full Online Paid</option>
                   <option value="legacy_cod">Cash on Delivery</option>
                 </select>

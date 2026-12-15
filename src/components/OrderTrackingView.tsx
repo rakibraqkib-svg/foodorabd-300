@@ -47,6 +47,7 @@ import {
   shouldCruiseRiderAlongRoute,
 } from '../lib/rider-motion';
 import { playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
+import { getFoodronOrderStatusLabel } from '../lib/foodron-directory-logic';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import type {
   Lang,
@@ -68,14 +69,24 @@ interface OrderTrackingViewProps {
 }
 
 const STEPS = [
-  { key: 'confirmed', labelBn: 'অর্ডার কনফার্মড', labelEn: 'Order Confirmed' },
-  { key: 'accepted', labelBn: 'রেস্টুরেন্ট গ্রহণ করেছে', labelEn: 'Accepted by Kitchen' },
-  { key: 'preparing', labelBn: 'খাবার তৈরি হচ্ছে', labelEn: 'Preparing Food' },
+  { key: 'pending_confirmation', labelBn: 'রেস্টুরেন্টের অনুমোদনের অপেক্ষায়', labelEn: 'Pending Restaurant Confirmation' },
+  { key: 'accepted', labelBn: 'গৃহীত (Accepted)', labelEn: 'Accepted' },
+  { key: 'preparing', labelBn: 'প্রস্তুত হচ্ছে (Preparing)', labelEn: 'Preparing' },
   { key: 'ready', labelBn: 'পিকআপের জন্য প্রস্তুত', labelEn: 'Ready for Pickup' },
-  { key: 'rider_assigned', labelBn: 'রাইডার নির্ধারিত', labelEn: 'Rider Assigned' },
-  { key: 'on_the_way', labelBn: 'পথে রয়েছে', labelEn: 'On the Way' },
+  { key: 'on_the_way', labelBn: 'ডেলিভারির পথে', labelEn: 'Out for Delivery' },
   { key: 'delivered', labelBn: 'ডেলিভারি সম্পন্ন', labelEn: 'Delivered' },
 ];
+
+function resolveTrackingStepIndex(status: string): number {
+  const s = String(status || '').toLowerCase();
+  if (s === 'pending_confirmation' || s === 'confirmed') return 0;
+  if (s === 'accepted') return 1;
+  if (s === 'preparing') return 2;
+  if (s === 'ready' || s === 'rider_assigned') return 3;
+  if (s === 'picked_up' || s === 'on_the_way') return 4;
+  if (s === 'delivered') return 5;
+  return -1;
+}
 
 export function OrderTrackingView({
   orderId,
@@ -96,6 +107,7 @@ export function OrderTrackingView({
   >([]);
   const [publicRedacted, setPublicRedacted] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [selectedDeliveryGateway, setSelectedDeliveryGateway] = useState<string>('bkash');
   const [payingDeliveryOnline, setPayingDeliveryOnline] = useState(false);
@@ -162,17 +174,21 @@ export function OrderTrackingView({
       setTransactions(res.transactions ?? []);
       setHistory(res.history);
       setPublicRedacted(Boolean(res.publicRedacted || !res.order.trackingToken));
+      setLoadError(null);
       if (res.order.customerEmail && !trackEmailInput) {
         setTrackEmailInput(res.order.customerEmail);
       }
     } catch (err) {
-      console.error(err);
+      setLoadError(err instanceof Error ? err.message : 'Unable to load order details');
     } finally {
       setLoading(false);
     }
   }, [orderId, initialToken, lang]);
 
-  const isTerminal = order?.status === 'delivered' || order?.status === 'cancelled';
+  const isTerminal =
+    order?.status === 'delivered' ||
+    order?.status === 'cancelled' ||
+    order?.status === 'rejected';
 
   useEffect(() => {
     prevStatusRef.current = null;
@@ -247,6 +263,10 @@ export function OrderTrackingView({
       setSelectedDeliveryGateway(onlineGateways[0].code);
     }
   }, [order?.id, order?.paymentMethod, onlineGateways]);
+
+  const [postDeliveryBkashTxId, setPostDeliveryBkashTxId] = useState('');
+  const [payingPostDeliveryBkash, setPayingPostDeliveryBkash] = useState(false);
+  const [postDeliveryBkashError, setPostDeliveryBkashError] = useState<string | null>(null);
 
   const handleVerifyPayment = async () => {
     if (!order) return;
@@ -354,7 +374,7 @@ export function OrderTrackingView({
     setReviewSubmitted(true);
   };
 
-  if (loading || !order) {
+  if (loading) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-12">
         <div className="h-40 rounded-2xl bg-neutral-100 animate-pulse" />
@@ -362,8 +382,35 @@ export function OrderTrackingView({
     );
   }
 
-  const currentIdx = STEPS.findIndex((s) => s.key === order.status);
-  const isCancelled = order.status === 'cancelled';
+  if (!order) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-12">
+        <div className="rounded-2xl border border-neutral-200 bg-white p-6 text-center space-y-3 shadow-sm">
+          <p className="text-base font-bold text-[#2E3138]">
+            {lang === 'bn' ? 'অর্ডারটি লোড করা যায়নি' : 'Could Not Load Order'}
+          </p>
+          <p className="text-xs text-neutral-500">
+            {loadError ||
+              (lang === 'bn'
+                ? 'অর্ডারটি খুঁজে পাওয়া যায়নি অথবা আপনার সেশন/টোকেন সঠিক নয়।'
+                : 'Order not found or tracking token is missing.')}
+          </p>
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-semibold hover:bg-[#C4135E]"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{lang === 'bn' ? 'মার্কেটপ্লেসে ফিরুন' : 'Back to Storefront'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const currentIdx = resolveTrackingStepIndex(order.status);
+  const isRejected = order.status === 'rejected';
+  const isCancelled = order.status === 'cancelled' || isRejected;
   const etaSummary = computeOrderEtaSummary({
     status: order.status,
     estimatedMinutes: order.estimatedMinutes,
@@ -450,10 +497,24 @@ export function OrderTrackingView({
       <div className="bg-white rounded-2xl border border-neutral-200 p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-mono-nums text-neutral-500">
-              {order.orderNumber} · {order.deliveryProvider}
-              {order.consignmentId ? ` (${order.consignmentId})` : ''}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-mono-nums text-neutral-500">
+                {order.orderNumber} · {order.deliveryProvider}
+                {order.consignmentId ? ` (${order.consignmentId})` : ''}
+              </p>
+              <span
+                data-testid="tracking-order-status-badge"
+                className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                  isRejected || order.status === 'cancelled'
+                    ? 'bg-red-50 text-red-700 border-red-200'
+                    : order.status === 'delivered'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-[#FFF0F6] text-[#E21B70] border-[#E21B70]/25'
+                }`}
+              >
+                {getFoodronOrderStatusLabel(order.status, lang)}
+              </span>
+            </div>
             <h1 className="text-2xl font-bold text-[#2E3138] mt-1">{order.restaurantName}</h1>
             <p className="text-sm text-neutral-600 mt-1">
               {lang === 'bn' ? 'ডেলিভারি ঠিকানা:' : 'Delivering to:'} {order.deliveryAddress}
@@ -481,6 +542,68 @@ export function OrderTrackingView({
 
         {/* Payment Summary Banner */}
         {(() => {
+          const isPostDeliveryBkash = order.paymentSplitMode === 'pay_after_delivery_bkash';
+          if (isPostDeliveryBkash) {
+            return (
+              <div
+                data-testid="tracking-post-delivery-bkash-summary"
+                className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs"
+              >
+                <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-[#2E3138]">
+                      {lang === 'bn'
+                        ? 'রেস্টুরেন্ট নিজস্ব ডেলিভারি'
+                        : 'Restaurant Self-Delivery'}
+                    </p>
+                    <p className="text-[10px] text-neutral-600">
+                      {order.status === 'delivered'
+                        ? lang === 'bn'
+                          ? 'ডেলিভারি সম্পন্ন হয়েছে'
+                          : 'Delivered by restaurant rider'
+                        : lang === 'bn'
+                        ? `${order.restaurantName} নিজস্ব রাইডারে পৌঁছে দেবে`
+                        : `${order.restaurantName} delivers via own fleet`}
+                    </p>
+                  </div>
+                  <span className="font-bold text-xs text-[#2E3138] uppercase">
+                    {order.status.replace(/_/g, ' ')}
+                  </span>
+                </div>
+
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 ${
+                    order.paymentStatus === 'paid'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                      : 'border-[#E21B70]/30 bg-[#FFF0F6] text-[#2E3138]'
+                  }`}
+                >
+                  <div>
+                    <p className="font-bold">
+                      {order.paymentStatus === 'paid'
+                        ? lang === 'bn'
+                          ? 'বিকাশ পেমেন্ট সম্পন্ন'
+                          : 'Paid via bKash'
+                        : lang === 'bn'
+                        ? 'ডেলিভারির পর বিকাশ পেমেন্ট'
+                        : 'bKash Payment After Delivery'}
+                    </p>
+                    <p className="text-[10px] opacity-85">
+                      {order.paymentStatus === 'paid'
+                        ? `TrxID: ${order.paymentTxId || 'Verified'}`
+                        : lang === 'bn'
+                        ? 'ডেলিভারি পেলে নিচে বিকাশ পেমেন্ট সম্পন্ন করুন'
+                        : 'Pay on this page once your order arrives'}
+                    </p>
+                  </div>
+                  <span className="font-bold text-sm tabular-nums text-[#E21B70]">
+                    {formatBdt(order.totalAmount, lang)}
+                  </span>
+                </div>
+              </div>
+            );
+          }
+
           const isFullOnline =
             order.paymentMethod !== 'cod' && order.paymentSplitMode === 'full_online';
           const isSplit =
@@ -603,8 +726,14 @@ export function OrderTrackingView({
         {(() => {
           if (publicRedacted) return null;
           const deliveryConversion = evaluateDeliveryOnlineConversion(order);
-          if (!deliveryConversion.eligible || onlineGateways.length === 0) return null;
           const deliveryAmount = order.cashDueToRider ?? order.deliveryFee;
+          if (
+            !deliveryConversion.eligible ||
+            onlineGateways.length === 0 ||
+            (deliveryConversion.conversionKind === 'merge_pending_to_full_online' && deliveryAmount <= 0)
+          ) {
+            return null;
+          }
           return (
             <div
               data-testid="pay-delivery-online-card"
@@ -698,7 +827,124 @@ export function OrderTrackingView({
           );
         })()}
 
-        {!publicRedacted && order.paymentMethod !== 'cod' && order.paymentStatus === 'pending' && !isCancelled && (
+        {!publicRedacted &&
+          order.paymentSplitMode === 'pay_after_delivery_bkash' &&
+          order.paymentStatus !== 'paid' &&
+          !isCancelled && (
+            <div
+              data-testid="post-delivery-bkash-card"
+              className={`mt-4 p-4 rounded-xl border space-y-3 ${
+                order.status === 'delivered'
+                  ? 'bg-[#FFF0F6] border-[#E21B70]/40'
+                  : 'bg-neutral-50 border-neutral-200'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-bold text-[#2E3138]">
+                    {order.status === 'delivered'
+                      ? lang === 'bn'
+                        ? `ডেলিভারি সম্পন্ন! এখনই বিকাশে ${formatBdt(order.totalAmount, lang)} পেমেন্ট করুন`
+                        : `Order Delivered! Complete bKash Payment (${formatBdt(order.totalAmount, lang)})`
+                      : lang === 'bn'
+                      ? 'ডেলিভারি সম্পন্ন হলে বিকাশে পেমেন্ট করবেন'
+                      : 'Pay via bKash After Restaurant Delivery'}
+                  </p>
+                  <p className="text-xs text-neutral-600 mt-0.5">
+                    {order.status === 'delivered'
+                      ? lang === 'bn'
+                        ? 'রেস্টুরেন্টের রাইডার খাবার পৌঁছে দিয়েছে। নিচের বাটনে ক্লিক করে আমাদের সাইট থেকে বিকাশ পেমেন্ট সম্পন্ন করুন।'
+                        : `${order.restaurantName} completed self-delivery. Click below to finish your bKash payment on our site.`
+                      : lang === 'bn'
+                      ? `${order.restaurantName} নিজস্ব রাইডারে খাবার পৌঁছে দেবে। ডেলিভারি হাতে পাওয়ার পর এখানে বিকাশ পেমেন্ট বাটন চালু হবে।`
+                      : `${order.restaurantName} will deliver with their own rider. bKash payment unlocks here as soon as delivery completes.`}
+                  </p>
+                </div>
+                <span className="text-base font-bold text-[#E21B70] tabular-nums">
+                  {formatBdt(order.totalAmount, lang)}
+                </span>
+              </div>
+
+              {postDeliveryBkashError && (
+                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                  {postDeliveryBkashError}
+                </div>
+              )}
+
+              {order.status === 'delivered' && (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    type="text"
+                    value={postDeliveryBkashTxId}
+                    onChange={(e) => setPostDeliveryBkashTxId(e.target.value)}
+                    placeholder={
+                      lang === 'bn'
+                        ? 'bKash TrxID (ঐচ্ছিক — খালি রাখলে অটো যাচাই হবে)'
+                        : 'bKash TrxID (optional in test mode)'
+                    }
+                    className="flex-1 min-w-[200px] px-3 py-2 text-xs bg-white border border-neutral-200 rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    data-testid="pay-post-delivery-bkash-btn"
+                    disabled={payingPostDeliveryBkash}
+                    onClick={async () => {
+                      setPostDeliveryBkashError(null);
+                      setPayingPostDeliveryBkash(true);
+                      try {
+                        const payload: Record<string, string> = {};
+                        if (postDeliveryBkashTxId.trim()) {
+                          payload.transactionId = postDeliveryBkashTxId.trim();
+                        }
+                        if (initialToken || order.trackingToken) {
+                          payload.trackingToken = String(initialToken || order.trackingToken);
+                        }
+                        const res = await apiFetch<{ order: OrderRecord; message?: string }>(
+                          `/api/orders/${order.id}/complete-bkash-delivery-payment`,
+                          {
+                            method: 'POST',
+                            body: JSON.stringify(payload),
+                          }
+                        );
+                        setOrder(res.order);
+                        setDeliveryPayNotice(
+                          res.message ||
+                            (lang === 'bn'
+                              ? 'বিকাশ পেমেন্ট সফলভাবে সম্পন্ন হয়েছে!'
+                              : 'Post-delivery bKash payment completed!')
+                        );
+                        await loadOrder();
+                      } catch (err: unknown) {
+                        setPostDeliveryBkashError(
+                          err instanceof Error ? err.message : 'bKash payment failed'
+                        );
+                      } finally {
+                        setPayingPostDeliveryBkash(false);
+                      }
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span>
+                      {payingPostDeliveryBkash
+                        ? lang === 'bn'
+                          ? 'প্রসেস হচ্ছে...'
+                          : 'Processing bKash...'
+                        : lang === 'bn'
+                        ? `এখনই বিকাশে ${formatBdt(order.totalAmount, lang)} পে করুন`
+                        : `Pay ${formatBdt(order.totalAmount, lang)} via bKash Now`}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+        {!publicRedacted &&
+          order.paymentMethod !== 'cod' &&
+          order.paymentSplitMode !== 'pay_after_delivery_bkash' &&
+          order.paymentStatus === 'pending' &&
+          !isCancelled && (
           <div className="mt-4 p-4 rounded-xl bg-[#FFF0F6] border border-[#E21B70]/20 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 text-sm text-[#2E3138]">
               <CreditCard className="w-4 h-4 text-[#E21B70]" />
@@ -841,14 +1087,24 @@ export function OrderTrackingView({
         )}
 
         {/* Status Timeline */}
-        {isCancelled ? (
+        {isRejected ? (
+          <div
+            data-testid="tracking-order-rejected-banner"
+            className="mt-6 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 font-medium"
+          >
+            {lang === 'bn'
+              ? 'রেস্টুরেন্ট অর্ডারটি প্রত্যাখ্যান করেছে:'
+              : 'Order Rejected by Restaurant:'}{' '}
+            {order.cancelReason || (lang === 'bn' ? 'আইটেম অনুপলব্ধ' : 'Items currently unavailable')}
+          </div>
+        ) : isCancelled ? (
           <div className="mt-6 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 font-medium">
             {lang === 'bn' ? 'অর্ডার বাতিল করা হয়েছে:' : 'Order Cancelled:'} {order.cancelReason}
           </div>
         ) : (
-          <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             {STEPS.map((st, idx) => {
-              const reached = idx <= currentIdx || (order.status === 'picked_up' && idx <= 5);
+              const reached = idx <= currentIdx;
               return (
                 <div
                   key={st.key}

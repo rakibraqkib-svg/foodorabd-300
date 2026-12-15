@@ -13,6 +13,7 @@ import {
   Filter,
   Heart,
   KeyRound,
+  LayoutGrid,
   Loader2,
   LocateFixed,
   Lock,
@@ -20,7 +21,9 @@ import {
   LogOut,
   Mail,
   MapPin,
+  Menu,
   MessageCircle,
+  Pencil,
   Phone,
   Plus,
   Search,
@@ -44,7 +47,9 @@ import { BrandLogo } from './components/BrandLogo';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { CustomerDashboard } from './components/CustomerDashboard';
 import { DhakaMapPicker, type NearbyRestaurantMapPin } from './components/DhakaMapPicker';
+import { DesktopMegaMenuPanel, MobileMegaMenuDrawer } from './components/MegaMenu';
 import { NearbyRestaurantsMapSection } from './components/NearbyRestaurantsMapSection';
+import { MobileCardSlider } from './components/MobileCardSlider';
 import { OrderTrackingView } from './components/OrderTrackingView';
 import { RestaurantDetailView } from './components/RestaurantDetailView';
 import { RiderDashboard } from './components/RiderDashboard';
@@ -52,7 +57,23 @@ import { SearchBarWithDropdown } from './components/SearchBarWithDropdown';
 import { VendorDashboard } from './components/VendorDashboard';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { apiFetch, getAuthToken } from './lib/api';
-import { BANGLADESH_AREAS, CUISINE_CATEGORIES, DHAKA_DELIVERY_ZONES, localizeCouponTitle, t } from './lib/i18n';
+import {
+  CUISINE_CATEGORIES,
+  FOODRON_PUBLIC_AREA_PRESETS,
+  localizeCouponTitle,
+  t,
+} from './lib/i18n';
+import {
+  computeRestaurantLiveStatus,
+  normalizeFoodronServiceArea,
+} from './lib/foodron-directory-logic';
+import {
+  SHOP_CATEGORIES,
+  filterCatalogByStoreType,
+  formatShopCardVoucherBadge,
+  formatShopsCountHeading,
+  matchesShopCategoryFilter,
+} from './lib/foodron-shops-logic';
 import {
   emitLocalRealtimeSignal,
   playOrderAlertChime,
@@ -68,6 +89,12 @@ import {
   type NotificationFilterTab,
 } from './lib/notifications-logic';
 import {
+  buildMegaMenuQuickPicks,
+  computeCuisineMenuSummaries,
+  resolveMegaMenuQuickFilter,
+  type MegaMenuQuickPickId,
+} from './lib/mega-menu-logic';
+import {
   buildInstantSearchResults,
   matchesSearchTokens,
 } from './lib/search-logic';
@@ -78,6 +105,7 @@ import {
   buildReorderCartPayload,
   buildRestaurantUnavailableMessage,
   buildWhatsAppSupportUrl,
+  calculateCartSubtotal,
   canAddToSingleRestaurantCart,
   type CartItemInput,
   type DeliveryFinancialConfig,
@@ -94,7 +122,6 @@ import {
   normalizeMetaPixelId,
   resolveAbsoluteSeoUrl,
   resolveNearestAreaFromList,
-  resolveRestaurantSlugById,
   shouldRestoreTrackedOrderShortcut,
   summarizeCustomerLocationOffers,
   summarizeRestaurantsByLocation,
@@ -104,6 +131,7 @@ import type {
   Coupon,
   DhakaZoneCoverageItem,
   FoodItem,
+  FoodronServiceAreaItem,
   Lang,
   NotificationItem,
   OrderRecord,
@@ -119,7 +147,12 @@ type ViewMode =
   | { type: 'restaurant'; slug: string }
   | { type: 'tracking'; orderId: number; token?: string }
   | { type: 'customer' }
-  | { type: 'vendor'; onboarding?: boolean; restaurantId?: number }
+  | {
+      type: 'vendor';
+      onboarding?: boolean;
+      restaurantId?: number;
+      initialStoreType?: 'restaurant' | 'shop';
+    }
   | { type: 'rider'; onboarding?: boolean }
   | { type: 'admin' };
 
@@ -178,6 +211,7 @@ function MarketplaceApp() {
   const [deliveryFinancialConfig, setDeliveryFinancialConfig] =
     useState<DeliveryFinancialConfig | null>(null);
   const [dhakaZoneCoverage, setDhakaZoneCoverage] = useState<DhakaZoneCoverageItem[]>([]);
+  const [serviceAreas, setServiceAreas] = useState<FoodronServiceAreaItem[]>([]);
   const [gmpQuotaBanner, setGmpQuotaBanner] = useState(
     () =>
       typeof window !== 'undefined' &&
@@ -216,7 +250,7 @@ function MarketplaceApp() {
   } | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
-  // Selected delivery area (Anywhere in Bangladesh)
+  // Selected delivery area (FOODRON serves ONLY Gulshan, Banani & Bashundhara R/A)
   const [selectedArea, setSelectedArea] = useState<{
     name: string;
     nameBn: string;
@@ -227,21 +261,33 @@ function MarketplaceApp() {
     try {
       const areaParam = new URLSearchParams(window.location.search).get('area')?.trim();
       if (areaParam) {
-        const matchedArea = BANGLADESH_AREAS.find(
-          (a) => a.name.toLowerCase() === areaParam.toLowerCase()
-        );
-        if (matchedArea) return matchedArea;
+        const canonicalParam = normalizeFoodronServiceArea(areaParam);
+        if (canonicalParam) {
+          const matchedPreset = FOODRON_PUBLIC_AREA_PRESETS.find(
+            (a) => a.name.toLowerCase() === canonicalParam.name.toLowerCase()
+          );
+          if (matchedPreset) return matchedPreset;
+        }
       }
       const raw = localStorage.getItem(STORAGE_AREA_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { name?: string };
+        const canonicalSaved = parsed?.name ? normalizeFoodronServiceArea(parsed.name) : null;
+        if (canonicalSaved) {
+          const matchedPreset = FOODRON_PUBLIC_AREA_PRESETS.find(
+            (a) => a.name.toLowerCase() === canonicalSaved.name.toLowerCase()
+          );
+          if (matchedPreset) return matchedPreset;
+        }
+      }
     } catch {
       // ignore
     }
-    return BANGLADESH_AREAS[0];
+    return FOODRON_PUBLIC_AREA_PRESETS[0];
   });
   const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [splitMapOpen, setSplitMapOpen] = useState(false);
   const [locationModalTab, setLocationModalTab] = useState<'map' | 'zones'>('map');
-  const [locationZoneFilter, setLocationZoneFilter] = useState<string>('all');
   const [locationModalSelectedRestId, setLocationModalSelectedRestId] = useState<number | null>(null);
   const [locationRouteOrigin, setLocationRouteOrigin] = useState<{
     name: string;
@@ -250,6 +296,7 @@ function MarketplaceApp() {
     lng: number;
   } | null>(null);
   const [emailTrackModalOpen, setEmailTrackModalOpen] = useState(false);
+  const [trackLookupMode, setTrackLookupMode] = useState<'orderId' | 'email'>('orderId');
   const [trackEmailInput, setTrackEmailInput] = useState('');
   const [trackOrderNumInput, setTrackOrderNumInput] = useState('');
   const [trackLookupLoading, setTrackLookupLoading] = useState(false);
@@ -271,7 +318,7 @@ function MarketplaceApp() {
   const [featuredActiveOrder, setFeaturedActiveOrder] = useState<TrackedOrderShortcut | null>(null);
 
   // Filters
-  const [fulfillmentTab, setFulfillmentTab] = useState<'delivery' | 'pickup'>('delivery');
+  const [fulfillmentTab, setFulfillmentTab] = useState<'delivery' | 'pickup' | 'shops'>('delivery');
   const [searchQuery, setSearchQuery] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get('q')?.trim() || '';
@@ -340,6 +387,9 @@ function MarketplaceApp() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifTab, setNotifTab] = useState<NotificationFilterTab>('all');
   const notifContainerRef = useRef<HTMLDivElement | null>(null);
+  const [megaMenuOpen, setMegaMenuOpen] = useState(false);
+  const [mobileMegaMenuOpen, setMobileMegaMenuOpen] = useState(false);
+  const megaMenuContainerRef = useRef<HTMLElement | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [authRole, setAuthRole] = useState<'customer' | 'restaurant_owner' | 'rider'>('customer');
@@ -499,6 +549,17 @@ function MarketplaceApp() {
     }
   }, [sc.showPickupTab, fulfillmentTab]);
 
+  const isShopsMode = fulfillmentTab === 'shops';
+
+  const switchFulfillmentTab = useCallback((next: 'delivery' | 'pickup' | 'shops') => {
+    setFulfillmentTab((prev) => {
+      if ((prev === 'shops') !== (next === 'shops')) {
+        setSelectedCuisine('All');
+      }
+      return next;
+    });
+  }, []);
+
   // Close notifications dropdown automatically when clicking outside or pressing Escape
   useEffect(() => {
     if (!notifOpen) return;
@@ -523,10 +584,34 @@ function MarketplaceApp() {
     };
   }, [notifOpen]);
 
+  // Close desktop Mega Menu on outside click or Escape key
+  useEffect(() => {
+    if (!megaMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (megaMenuContainerRef.current && target && !megaMenuContainerRef.current.contains(target)) {
+        setMegaMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMegaMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [megaMenuOpen]);
+
   const loadStorefront = useCallback(async () => {
     setLoadingStore(true);
     try {
-      const [cfgRes, restRes, prodRes, coupRes] = await Promise.all([
+      const [cfgRes, restRes, prodRes, coupRes, saRes] = await Promise.all([
         apiFetch<{
           mapsApiKey: string;
           settings?: PlatformSettings | null;
@@ -538,6 +623,9 @@ function MarketplaceApp() {
         apiFetch<{ restaurants: Restaurant[] }>('/api/restaurants'),
         apiFetch<{ products: StorefrontProduct[] }>('/api/products').catch(() => ({ products: [] })),
         apiFetch<{ coupons: Coupon[] }>('/api/coupons'),
+        apiFetch<{ serviceAreas?: FoodronServiceAreaItem[] }>('/api/service-areas').catch(() => ({
+          serviceAreas: [],
+        })),
       ]);
       setMapsApiKey(
         cfgRes.mapsApiKey || (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || ''
@@ -548,6 +636,7 @@ function MarketplaceApp() {
         cfgRes.deliveryFinancialConfig || cfgRes.settings?.deliveryFinancialConfig || null
       );
       setDhakaZoneCoverage(cfgRes.dhakaZoneCoverage || []);
+      setServiceAreas(Array.isArray(saRes.serviceAreas) ? saRes.serviceAreas : []);
       setFeaturedActiveOrder(cfgRes.featuredActiveOrder || null);
       setRestaurants(restRes.restaurants);
       setStorefrontProducts(prodRes.products || []);
@@ -776,10 +865,10 @@ function MarketplaceApp() {
               },
               {
                 '@type': 'Question',
-                name: 'Which cities in Bangladesh are covered for online food orders?',
+                name: 'Which areas in Dhaka are covered for FOODRON orders?',
                 acceptedAnswer: {
                   '@type': 'Answer',
-                  text: 'Foodron BD covers Gulshan, Banani, Dhanmondi, Uttara, Mirpur, Chattogram, Sylhet, Rajshahi, Khulna, and nationwide delivery areas across Bangladesh.',
+                  text: 'FOODRON provides delivery exclusively in Gulshan, Banani, and Bashundhara R/A in Dhaka.',
                 },
               },
             ],
@@ -1206,33 +1295,39 @@ function MarketplaceApp() {
     }
 
     const applyDetectedCoords = async (lat: number, lng: number) => {
-      const nearest = resolveNearestAreaFromList(lat, lng, BANGLADESH_AREAS);
-      const fallbackName =
-        nearest.area && nearest.distanceKm <= 8 ? nearest.area.name : 'Gulshan 2';
-      const fallbackNameBn =
-        nearest.area && nearest.distanceKm <= 8 ? nearest.area.nameBn : 'গুলশান ২';
-      let areaName = fallbackName;
-      let areaNameBn = fallbackNameBn;
-      let displayName = `${fallbackName}, Bangladesh`;
+      const nearest = resolveNearestAreaFromList(lat, lng, FOODRON_PUBLIC_AREA_PRESETS);
+      const fallbackPreset = nearest.area || FOODRON_PUBLIC_AREA_PRESETS[0];
+      let areaName = fallbackPreset.name;
+      let areaNameBn = fallbackPreset.nameBn;
+      let displayName = `${fallbackPreset.name}, Dhaka`;
 
       try {
         const res = await apiFetch<{ areaName: string; displayName: string }>(
           `/api/free/reverse-geocode?lat=${lat}&lng=${lng}&lang=${lang}`
         );
-        const canonical = matchCanonicalAreaFromHints(
-          [res.areaName, res.displayName],
-          lat,
-          lng,
-          BANGLADESH_AREAS
-        );
-        const presetMatch = BANGLADESH_AREAS.find(
-          (a) => a.name.toLowerCase() === (canonical || res.areaName || '').toLowerCase()
-        );
-        areaName = presetMatch?.name || canonical || res.areaName || fallbackName;
-        areaNameBn = presetMatch?.nameBn || res.areaName || areaName;
-        displayName = res.displayName || `${areaName}, Bangladesh`;
+        const canonical = normalizeFoodronServiceArea(res.areaName || res.displayName);
+        if (canonical) {
+          areaName = canonical.name;
+          areaNameBn = canonical.nameBn;
+          displayName = res.displayName || `${canonical.name}, Dhaka`;
+        } else {
+          const hint = matchCanonicalAreaFromHints(
+            [res.areaName, res.displayName],
+            lat,
+            lng,
+            FOODRON_PUBLIC_AREA_PRESETS
+          );
+          const presetMatch = FOODRON_PUBLIC_AREA_PRESETS.find(
+            (a) => a.name.toLowerCase() === (hint || '').toLowerCase()
+          );
+          if (presetMatch) {
+            areaName = presetMatch.name;
+            areaNameBn = presetMatch.nameBn;
+          }
+          displayName = res.displayName || `${areaName}, Dhaka`;
+        }
       } catch {
-        // Keep nearest canonical area fallback when reverse-geocode fails
+        // Keep nearest FOODRON service area fallback when reverse-geocode fails
       }
 
       const nextArea = {
@@ -1253,7 +1348,7 @@ function MarketplaceApp() {
       });
       focusTopMap();
       showToast(
-        lang === 'bn' ? `অবস্থান সেট হয়েছে: ${areaNameBn}` : `Location set: ${areaName}`
+        lang === 'bn' ? `অবস্থান সেট হয়েছে: ${areaNameBn}` : `Delivery zone set: ${areaName}`
       );
     };
 
@@ -1348,9 +1443,20 @@ function MarketplaceApp() {
   };
 
   const handleQuickAddProduct = (product: StorefrontProduct) => {
-    if (!product.isOpen) {
+    const matchedRest = restaurants.find((r) => r.id === product.restaurantId);
+    const liveStatus = computeRestaurantLiveStatus(
+      matchedRest || {
+        isOpen: product.isOpen,
+        orderingEnabled: true,
+      }
+    );
+    if (!liveStatus.canOrder) {
       showToast(
-        buildRestaurantUnavailableMessage(product.restaurantName, 'approved', false, lang)
+        !liveStatus.orderingEnabled
+          ? lang === 'bn'
+            ? liveStatus.directoryNoticeBn || buildRestaurantUnavailableMessage(product.restaurantName, 'approved', false, lang)
+            : liveStatus.directoryNoticeEn || buildRestaurantUnavailableMessage(product.restaurantName, 'approved', false, lang)
+          : buildRestaurantUnavailableMessage(product.restaurantName, 'approved', false, lang)
       );
       return;
     }
@@ -1359,7 +1465,7 @@ function MarketplaceApp() {
       return;
     }
     const matched: Restaurant =
-      restaurants.find((r) => r.id === product.restaurantId) || {
+      matchedRest || {
         id: product.restaurantId,
         ownerUid: '',
         name: product.restaurantName,
@@ -1435,11 +1541,13 @@ function MarketplaceApp() {
   };
 
   const handleUpdateQty = (idx: number, delta: number) => {
-    setCartItems((prev) =>
-      prev
+    setCartItems((prev) => {
+      const next = prev
         .map((it, i) => (i === idx ? { ...it, quantity: it.quantity + delta } : it))
-        .filter((it) => it.quantity > 0)
-    );
+        .filter((it) => it.quantity > 0);
+      if (next.length === 0) setCartRestaurant(null);
+      return next;
+    });
   };
 
   const handleRemoveCartItem = (idx: number) => {
@@ -1550,17 +1658,23 @@ function MarketplaceApp() {
     }
   }, [pendingAdminRedirect, isPrivilegedAdmin]);
 
+  const [pendingVendorStoreType, setPendingVendorStoreType] = useState<'restaurant' | 'shop'>('restaurant');
+
   useEffect(() => {
     if (pendingVendorRedirect && user) {
       setPendingVendorRedirect(false);
       setAuthModalOpen(false);
-      setView({ type: 'vendor', onboarding: user.role !== 'restaurant_owner' });
+      setView({
+        type: 'vendor',
+        onboarding: user.role !== 'restaurant_owner',
+        initialStoreType: pendingVendorStoreType,
+      });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [pendingVendorRedirect, user]);
+  }, [pendingVendorRedirect, pendingVendorStoreType, user]);
 
   const openPartnerPortal = useCallback(
-    (onboarding = true) => {
+    (onboarding = true, preferredStoreType: 'restaurant' | 'shop' = 'restaurant') => {
       if (
         user &&
         (user.role === 'restaurant_owner' ||
@@ -1568,13 +1682,14 @@ function MarketplaceApp() {
           user.role === 'super_admin' ||
           !user.isSandbox)
       ) {
-        setView({ type: 'vendor', onboarding });
+        setView({ type: 'vendor', onboarding, initialStoreType: preferredStoreType });
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
       clearError();
       setPendingAdminRedirect(false);
       setShowAdminPinBox(false);
+      setPendingVendorStoreType(preferredStoreType);
       setPendingVendorRedirect(true);
       setAuthMode('register');
       setAuthRole('restaurant_owner');
@@ -1596,71 +1711,124 @@ function MarketplaceApp() {
     setAuthModalOpen(true);
   }, [isPrivilegedAdmin, clearError]);
 
+  const activeModeRestaurants = useMemo(
+    () => filterCatalogByStoreType(restaurants, isShopsMode ? 'shop' : 'restaurant'),
+    [restaurants, isShopsMode]
+  );
+
+  const activeModeProducts = useMemo(
+    () => filterCatalogByStoreType(storefrontProducts, isShopsMode ? 'shop' : 'restaurant'),
+    [storefrontProducts, isShopsMode]
+  );
+
+  const storeProductCategoriesById = useMemo(() => {
+    const map = new Map<number, Set<string>>();
+    for (const p of activeModeProducts) {
+      let set = map.get(p.restaurantId);
+      if (!set) {
+        set = new Set<string>();
+        map.set(p.restaurantId, set);
+      }
+      set.add(p.category);
+      set.add(p.name);
+    }
+    return map;
+  }, [activeModeProducts]);
+
+  const effectiveSummaryFulfillmentTab: 'delivery' | 'pickup' = isShopsMode
+    ? 'delivery'
+    : fulfillmentTab;
+
   const customerLocationSummary = useMemo(
     () =>
       summarizeCustomerLocationOffers(
-        restaurants,
+        activeModeRestaurants,
         coupons,
         selectedArea.lat,
         selectedArea.lng,
         {
           maxDeliveryRadiusKm: 8,
-          fulfillmentTab,
+          fulfillmentTab: effectiveSummaryFulfillmentTab,
           deliveryFinancialConfig,
           lang,
         }
       ),
-    [restaurants, coupons, selectedArea.lat, selectedArea.lng, fulfillmentTab, deliveryFinancialConfig, lang]
+    [
+      activeModeRestaurants,
+      coupons,
+      selectedArea.lat,
+      selectedArea.lng,
+      effectiveSummaryFulfillmentTab,
+      deliveryFinancialConfig,
+      lang,
+    ]
   );
 
   const locationDirectory = useMemo(
     () =>
       summarizeRestaurantsByLocation(
-        restaurants,
+        activeModeRestaurants,
         coupons,
         selectedArea.lat,
         selectedArea.lng,
         {
           maxDeliveryRadiusKm: 8,
-          fulfillmentTab,
+          fulfillmentTab: effectiveSummaryFulfillmentTab,
           deliveryFinancialConfig,
           lang,
         }
       ),
-    [restaurants, coupons, selectedArea.lat, selectedArea.lng, fulfillmentTab, deliveryFinancialConfig, lang]
+    [
+      activeModeRestaurants,
+      coupons,
+      selectedArea.lat,
+      selectedArea.lng,
+      effectiveSummaryFulfillmentTab,
+      deliveryFinancialConfig,
+      lang,
+    ]
   );
 
   const locationModalPins = useMemo<NearbyRestaurantMapPin[]>(
     () =>
-      locationDirectory.entries.map((entry) => ({
-        id: entry.restaurant.id,
-        name: entry.restaurant.name,
-        nameBn: entry.restaurant.nameBn,
-        slug: entry.restaurant.slug,
-        cuisine: entry.restaurant.cuisine,
-        area: entry.restaurant.area,
-        lat: Number(entry.restaurant.lat),
-        lng: Number(entry.restaurant.lng),
-        rating: Number(entry.restaurant.rating) || 4.5,
-        deliveryTimeMin: entry.locationEval.estimatedMinutes,
-        deliveryFee: entry.locationEval.estimatedDeliveryFee,
-        distanceKm: entry.locationEval.distanceKm,
-        isOpen: Boolean(entry.restaurant.isOpen),
-        discountPct: entry.restaurant.discountPct,
-        offerBadge: entry.offerBadge.badgeShortText || null,
-        couponCode: entry.offerBadge.couponCode || null,
-      })),
+      locationDirectory.entries.map((entry) => {
+        const liveStatus = computeRestaurantLiveStatus(entry.restaurant);
+        return {
+          id: entry.restaurant.id,
+          name: entry.restaurant.name,
+          nameBn: entry.restaurant.nameBn,
+          slug: entry.restaurant.slug,
+          cuisine: entry.restaurant.cuisine,
+          area: entry.restaurant.area,
+          lat: Number(entry.restaurant.lat),
+          lng: Number(entry.restaurant.lng),
+          rating: Number(entry.restaurant.rating) || 4.5,
+          deliveryTimeMin: entry.locationEval.estimatedMinutes,
+          deliveryFee: entry.locationEval.estimatedDeliveryFee,
+          distanceKm: entry.locationEval.distanceKm,
+          isOpen: liveStatus.isOpenNow,
+          discountPct: entry.restaurant.discountPct,
+          offerBadge: entry.offerBadge.badgeShortText || null,
+          couponCode: entry.offerBadge.couponCode || null,
+        };
+      }),
     [locationDirectory.entries]
   );
 
   const filteredProducts = useMemo(() => {
-    return filterStorefrontProducts(storefrontProducts, {
-      cuisine: selectedCuisine,
+    const base = filterStorefrontProducts(activeModeProducts, {
+      cuisine: isShopsMode ? 'All' : selectedCuisine,
       query: searchQuery,
       onlyDiscount,
       deliveryFleet: deliveryFleetFilter,
     });
-  }, [storefrontProducts, selectedCuisine, searchQuery, onlyDiscount, deliveryFleetFilter]);
+    if (isShopsMode && selectedCuisine !== 'All') {
+      return base.filter((p) =>
+        matchesShopCategoryFilter(selectedCuisine, p.restaurantCuisine, [p.category, p.name])
+      );
+    }
+    return base;
+  }, [activeModeProducts, isShopsMode, selectedCuisine, searchQuery, onlyDiscount, deliveryFleetFilter]);
 
   const matchingRestaurantIdsByDish = useMemo(() => {
     const q = searchQuery.trim();
@@ -1671,9 +1839,16 @@ function MarketplaceApp() {
   const filteredRestaurants = useMemo(() => {
     const q = searchQuery.trim();
     const evals = customerLocationSummary.evaluationsById;
-    const list = restaurants.filter((r) => {
-      if (selectedCuisine !== 'All' && !r.cuisine.toLowerCase().includes(selectedCuisine.toLowerCase())) {
-        return false;
+    const list = activeModeRestaurants.filter((r) => {
+      if (selectedCuisine !== 'All') {
+        if (isShopsMode) {
+          const prodCats = Array.from(storeProductCategoriesById.get(r.id) || []);
+          if (!matchesShopCategoryFilter(selectedCuisine, r.cuisine, prodCats)) {
+            return false;
+          }
+        } else if (!r.cuisine.toLowerCase().includes(selectedCuisine.toLowerCase())) {
+          return false;
+        }
       }
       if (onlyDiscount && !doesRestaurantHaveActiveOffer(r, coupons)) return false;
       if (onlyFreeFirst && r.deliveryFee > 50) return false;
@@ -1714,7 +1889,9 @@ function MarketplaceApp() {
     }
     return sorted;
   }, [
-    restaurants,
+    activeModeRestaurants,
+    isShopsMode,
+    storeProductCategoriesById,
     coupons,
     customerLocationSummary.evaluationsById,
     customerLocationActive,
@@ -1735,10 +1912,10 @@ function MarketplaceApp() {
         query: searchQuery,
         filteredProducts,
         filteredRestaurants,
-        allProducts: storefrontProducts,
-        allRestaurants: restaurants,
+        allProducts: activeModeProducts,
+        allRestaurants: activeModeRestaurants,
       }),
-    [searchQuery, filteredProducts, filteredRestaurants, storefrontProducts, restaurants]
+    [searchQuery, filteredProducts, filteredRestaurants, activeModeProducts, activeModeRestaurants]
   );
 
   const hasActiveSearchOcclusionFilters =
@@ -1765,12 +1942,112 @@ function MarketplaceApp() {
     }
   };
 
+  const focusStorefrontSearchForRewrite = () => {
+    if (typeof window === 'undefined') return;
+    const isMobileViewport = window.innerWidth < 1024;
+    const targetInput = document.getElementById(
+      isMobileViewport ? 'mobile-search-input' : 'desktop-search-input'
+    ) as HTMLInputElement | null;
+    if (!targetInput) return;
+    targetInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    targetInput.focus();
+    try {
+      targetInput.select();
+    } catch {
+      // Ignore selection restrictions on some mobile inputs
+    }
+    targetInput.click();
+  };
+
+  const megaMenuCuisines = useMemo(() => {
+    if (!isShopsMode) {
+      return computeCuisineMenuSummaries(
+        CUISINE_CATEGORIES,
+        activeModeRestaurants,
+        activeModeProducts
+      );
+    }
+    return SHOP_CATEGORIES.filter((c) => c.id !== 'All').map((c) => {
+      const restaurantCount = activeModeRestaurants.filter((r) =>
+        matchesShopCategoryFilter(
+          c.id,
+          r.cuisine,
+          Array.from(storeProductCategoriesById.get(r.id) || [])
+        )
+      ).length;
+      const productCount = activeModeProducts.filter((p) =>
+        matchesShopCategoryFilter(c.id, p.restaurantCuisine, [p.category, p.name])
+      ).length;
+      return {
+        id: c.id,
+        labelEn: c.labelEn,
+        labelBn: c.labelBn,
+        img: c.img,
+        restaurantCount,
+        productCount,
+      };
+    });
+  }, [isShopsMode, activeModeRestaurants, activeModeProducts, storeProductCategoriesById]);
+
+  const megaMenuQuickPicks = useMemo(
+    () => buildMegaMenuQuickPicks(activeModeRestaurants, coupons),
+    [activeModeRestaurants, coupons]
+  );
+  const megaMenuAreas = useMemo(() => FOODRON_PUBLIC_AREA_PRESETS, []);
+
+  const handleMegaMenuSelectCuisine = (cuisineId: string) => {
+    setView({ type: 'home' });
+    setSelectedCuisine(cuisineId);
+    if (cuisineId === 'All') {
+      setOnlyDiscount(false);
+      setOnlyFreeFirst(false);
+      setPriceTierFilter('');
+      setSortBy('relevance');
+    }
+    requestAnimationFrame(() => {
+      scrollToStorefrontSection(
+        cuisineId === 'All' ? 'all-restaurants-heading' : 'homepage-products-heading'
+      );
+    });
+  };
+
+  const handleMegaMenuSelectQuickPick = (pickId: MegaMenuQuickPickId) => {
+    const patch = resolveMegaMenuQuickFilter(pickId);
+    setView({ type: 'home' });
+    if (patch.selectedCuisine !== undefined) setSelectedCuisine(patch.selectedCuisine);
+    if (patch.sortBy !== undefined) setSortBy(patch.sortBy);
+    if (patch.onlyDiscount !== undefined) setOnlyDiscount(patch.onlyDiscount);
+    if (patch.onlyFreeFirst !== undefined) setOnlyFreeFirst(patch.onlyFreeFirst);
+    if (patch.priceTierFilter !== undefined) setPriceTierFilter(patch.priceTierFilter);
+    if (patch.fulfillmentTab !== undefined) switchFulfillmentTab(patch.fulfillmentTab);
+    requestAnimationFrame(() => {
+      scrollToStorefrontSection(patch.scrollTargetId);
+    });
+  };
+
+  const handleMegaMenuSelectArea = (area: (typeof FOODRON_PUBLIC_AREA_PRESETS)[number]) => {
+    setView({ type: 'home' });
+    setSelectedArea({
+      name: area.name,
+      nameBn: area.nameBn,
+      lat: area.lat,
+      lng: area.lng,
+    });
+    setCustomerLocationActive(true);
+    showToast(
+      lang === 'bn'
+        ? `ডেলিভারি এলাকা আপডেট: ${area.nameBn}`
+        : `Delivery area updated: ${area.name}`
+    );
+  };
+
   const visibleHomepageProducts = useMemo(() => {
     const source = searchQuery.trim() ? instantSearchResult.matchedProducts : filteredProducts;
     return showAllProducts ? source : source.slice(0, 8);
   }, [searchQuery, instantSearchResult.matchedProducts, filteredProducts, showAllProducts]);
 
   const totalCartItems = cartItems.reduce((s, i) => s + i.quantity, 0);
+  const totalCartSubtotal = useMemo(() => calculateCartSubtotal(cartItems), [cartItems]);
   const unreadNotifs = notifications.filter((n) => !n.isRead).length;
   const readNotifsCount = notifications.length - unreadNotifs;
   const filteredNotifications = useMemo(
@@ -1779,7 +2056,7 @@ function MarketplaceApp() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#2E3138]">
+    <div className="min-h-screen flex flex-col bg-white text-[#2E3138] overflow-x-clip">
       {/* GMP Quota Exceeded Banner (Case A) */}
       {gmpQuotaBanner && (
         <div
@@ -1887,10 +2164,24 @@ function MarketplaceApp() {
       )}
 
       {/* Main 2-Tier Clean White Sticky Header */}
-      <header className="sticky top-0 z-40 bg-white border-b border-neutral-200 shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
+      <header
+        ref={megaMenuContainerRef}
+        className="sticky top-0 z-40 bg-white border-b border-neutral-200 shadow-[0_2px_8px_rgba(0,0,0,0.04)]"
+      >
         {/* Top Row: Responsive Brand Logo, Inline Location, Auth, Track Rider, Lang, Orders, Cart */}
-        <div className="max-w-[1400px] mx-auto px-2 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-4">
-          <div className="flex items-center gap-2 sm:gap-5 min-w-0 shrink-0">
+        <div className="max-w-[1400px] mx-auto px-2.5 sm:px-5 lg:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 xl:gap-4 shrink-0 lg:flex-1 lg:min-w-0">
+            <button
+              type="button"
+              data-testid="mobile-mega-menu-trigger"
+              aria-label={lang === 'bn' ? 'এক্সপ্লোর মেনু খুলুন' : 'Open Browse Menu'}
+              aria-expanded={mobileMegaMenuOpen}
+              onClick={() => setMobileMegaMenuOpen(true)}
+              className="lg:hidden w-8 h-8 rounded-lg border border-neutral-200 hover:border-[#E21B70] flex items-center justify-center text-[#2E3138] shrink-0 transition-colors"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
             <button
               type="button"
               onClick={() => setView({ type: 'home' })}
@@ -1919,11 +2210,11 @@ function MarketplaceApp() {
                 setLocationModalOpen(true);
               }}
               aria-label={lang === 'bn' ? 'ডেলিভারি লোকেশন পরিবর্তন করুন' : 'Change delivery location'}
-              className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#F7F7F8] hover:bg-[#FFF0F6] border border-neutral-200/90 hover:border-[#E21B70]/40 text-xs text-[#2E3138] max-w-[300px] transition-colors"
+              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#F7F7F8] hover:bg-[#FFF0F6] border border-neutral-200/90 hover:border-[#E21B70]/40 text-xs text-[#2E3138] lg:max-w-[140px] xl:max-w-[260px] min-w-0 transition-colors"
             >
-              <MapPin className="w-4 h-4 text-[#E21B70] shrink-0" />
+              <MapPin className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
               <span className="flex items-center gap-1 min-w-0">
-                <span className="text-[11px] font-medium text-neutral-500 shrink-0">
+                <span className="hidden xl:inline text-[11px] font-medium text-neutral-500 shrink-0">
                   {lang === 'bn' ? 'লোকেশন:' : 'Deliver to:'}
                 </span>
                 <span className="font-bold truncate">
@@ -1943,7 +2234,7 @@ function MarketplaceApp() {
                   ? 'লোকেশন অন/অফ করে আপনার এলাকার অফার ও চালু রেস্টুরেন্ট দেখুন'
                   : 'Toggle customer location to filter available restaurants & local offers'
               }
-              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
+              className={`hidden lg:inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
                 customerLocationActive
                   ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
                   : 'bg-neutral-100 border-neutral-200 text-neutral-600 hover:border-[#E21B70]'
@@ -1970,7 +2261,7 @@ function MarketplaceApp() {
               data-testid="header-locate-me-btn"
               disabled={locatingGps}
               onClick={() => handleUseCurrentGps(true)}
-              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-[11px] font-bold shadow-xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+              className="hidden lg:inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-[11px] font-bold shadow-xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
               title={lang === 'bn' ? 'আমার বর্তমান অবস্থান ম্যাপে দেখুন' : 'Locate me & jump to live map'}
             >
               {locatingGps ? (
@@ -1978,7 +2269,7 @@ function MarketplaceApp() {
               ) : (
                 <LocateFixed className="w-3.5 h-3.5 shrink-0" />
               )}
-              <span>
+              <span className="hidden xl:inline">
                 {locatingGps
                   ? lang === 'bn'
                     ? 'খুঁজছে...'
@@ -1987,11 +2278,12 @@ function MarketplaceApp() {
                   ? 'আমার অবস্থান'
                   : 'Locate Me'}
               </span>
+              <span className="xl:hidden">{locatingGps ? '...' : 'GPS'}</span>
             </button>
           </div>
 
           {/* Right Action Controls */}
-          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 xl:gap-2 shrink-0">
             {authLoading ? (
               <div className="w-8 sm:w-20 h-8 sm:h-9 rounded-lg bg-neutral-100" />
             ) : user ? (
@@ -2004,7 +2296,7 @@ function MarketplaceApp() {
                         setView({ type: 'vendor' });
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FFF0F6] hover:bg-[#FFE4EF] text-[#E21B70] border border-[#E21B70]/30 text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+                      className="hidden xl:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#FFF0F6] hover:bg-[#FFE4EF] text-[#E21B70] border border-[#E21B70]/30 text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
                     >
                       <Store className="w-3.5 h-3.5" />
                       <span>{lang === 'bn' ? 'আমার স্টোর' : 'My Store'}</span>
@@ -2016,13 +2308,12 @@ function MarketplaceApp() {
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
                       aria-label="Open Admin Dashboard"
-                      className="inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-1.5 rounded-lg bg-[#2E3138] hover:bg-black text-white text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+                      className="hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#2E3138] hover:bg-black text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
                     >
                       <Shield className="w-3.5 h-3.5 text-[#E21B70]" />
-                      <span className="hidden sm:inline">
+                      <span>
                         {user.role === 'super_admin' ? 'Super Admin' : 'Admin'}
                       </span>
-                      <span className="hidden min-[380px]:inline sm:hidden">Admin</span>
                     </button>
                   </>
                 )}
@@ -2033,14 +2324,14 @@ function MarketplaceApp() {
                     clearError();
                     setAuthModalOpen(true);
                   }}
-                  className="p-1.5 sm:px-3 sm:py-1.5 rounded-lg border border-neutral-300 hover:border-[#2E3138] text-xs font-bold text-[#2E3138] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                  className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg border border-neutral-300 hover:border-[#2E3138] text-xs font-bold text-[#2E3138] inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                 >
                   <User className="w-4 h-4 text-[#E21B70]" />
-                  <span className="hidden sm:inline max-w-[110px] truncate">
+                  <span className="hidden md:inline max-w-[78px] truncate">
                     {user.fullName.split(' ')[0]}
                   </span>
                   {!user.isSandbox && (
-                    <span className="hidden md:inline px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                    <span className="hidden xl:inline px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">
                       {user.role === 'super_admin' ? 'ADMIN' : user.role.toUpperCase()}
                     </span>
                   )}
@@ -2055,7 +2346,7 @@ function MarketplaceApp() {
                       setAuthMode('register');
                       setAuthModalOpen(true);
                     }}
-                    className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E21B70]/40 bg-[#FFF0F6] hover:bg-[#FFE4EF] text-[#E21B70] text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+                    className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E21B70]/40 bg-[#FFF0F6] hover:bg-[#FFE4EF] text-[#E21B70] text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     <span>{lang === 'bn' ? 'অ্যাকাউন্ট তৈরি' : 'Create Account'}</span>
@@ -2071,14 +2362,14 @@ function MarketplaceApp() {
                   setAuthModalOpen(true);
                 }}
                 style={{ backgroundColor: sc.accentColor }}
-                className="px-2 sm:px-3.5 py-1.5 rounded-lg hover:opacity-90 text-white text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 transition-opacity"
+                className="p-1.5 sm:px-3 sm:py-1.5 rounded-lg hover:opacity-90 text-white text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 transition-opacity"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span className="hidden min-[380px]:inline sm:hidden">
-                  {lang === 'bn' ? 'লগইন' : 'Login'}
-                </span>
-                <span className="hidden sm:inline">
+                <span className="hidden xl:inline">
                   {lang === 'bn' ? 'লগইন / অ্যাকাউন্ট তৈরি' : 'Login / Create Account'}
+                </span>
+                <span className="hidden sm:inline xl:hidden">
+                  {lang === 'bn' ? 'লগইন' : 'Login'}
                 </span>
               </button>
             )}
@@ -2102,7 +2393,7 @@ function MarketplaceApp() {
                 }
                 setEmailTrackModalOpen(true);
               }}
-              className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 rounded-lg border text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+              className={`hidden sm:inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
                 lastTrackedOrder
                   ? 'border-emerald-300 bg-emerald-50/70 text-[#2E3138] hover:border-emerald-500'
                   : 'border-neutral-300 hover:border-[#E21B70] text-[#2E3138]'
@@ -2110,18 +2401,18 @@ function MarketplaceApp() {
             >
               <Bike className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
               {lastTrackedOrder && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                <span className="hidden sm:inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
               )}
-              <span className="hidden md:inline">
+              <span className="hidden xl:inline">
                 {lastTrackedOrder
                   ? lang === 'bn'
                     ? 'লাইভ রাইডার ট্র্যাক'
                     : 'Track Rider Live'
                   : lang === 'bn'
-                  ? 'রাইডার / অর্ডার ট্র্যাক'
-                  : 'Track Rider'}
+                  ? 'অর্ডার ট্র্যাক'
+                  : 'Track Order'}
               </span>
-              <span className="hidden min-[430px]:inline md:hidden">
+              <span className="hidden md:inline xl:hidden">
                 {lang === 'bn' ? 'ট্র্যাক' : 'Track'}
               </span>
             </button>
@@ -2130,7 +2421,7 @@ function MarketplaceApp() {
               type="button"
               onClick={() => setView({ type: 'customer' })}
               style={{ backgroundColor: sc.accentColor }}
-              className="hidden sm:inline-flex px-3.5 py-1.5 rounded-lg hover:opacity-90 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-opacity"
+              className="hidden md:inline-flex px-2.5 xl:px-3 py-1.5 rounded-lg hover:opacity-90 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-opacity"
             >
               {t(lang, 'myOrders')}
             </button>
@@ -2514,14 +2805,43 @@ function MarketplaceApp() {
           </div>
         </div>
 
-        {/* Sub-Navigation Row on Storefront Home (Delivery / Pickup Underlined Tabs + Pill Search) */}
+        {/* Sub-Navigation Row on Storefront Home (Mega Menu Trigger + Delivery / Pickup Tabs + Pill Search) */}
         {view.type === 'home' && (
           <div className="hidden lg:block border-t border-neutral-100 bg-white">
-            <div className="max-w-[1400px] mx-auto px-6 h-12 flex items-center justify-between gap-6">
-              <div className="flex items-center gap-7 h-full">
+            <div className="max-w-[1400px] mx-auto px-4 xl:px-6 h-12 flex items-center justify-between gap-3 xl:gap-6">
+              <div className="flex items-center gap-3.5 xl:gap-6 h-full">
                 <button
                   type="button"
-                  onClick={() => setFulfillmentTab('delivery')}
+                  data-testid="desktop-mega-menu-trigger"
+                  aria-expanded={megaMenuOpen}
+                  aria-controls="foodron-desktop-mega-menu"
+                  onClick={() => setMegaMenuOpen((prev) => !prev)}
+                  className={`h-8 px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                    megaMenuOpen
+                      ? 'bg-[#FFF0F6] border-[#E21B70]/45 text-[#E21B70]'
+                      : 'bg-neutral-50 border-neutral-200 hover:border-[#E21B70]/50 text-[#2E3138]'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
+                  <span>{lang === 'bn' ? 'মেনু ও ক্যাটাগরি' : 'Explore Menu'}</span>
+                  {selectedCuisine !== 'All' && (
+                    <span className="text-[11px] font-semibold text-[#E21B70] truncate max-w-[90px]">
+                      · {selectedCuisine}
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-neutral-500 transition-transform duration-150 ${
+                      megaMenuOpen ? 'rotate-180 text-[#E21B70]' : ''
+                    }`}
+                  />
+                </button>
+
+                <span className="h-5 w-px bg-neutral-200 shrink-0" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  data-testid="tab-delivery"
+                  onClick={() => switchFulfillmentTab('delivery')}
                   style={
                     fulfillmentTab === 'delivery'
                       ? { borderColor: sc.accentColor, color: sc.accentColor }
@@ -2539,7 +2859,8 @@ function MarketplaceApp() {
                 {sc.showPickupTab && (
                   <button
                     type="button"
-                    onClick={() => setFulfillmentTab('pickup')}
+                    data-testid="tab-pickup"
+                    onClick={() => switchFulfillmentTab('pickup')}
                     style={
                       fulfillmentTab === 'pickup'
                         ? { borderColor: sc.accentColor, color: sc.accentColor }
@@ -2555,11 +2876,29 @@ function MarketplaceApp() {
                     <span>{t(lang, 'pickup')}</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  data-testid="tab-shops"
+                  onClick={() => switchFulfillmentTab('shops')}
+                  style={
+                    fulfillmentTab === 'shops'
+                      ? { borderColor: sc.accentColor, color: sc.accentColor }
+                      : undefined
+                  }
+                  className={`h-full inline-flex items-center gap-1.5 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                    fulfillmentTab === 'shops'
+                      ? 'border-[#E21B70] text-[#E21B70]'
+                      : 'border-transparent text-neutral-600 hover:text-[#2E3138]'
+                  }`}
+                >
+                  <Store className="w-4 h-4" />
+                  <span>{t(lang, 'shops')}</span>
+                </button>
 
                 {weather && (
                   <span
                     data-testid="dhaka-weather-status"
-                    className="inline-flex items-center gap-1.5 text-xs text-neutral-600 tabular-nums whitespace-nowrap shrink-0"
+                    className="hidden xl:inline-flex items-center gap-1.5 text-xs text-neutral-600 tabular-nums whitespace-nowrap shrink-0"
                   >
                     {weather.isRaining ? (
                       <CloudRain className="w-3.5 h-3.5 text-[#E21B70]" />
@@ -2578,13 +2917,15 @@ function MarketplaceApp() {
                 )}
               </div>
 
-              <div className="flex items-center gap-4">
-                <div className="w-80 xl:w-96">
+              <div className="flex items-center gap-3 xl:gap-4">
+                <div className="w-56 xl:w-96">
                   <SearchBarWithDropdown
                     value={searchQuery}
                     onChange={setSearchQuery}
                     lang={lang}
-                    placeholder={t(lang, 'searchPlaceholder')}
+                    placeholder={
+                      isShopsMode ? t(lang, 'searchShopsPlaceholder') : t(lang, 'searchPlaceholder')
+                    }
                     searchResult={instantSearchResult}
                     hasActiveFilters={hasActiveSearchOcclusionFilters}
                     onClearFilters={resetCatalogFiltersKeepingSearch}
@@ -2599,6 +2940,7 @@ function MarketplaceApp() {
                     }}
                     variant="desktop"
                     testIdPrefix="desktop-search"
+                    inputId="desktop-search-input"
                   />
                 </div>
                 <button
@@ -2606,13 +2948,108 @@ function MarketplaceApp() {
                   onClick={() => openPartnerPortal(true)}
                   className="text-xs font-bold text-[#E21B70] hover:underline whitespace-nowrap shrink-0"
                 >
-                  {lang === 'bn' ? '+ আপনার রেস্টুরেন্ট যুক্ত করুন' : '+ List Your Restaurant'}
+                  <span className="hidden xl:inline">
+                    {lang === 'bn' ? '+ আপনার রেস্টুরেন্ট যুক্ত করুন' : '+ List Your Restaurant'}
+                  </span>
+                  <span className="xl:hidden">
+                    {lang === 'bn' ? '+ পার্টনার' : '+ Partner'}
+                  </span>
                 </button>
               </div>
             </div>
           </div>
         )}
+
+        <DesktopMegaMenuPanel
+          open={megaMenuOpen && view.type === 'home'}
+          lang={lang}
+          accentColor={sc.accentColor}
+          cuisines={megaMenuCuisines}
+          quickPicks={megaMenuQuickPicks}
+          featuredAreas={megaMenuAreas}
+          selectedCuisine={selectedCuisine}
+          selectedAreaName={selectedArea.name}
+          fulfillmentTab={fulfillmentTab}
+          onlyDiscount={onlyDiscount}
+          onlyFreeFirst={onlyFreeFirst}
+          sortBy={sortBy}
+          priceTierFilter={priceTierFilter}
+          totalRestaurantsCount={activeModeRestaurants.length}
+          promoCode={sc.showPromoTicket ? sc.promoCode : undefined}
+          copiedPromo={copiedCode === sc.promoCode}
+          onCopyPromo={() => {
+            navigator.clipboard?.writeText(sc.promoCode);
+            setCopiedCode(sc.promoCode);
+            showToast(lang === 'bn' ? `${sc.promoCode} কপি হয়েছে` : `Copied ${sc.promoCode}`);
+          }}
+          onSelectCuisine={handleMegaMenuSelectCuisine}
+          onSelectQuickPick={handleMegaMenuSelectQuickPick}
+          onSelectArea={handleMegaMenuSelectArea}
+          onOpenAllAreasModal={() => {
+            setLocationRouteOrigin({
+              name: selectedArea.name,
+              nameBn: selectedArea.nameBn,
+              lat: selectedArea.lat,
+              lng: selectedArea.lng,
+            });
+            setLocationModalTab('zones');
+            setLocationModalOpen(true);
+          }}
+          onOpenPartnerPortal={() => openPartnerPortal(true)}
+          onOpenRiderPortal={() => {
+            setView({ type: 'rider', onboarding: true });
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenTrackOrder={() => {
+            if (lastTrackedOrder) {
+              setView({
+                type: 'tracking',
+                orderId: lastTrackedOrder.orderId,
+                token: lastTrackedOrder.trackingToken,
+              });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+            setTrackLookupError(null);
+            if (!trackEmailInput && user && !user.isSandbox && user.email) {
+              setTrackEmailInput(user.email);
+            }
+            setEmailTrackModalOpen(true);
+          }}
+          onOpenCustomerOrders={() => setView({ type: 'customer' })}
+          onOpenLiveSupport={() => window.dispatchEvent(new CustomEvent('foodora:open-live-chat'))}
+          onClose={() => setMegaMenuOpen(false)}
+        />
       </header>
+
+      {/* Mobile & Tablet Search Bar right under Sticky Header (keeps sticky header compact <= 15% cap) */}
+      {view.type === 'home' && (
+        <div className="lg:hidden border-b border-neutral-100 bg-white px-2.5 sm:px-5 py-2">
+          <SearchBarWithDropdown
+            value={searchQuery}
+            onChange={setSearchQuery}
+            lang={lang}
+            placeholder={
+              isShopsMode ? t(lang, 'searchShopsPlaceholder') : t(lang, 'searchPlaceholder')
+            }
+            searchResult={instantSearchResult}
+            hasActiveFilters={hasActiveSearchOcclusionFilters}
+            onClearFilters={resetCatalogFiltersKeepingSearch}
+            onAddProduct={handleQuickAddProduct}
+            onOpenRestaurant={openRestaurant}
+            onViewAllResults={() => {
+              const targetId =
+                filteredProducts.length > 0
+                  ? 'homepage-products-heading'
+                  : 'all-restaurants-heading';
+              scrollToStorefrontSection(targetId);
+            }}
+            variant="mobile"
+            testIdPrefix="mobile-search"
+            inputId="mobile-search-input"
+          />
+        </div>
+      )}
 
       {/* Main Content Router */}
       <main className="flex-1">
@@ -2634,6 +3071,17 @@ function MarketplaceApp() {
               isFavorited={favoriteIds.includes(detailData.restaurant.id)}
               onToggleFavorite={handleToggleFavorite}
               onAddToCart={(item) => handleAddToCart(detailData.restaurant, item)}
+              cartItems={cartItems}
+              cartRestaurant={cartRestaurant}
+              serviceFee={publicSettings?.serviceFee ?? 10}
+              coupons={coupons}
+              onCopyCoupon={(code) => {
+                setCopiedCode(code);
+                showToast(lang === 'bn' ? `কুপন ${code} কপি হয়েছে` : `Coupon ${code} copied`);
+              }}
+              onUpdateCartQty={handleUpdateQty}
+              onRemoveCartItem={handleRemoveCartItem}
+              onOpenCheckout={() => setCartOpen(true)}
               onBack={() => setView({ type: 'home' })}
             />
           )
@@ -2659,9 +3107,14 @@ function MarketplaceApp() {
               onTrackOrder={(orderId) => setView({ type: 'tracking', orderId })}
               onReorderOrder={handleReorderOrder}
               onSelectDefaultAddress={(areaName, lat, lng) => {
-                const found = BANGLADESH_AREAS.find((a) => a.name === areaName);
+                const canonical = normalizeFoodronServiceArea(areaName);
+                const found = canonical
+                  ? FOODRON_PUBLIC_AREA_PRESETS.find(
+                      (a) => a.name.toLowerCase() === canonical.name.toLowerCase()
+                    )
+                  : undefined;
                 setSelectedArea({
-                  name: areaName,
+                  name: found?.name || areaName,
                   nameBn: found?.nameBn || areaName,
                   lat,
                   lng,
@@ -2714,6 +3167,7 @@ function MarketplaceApp() {
             lang={lang}
             mapsApiKey={mapsApiKey}
             initialOnboarding={view.onboarding}
+            initialStoreType={view.initialStoreType ?? (isShopsMode ? 'shop' : 'restaurant')}
             initialRestaurantId={view.restaurantId ?? null}
             onRefreshUser={refreshUser}
             onMenuMutated={loadStorefront}
@@ -2745,7 +3199,10 @@ function MarketplaceApp() {
                 setView({ type: 'vendor', restaurantId });
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              onBack={() => setView({ type: 'home' })}
+              onBack={() => {
+                void loadStorefront();
+                setView({ type: 'home' });
+              }}
             />
           ) : (
             <div className="max-w-lg mx-auto px-4 py-16 text-center space-y-4">
@@ -2784,8 +3241,9 @@ function MarketplaceApp() {
         ) : (
           /* Storefront Homepage (Foodpanda BD Visual Architecture) */
           <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 flex flex-col lg:flex-row gap-7">
-            {/* Left Sidebar (Dark Promo Card + Clean Filter Panel) */}
-            <aside className="hidden lg:block w-[248px] shrink-0 space-y-5">
+            {/* Left Sidebar (Dark Promo Card + Clean Filter Panel — hidden in full-width Image-2 Shops view) */}
+            {!isShopsMode && (
+              <aside className="hidden lg:block w-[248px] shrink-0 space-y-5">
               {/* Brand-Matched Rose-Blush Promo Ticket Card (Controlled via Admin -> Frontend Control) */}
               {sc.showPromoTicket && (
                 <div className="rounded-2xl bg-gradient-to-br from-[#FFF0F6] via-[#FFF8FB] to-[#FFE2EE] border border-[#F8BBD0] text-[#2E3138] p-4 space-y-3 shadow-xs">
@@ -2825,7 +3283,7 @@ function MarketplaceApp() {
                     <button
                       type="button"
                       onClick={() => {
-                        if (restaurants[0]) openRestaurant(restaurants[0].slug);
+                        if (activeModeRestaurants[0]) openRestaurant(activeModeRestaurants[0].slug);
                       }}
                       style={{ backgroundColor: sc.accentColor }}
                       className="py-1.5 rounded-lg text-white hover:opacity-90 text-[11px] font-bold transition-opacity shadow-2xs"
@@ -2972,7 +3430,8 @@ function MarketplaceApp() {
                   </div>
                 </div>
               </div>
-            </aside>
+              </aside>
+            )}
 
             {/* Main Storefront Column */}
             <div className="flex-1 min-w-0 space-y-8">
@@ -3076,32 +3535,12 @@ function MarketplaceApp() {
                   </button>
                 </div>
 
-                <SearchBarWithDropdown
-                  value={searchQuery}
-                  onChange={setSearchQuery}
-                  lang={lang}
-                  placeholder={t(lang, 'searchPlaceholder')}
-                  searchResult={instantSearchResult}
-                  hasActiveFilters={hasActiveSearchOcclusionFilters}
-                  onClearFilters={resetCatalogFiltersKeepingSearch}
-                  onAddProduct={handleQuickAddProduct}
-                  onOpenRestaurant={openRestaurant}
-                  onViewAllResults={() => {
-                    const targetId =
-                      filteredProducts.length > 0
-                        ? 'homepage-products-heading'
-                        : 'all-restaurants-heading';
-                    scrollToStorefrontSection(targetId);
-                  }}
-                  variant="mobile"
-                  testIdPrefix="mobile-search"
-                />
-
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <div className="inline-flex rounded-lg border border-neutral-200 p-0.5 bg-[#F7F7F7]">
                     <button
                       type="button"
-                      onClick={() => setFulfillmentTab('delivery')}
+                      data-testid="mobile-tab-delivery"
+                      onClick={() => switchFulfillmentTab('delivery')}
                       style={fulfillmentTab === 'delivery' ? { backgroundColor: sc.accentColor } : undefined}
                       className={`px-3 py-1 rounded-md font-bold ${
                         fulfillmentTab === 'delivery' ? 'text-white' : 'text-neutral-600'
@@ -3112,7 +3551,8 @@ function MarketplaceApp() {
                     {sc.showPickupTab && (
                       <button
                         type="button"
-                        onClick={() => setFulfillmentTab('pickup')}
+                        data-testid="mobile-tab-pickup"
+                        onClick={() => switchFulfillmentTab('pickup')}
                         style={fulfillmentTab === 'pickup' ? { backgroundColor: sc.accentColor } : undefined}
                         className={`px-3 py-1 rounded-md font-bold ${
                           fulfillmentTab === 'pickup' ? 'text-white' : 'text-neutral-600'
@@ -3121,6 +3561,17 @@ function MarketplaceApp() {
                         {t(lang, 'pickup')}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      data-testid="mobile-tab-shops"
+                      onClick={() => switchFulfillmentTab('shops')}
+                      style={fulfillmentTab === 'shops' ? { backgroundColor: sc.accentColor } : undefined}
+                      className={`px-3 py-1 rounded-md font-bold ${
+                        fulfillmentTab === 'shops' ? 'text-white' : 'text-neutral-600'
+                      }`}
+                    >
+                      {t(lang, 'shops')}
+                    </button>
                   </div>
                   {weather && (
                     <span className="inline-flex items-center gap-1 text-neutral-600 tabular-nums">
@@ -3135,26 +3586,79 @@ function MarketplaceApp() {
                 </div>
 
                 {mobileFiltersOpen && (
-                  <div className="bg-white rounded-xl border border-neutral-200 p-3 flex flex-wrap gap-2 text-xs">
-                    <select
-                      value={sortBy}
-                      onChange={(e) => setSortBy(e.target.value as 'relevance' | 'rating' | 'fastest' | 'lowFee')}
-                      className="px-2.5 py-1.5 border border-neutral-200 rounded-lg bg-white"
-                    >
-                      <option value="relevance">{t(lang, 'relevance')}</option>
-                      <option value="rating">{t(lang, 'rating')}</option>
-                      <option value="fastest">{t(lang, 'fastest')}</option>
-                      <option value="lowFee">{t(lang, 'lowFee')}</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => setOnlyDiscount((v) => !v)}
-                      className={`px-3 py-1.5 rounded-lg border font-semibold ${
-                        onlyDiscount ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]' : 'border-neutral-200'
-                      }`}
-                    >
-                      {t(lang, 'hasDiscount')}
-                    </button>
+                  <div
+                    data-testid="mobile-filters-drawer"
+                    className="bg-white rounded-xl border border-neutral-200 p-3 space-y-2.5 text-xs shadow-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <select
+                        aria-label={t(lang, 'sortBy')}
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value as 'relevance' | 'rating' | 'fastest' | 'lowFee')}
+                        className="flex-1 px-2.5 py-1.5 border border-neutral-200 rounded-lg bg-white font-semibold"
+                      >
+                        <option value="relevance">{t(lang, 'relevance')}</option>
+                        <option value="rating">{t(lang, 'rating')}</option>
+                        <option value="fastest">{t(lang, 'fastest')}</option>
+                        <option value="lowFee">{t(lang, 'lowFee')}</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSortBy('relevance');
+                          setOnlyDiscount(false);
+                          setOnlyFreeFirst(false);
+                          setOnlyAvailableHere(false);
+                          setPriceTierFilter('');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-[#E21B70] hover:bg-[#FFF0F6]"
+                      >
+                        {t(lang, 'clearFilters')}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setOnlyDiscount((v) => !v)}
+                        className={`px-2.5 py-1.5 rounded-lg border font-semibold ${
+                          onlyDiscount ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]' : 'border-neutral-200 text-neutral-700'
+                        }`}
+                      >
+                        {t(lang, 'hasDiscount')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOnlyFreeFirst((v) => !v)}
+                        className={`px-2.5 py-1.5 rounded-lg border font-semibold ${
+                          onlyFreeFirst ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]' : 'border-neutral-200 text-neutral-700'
+                        }`}
+                      >
+                        {lang === 'bn' ? 'ফ্রি / কম ডেলিভারি' : 'Low / Free Delivery'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOnlyAvailableHere((v) => !v)}
+                        className={`px-2.5 py-1.5 rounded-lg border font-semibold ${
+                          onlyAvailableHere ? 'border-emerald-600 bg-emerald-50 text-emerald-800' : 'border-neutral-200 text-neutral-700'
+                        }`}
+                      >
+                        {lang === 'bn' ? 'নিকটস্থ খোলা' : 'Available Here'}
+                      </button>
+                      {(['৳', '৳৳', '৳৳৳'] as const).map((tier) => (
+                        <button
+                          key={tier}
+                          type="button"
+                          onClick={() => setPriceTierFilter((prev) => (prev === tier ? '' : tier))}
+                          className={`px-2.5 py-1.5 rounded-lg border font-bold ${
+                            priceTierFilter === tier
+                              ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                              : 'border-neutral-200 text-neutral-700'
+                          }`}
+                        >
+                          {tier}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -3184,7 +3688,15 @@ function MarketplaceApp() {
                         </span>
                       </span>
                       <p className="text-sm font-extrabold text-[#2E3138]">
-                        {lang === 'bn'
+                        {isShopsMode
+                          ? lang === 'bn'
+                            ? `“${searchQuery.trim()}” — ${filteredProducts.length}টি পণ্য · ${filteredRestaurants.length}টি শপ পাওয়া গেছে`
+                            : `Found ${filteredProducts.length} ${
+                                filteredProducts.length === 1 ? 'product' : 'products'
+                              } & ${filteredRestaurants.length} ${
+                                filteredRestaurants.length === 1 ? 'shop' : 'shops'
+                              } for “${searchQuery.trim()}”`
+                          : lang === 'bn'
                           ? `“${searchQuery.trim()}” — ${filteredProducts.length}টি খাবার · ${filteredRestaurants.length}টি রেস্টুরেন্ট পাওয়া গেছে`
                           : `Found ${filteredProducts.length} ${
                               filteredProducts.length === 1 ? 'dish' : 'dishes'
@@ -3198,19 +3710,23 @@ function MarketplaceApp() {
                         <p className="text-xs text-amber-800 font-medium">
                           {lang === 'bn'
                             ? `টিপস: সক্রিয় লোকেশন/কুইজিন ফিল্টারের কারণে আরও ${instantSearchResult.hiddenByFiltersCount}টি ফলাফল লুকানো আছে।`
-                            : `Tip: ${instantSearchResult.hiddenByFiltersCount} more matching items are outside your active location or cuisine filters.`}
+                            : `Tip: ${instantSearchResult.hiddenByFiltersCount} more matching items are outside your active location or category filters.`}
                         </p>
                       )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
                     {filteredProducts.length > 0 && (
                       <button
                         type="button"
                         onClick={() => scrollToStorefrontSection('homepage-products-heading')}
                         className="px-3 py-1.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold transition-colors"
                       >
-                        {lang === 'bn'
+                        {isShopsMode
+                          ? lang === 'bn'
+                            ? `পণ্য দেখুন (${filteredProducts.length})`
+                            : `Products (${filteredProducts.length})`
+                          : lang === 'bn'
                           ? `খাবার দেখুন (${filteredProducts.length})`
                           : `Dishes (${filteredProducts.length})`}
                       </button>
@@ -3221,7 +3737,11 @@ function MarketplaceApp() {
                         onClick={() => scrollToStorefrontSection('all-restaurants-heading')}
                         className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 hover:border-[#E21B70] text-xs font-bold text-[#2E3138] transition-colors"
                       >
-                        {lang === 'bn'
+                        {isShopsMode
+                          ? lang === 'bn'
+                            ? `শপ (${filteredRestaurants.length})`
+                            : `Shops (${filteredRestaurants.length})`
+                          : lang === 'bn'
                           ? `রেস্টুরেন্ট (${filteredRestaurants.length})`
                           : `Restaurants (${filteredRestaurants.length})`}
                       </button>
@@ -3238,8 +3758,20 @@ function MarketplaceApp() {
                       )}
                     <button
                       type="button"
+                      data-testid="banner-edit-search-btn"
+                      onClick={focusStorefrontSearchForRewrite}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 hover:border-[#E21B70] hover:text-[#E21B70] text-xs font-bold text-[#2E3138] inline-flex items-center gap-1 transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'সার্চ এডিট' : 'Edit Search'}</span>
+                    </button>
+                    <button
+                      type="button"
                       data-testid="banner-clear-search-btn"
-                      onClick={() => setSearchQuery('')}
+                      onClick={() => {
+                        setSearchQuery('');
+                        focusStorefrontSearchForRewrite();
+                      }}
                       className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 hover:border-red-400 hover:text-red-600 text-xs font-semibold text-neutral-600 inline-flex items-center gap-1 transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -3249,12 +3781,16 @@ function MarketplaceApp() {
                 </section>
               )}
 
-              {/* First Section: Locate Me & Live Nearby Restaurants Map */}
-              <NearbyRestaurantsMapSection
+              {/* First Section: Image 1 Explore Map Banner + Image 2 Split Map Modal (Restaurants mode) */}
+              {!isShopsMode && (
+                <>
+                  <NearbyRestaurantsMapSection
                 lang={lang}
                 mapsApiKey={mapsApiKey}
-                restaurants={restaurants}
+                restaurants={activeModeRestaurants}
                 coupons={coupons}
+                favoriteIds={favoriteIds}
+                onToggleFavorite={handleToggleFavorite}
                 onCopyCoupon={(code) => {
                   setCopiedCode(code);
                   showToast(lang === 'bn' ? `কুপন ${code} কপি হয়েছে` : `Coupon ${code} copied`);
@@ -3282,6 +3818,9 @@ function MarketplaceApp() {
                 onOpenRestaurant={openRestaurant}
                 dhakaZoneCoverage={dhakaZoneCoverage}
                 deliveryFinancialConfig={deliveryFinancialConfig}
+                isMapModalOpen={splitMapOpen}
+                onOpenMapModal={() => setSplitMapOpen(true)}
+                onCloseMapModal={() => setSplitMapOpen(false)}
               />
 
               {/* Customer Location ON: Available Restaurants & Active Location Offers Strip */}
@@ -3314,7 +3853,11 @@ function MarketplaceApp() {
                       </span>
                       {customerLocationActive && (
                         <span className="px-2.5 py-0.5 rounded-md bg-white border border-emerald-200 text-emerald-800 text-[11px] font-bold tabular-nums">
-                          {lang === 'bn'
+                          {isShopsMode
+                            ? lang === 'bn'
+                              ? `${customerLocationSummary.availableCount}টি শপ পাওয়া যাচ্ছে`
+                              : `${customerLocationSummary.availableCount} Shops Available Here`
+                            : lang === 'bn'
                             ? `${customerLocationSummary.availableCount}টি রেস্টুরেন্ট পাওয়া যাচ্ছে`
                             : `${customerLocationSummary.availableCount} Restaurants Available Here`}
                         </span>
@@ -3330,12 +3873,16 @@ function MarketplaceApp() {
                     </div>
                     <p className="text-xs text-neutral-600">
                       {customerLocationActive
-                        ? lang === 'bn'
+                        ? isShopsMode
+                          ? lang === 'bn'
+                            ? `${selectedArea.nameBn} এলাকায় কোন কোন গ্রোসারি, ফার্মেসি ও কাঁচাবাজার শপ ডেলিভারি দিচ্ছে তা নিচে দেওয়া হলো।`
+                            : `Showing supermarkets, kacha bazar & pharmacies delivering to ${selectedArea.name} with live discounts.`
+                          : lang === 'bn'
                           ? `${selectedArea.nameBn} এলাকায় কোন কোন রেস্টুরেন্ট ডেলিভারি দিচ্ছে এবং কোথায় অফার চলছে তা নিচে দেওয়া হলো।`
                           : `Showing which restaurants deliver to ${selectedArea.name} and their live discounts or promo codes.`
                         : lang === 'bn'
-                        ? 'আপনার এলাকার চালু রেস্টুরেন্ট ও লাইভ অফার দেখতে লোকেশন চালু করুন।'
-                        : 'Turn on Customer Location to see which restaurants are available here and their active offers.'}
+                        ? 'আপনার এলাকার চালু স্টোর ও লাইভ অফার দেখতে লোকেশন চালু করুন।'
+                        : 'Turn on Customer Location to see which stores are available here and their active offers.'}
                     </p>
                   </div>
 
@@ -3411,7 +3958,11 @@ function MarketplaceApp() {
                     <p className="text-[11px] font-bold text-neutral-600 flex items-center gap-1">
                       <MapPin className="w-3 h-3 text-[#E21B70]" />
                       <span>
-                        {lang === 'bn'
+                        {isShopsMode
+                          ? lang === 'bn'
+                            ? 'কোথায় কোন শপ পাওয়া যাচ্ছে:'
+                            : 'Where available shops are located:'
+                          : lang === 'bn'
                           ? 'কোথায় কোন রেস্টুরেন্ট পাওয়া যাচ্ছে:'
                           : 'Where available restaurants are located:'}
                       </span>
@@ -3473,12 +4024,20 @@ function MarketplaceApp() {
                   <div>
                     <h2
                       id="homepage-products-heading"
-                      className="text-xl font-extrabold text-[#2E3138] tracking-tight scroll-mt-24"
+                      className="text-xl font-extrabold text-[#2E3138] tracking-tight scroll-mt-32 lg:scroll-mt-28"
                     >
                       {searchQuery.trim()
-                        ? lang === 'bn'
+                        ? isShopsMode
+                          ? lang === 'bn'
+                            ? `“${searchQuery.trim()}” — মিলে যাওয়া পণ্য`
+                            : `Matching Products for “${searchQuery.trim()}”`
+                          : lang === 'bn'
                           ? `“${searchQuery.trim()}” — মিলে যাওয়া খাবার`
                           : `Matching Dishes for “${searchQuery.trim()}”`
+                        : isShopsMode
+                        ? lang === 'bn'
+                          ? 'জনপ্রিয় শপ ও গ্রোসারি পণ্য'
+                          : 'Popular Shop Products'
                         : lang === 'bn'
                         ? 'জনপ্রিয় খাবার — ১ ক্লিকে অর্ডার করুন'
                         : 'Order Popular Food Now'}{' '}
@@ -3487,9 +4046,13 @@ function MarketplaceApp() {
                       </span>
                     </h2>
                     <p className="text-xs text-neutral-500 mt-0.5">
-                      {lang === 'bn'
-                        ? 'ঢাকা ও বাংলাদেশের যেকোনো শহরের সেরা রেস্টুরেন্টের তাজা খাবার সরাসরি কার্টে যোগ করুন'
-                        : 'Fresh signature dishes across Bangladesh — tap + Add to order straight from any city'}
+                      {isShopsMode
+                        ? lang === 'bn'
+                          ? 'গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকার সুপারমার্কেট, কাঁচাবাজার ও ফার্মেসি পণ্য ১ ক্লিকে অর্ডার করুন'
+                          : 'Verified groceries, fresh produce & daily essentials across Gulshan, Banani & Bashundhara R/A'
+                        : lang === 'bn'
+                        ? 'গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকার সেরা রেস্টুরেন্টের তাজা খাবার দেখুন ও অর্ডার করুন'
+                        : 'Verified dishes across Gulshan, Banani & Bashundhara R/A — tap + Add when ordering is enabled'}
                     </p>
                   </div>
                   {filteredProducts.length > 8 && (
@@ -3510,9 +4073,9 @@ function MarketplaceApp() {
                 </div>
 
                 {loadingStore ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="flex overflow-x-auto gap-3 pb-2 -mx-3 px-3 no-scrollbar sm:mx-0 sm:px-0 sm:pb-0 sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-4">
                     {[1, 2, 3, 4].map((n) => (
-                      <div key={n} className="rounded-2xl border border-neutral-200 p-3 space-y-2.5">
+                      <div key={n} className="w-[72vw] max-w-[265px] shrink-0 sm:w-auto sm:max-w-none rounded-2xl border border-neutral-200 p-3 space-y-2.5">
                         <div className="aspect-[16/10] rounded-xl bg-neutral-100" />
                         <div className="h-4 w-3/4 rounded bg-neutral-100" />
                         <div className="h-3 w-1/2 rounded bg-neutral-100" />
@@ -3521,21 +4084,43 @@ function MarketplaceApp() {
                   </div>
                 ) : visibleHomepageProducts.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-neutral-200 p-8 text-center text-xs text-neutral-500">
-                    {lang === 'bn'
+                    {isShopsMode
+                      ? lang === 'bn'
+                        ? 'আপনার ফিল্টার অনুযায়ী কোনো শপ পণ্য পাওয়া যায়নি।'
+                        : 'No shop products match your active filters.'
+                      : lang === 'bn'
                       ? 'আপনার ফিল্টার অনুযায়ী কোনো খাবার পাওয়া যায়নি।'
                       : 'No dishes match your active filters.'}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <MobileCardSlider
+                    testId="homepage-products-slider"
+                    desktopGridClassName="sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 sm:gap-4"
+                    ariaLabel={isShopsMode ? 'Popular shop products' : 'Popular dishes'}
+                    showArrows={visibleHomepageProducts.length > 1}
+                  >
                     {visibleHomepageProducts.map((product) => {
                       const hasOffer = Boolean(
                         product.discountPrice && product.discountPrice < product.price
                       );
                       const finalPrice = product.discountPrice ?? product.price;
+                      const matchedRest = restaurants.find((r) => r.id === product.restaurantId);
+                      const liveStatus = computeRestaurantLiveStatus(
+                        matchedRest || {
+                          isOpen: product.isOpen,
+                          orderingEnabled: true,
+                        }
+                      );
+                      const stockMeta = getDishStockStatusMeta(
+                        product.inStock,
+                        product.isAvailable,
+                        lang
+                      );
+                      const canQuickAdd = liveStatus.canOrder && stockMeta.isOrderable;
                       return (
                         <article
                           key={product.id}
-                          className="group bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70]/45 hover:shadow-md transition-all overflow-hidden flex flex-col"
+                          className="w-[72vw] max-w-[265px] shrink-0 snap-start sm:w-auto sm:max-w-none group bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70]/45 hover:shadow-md transition-all overflow-hidden flex flex-col"
                         >
                           <div className="relative aspect-[16/10] bg-neutral-100 overflow-hidden">
                             <img
@@ -3548,7 +4133,9 @@ function MarketplaceApp() {
                                   img.dataset.fallbackApplied = '1';
                                   img.src =
                                     product.restaurantCoverUrl ||
-                                    '/src/assets/images/food_kacchi_biriyani_1794831373742.jpg';
+                                    (isShopsMode
+                                      ? '/src/assets/images/shop_supermarket_banner_1797158846780.jpg'
+                                      : '/src/assets/images/food_kacchi_biriyani_1794831373742.jpg');
                                 }
                               }}
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -3562,13 +4149,17 @@ function MarketplaceApp() {
                                 {lang === 'bn' ? 'জনপ্রিয়' : 'Best Seller'}
                               </span>
                             ) : null}
-                            {!product.isOpen ? (
+                            {!liveStatus.isOpenNow ? (
                               <span className="absolute inset-0 bg-black/55 flex items-center justify-center text-white text-xs font-bold px-2 text-center">
-                                {lang === 'bn' ? 'রেস্টুরেন্ট বন্ধ' : 'Store Closed'}
+                                {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
                               </span>
-                            ) : !product.inStock || !product.isAvailable ? (
+                            ) : !stockMeta.isOrderable ? (
                               <span className="absolute inset-0 bg-black/55 flex items-center justify-center text-white text-xs font-bold">
-                                {getDishStockStatusMeta(product.inStock, product.isAvailable, lang).label}
+                                {stockMeta.label}
+                              </span>
+                            ) : !liveStatus.orderingEnabled ? (
+                              <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-amber-100/95 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                                {lang === 'bn' ? 'অর্ডার বন্ধ' : 'Paused'}
                               </span>
                             ) : null}
                           </div>
@@ -3579,17 +4170,21 @@ function MarketplaceApp() {
                                 <p className="text-[10px] font-bold uppercase tracking-wide text-neutral-400 truncate">
                                   {product.category}
                                 </p>
-                                {product.isOpen && (
-                                  <span
-                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                                      product.inStock && product.isAvailable
-                                        ? 'bg-emerald-50 text-emerald-700'
-                                        : 'bg-red-50 text-red-700'
-                                    }`}
-                                  >
-                                    {getDishStockStatusMeta(product.inStock, product.isAvailable, lang).label}
-                                  </span>
-                                )}
+                                <span
+                                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                                    !liveStatus.isOpenNow
+                                      ? 'bg-neutral-100 text-neutral-700'
+                                      : stockMeta.isOrderable
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-red-50 text-red-700'
+                                  }`}
+                                >
+                                  {!liveStatus.isOpenNow
+                                    ? lang === 'bn'
+                                      ? liveStatus.labelBn
+                                      : liveStatus.labelEn
+                                    : stockMeta.label}
+                                </span>
                               </div>
                               <h3 className="font-bold text-sm text-[#2E3138] leading-snug line-clamp-1">
                                 {lang === 'bn' ? product.nameBn : product.name}
@@ -3621,19 +4216,23 @@ function MarketplaceApp() {
                               </div>
                               <button
                                 type="button"
-                                disabled={!product.inStock || !product.isAvailable || !product.isOpen}
+                                disabled={!canQuickAdd}
                                 onClick={() => handleQuickAddProduct(product)}
                                 style={{ backgroundColor: sc.accentColor }}
-                                className="px-3 py-1.5 rounded-lg text-white text-xs font-bold inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-40 transition-opacity shrink-0"
+                                className="px-3 py-1.5 rounded-lg text-white text-xs font-bold inline-flex items-center gap-1 hover:opacity-90 disabled:opacity-45 transition-opacity shrink-0"
                               >
                                 <Plus className="w-3.5 h-3.5" />
                                 <span>
-                                  {!product.isOpen
+                                  {!liveStatus.isOpenNow
                                     ? lang === 'bn'
-                                      ? 'বন্ধ'
-                                      : 'Closed'
-                                    : !product.inStock || !product.isAvailable
-                                    ? getDishStockStatusMeta(product.inStock, product.isAvailable, lang).label
+                                      ? liveStatus.labelBn
+                                      : liveStatus.labelEn
+                                    : !liveStatus.orderingEnabled
+                                    ? lang === 'bn'
+                                      ? 'অর্ডার বন্ধ'
+                                      : 'Paused'
+                                    : !stockMeta.isOrderable
+                                    ? stockMeta.label
                                     : lang === 'bn'
                                     ? 'অর্ডার'
                                     : 'Add'}
@@ -3644,7 +4243,7 @@ function MarketplaceApp() {
                         </article>
                       );
                     })}
-                  </div>
+                  </MobileCardSlider>
                 )}
               </section>
 
@@ -3673,7 +4272,7 @@ function MarketplaceApp() {
                       <button
                         type="button"
                         onClick={() => {
-                          if (restaurants[0]) openRestaurant(restaurants[0].slug);
+                          if (activeModeRestaurants[0]) openRestaurant(activeModeRestaurants[0].slug);
                         }}
                         style={{ backgroundColor: sc.accentColor }}
                         className="px-5 py-2.5 rounded-lg hover:opacity-90 text-white text-xs font-bold transition-opacity shadow-xs whitespace-nowrap shrink-0"
@@ -3690,16 +4289,16 @@ function MarketplaceApp() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          document
-                            .getElementById('nearby-restaurants-map')
-                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        }}
+                        onClick={() => setSplitMapOpen(true)}
                         className="px-4 py-2.5 rounded-lg border border-neutral-200 bg-white/95 hover:border-[#E21B70] text-[#2E3138] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                       >
                         <MapPin className="w-3.5 h-3.5 text-[#E21B70]" />
                         <span>
-                          {lang === 'bn'
+                          {isShopsMode
+                            ? lang === 'bn'
+                              ? 'ম্যাপে কাছাকাছি শপ'
+                              : 'Explore Shops Map'
+                            : lang === 'bn'
                             ? 'ম্যাপে কাছাকাছি রেস্টুরেন্ট'
                             : 'Explore Nearby Map'}
                         </span>
@@ -3719,17 +4318,20 @@ function MarketplaceApp() {
                 </section>
               )}
 
-              {/* Explore by Cuisine — Clean Borderless Foodpanda Tiles */}
+              {/* Explore by Cuisine / Shop Category — Clean Borderless Foodpanda Tiles */}
               {sc.showCuisineRibbon && (
                 <section className="space-y-3.5">
-                  <h2 className="text-xl font-extrabold text-[#2E3138] tracking-tight">{t(lang, 'favCuisines')}</h2>
+                  <h2 className="text-xl font-extrabold text-[#2E3138] tracking-tight">
+                    {t(lang, isShopsMode ? 'shopCategoryRibbon' : 'favCuisines')}
+                  </h2>
                   <div className="flex gap-4 overflow-x-auto pt-2 pb-2 no-scrollbar">
-                    {CUISINE_CATEGORIES.map((c) => {
+                    {(isShopsMode ? SHOP_CATEGORIES : CUISINE_CATEGORIES).map((c) => {
                       const active = selectedCuisine === c.id;
                       return (
                         <button
                           key={c.id}
                           type="button"
+                          data-testid={`category-tile-${c.id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                           onClick={() => setSelectedCuisine(c.id)}
                           className="shrink-0 w-20 sm:w-24 text-center group"
                         >
@@ -3789,7 +4391,12 @@ function MarketplaceApp() {
                       </span>
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <MobileCardSlider
+                    testId="daily-deals-slider"
+                    desktopGridClassName="sm:grid-cols-2 lg:grid-cols-3 sm:gap-4"
+                    ariaLabel="Daily vouchers and deals"
+                    showArrows={coupons.filter((c) => c.isActive).length > 1}
+                  >
                     {coupons
                       .filter((c) => c.isActive)
                       .slice(0, 6)
@@ -3808,7 +4415,7 @@ function MarketplaceApp() {
                             style={{
                               background: `linear-gradient(135deg, ${sc.accentColor}, #1E1B24 140%)`,
                             }}
-                            className="rounded-2xl text-white p-4 flex items-center justify-between gap-3 shadow-[0_6px_18px_rgba(226,27,112,0.2)] hover:shadow-[0_10px_24px_rgba(226,27,112,0.3)] transition-shadow"
+                            className="w-[82vw] max-w-[310px] shrink-0 snap-start sm:w-auto sm:max-w-none rounded-2xl text-white p-4 flex items-center justify-between gap-3 shadow-[0_6px_18px_rgba(226,27,112,0.2)] hover:shadow-[0_10px_24px_rgba(226,27,112,0.3)] transition-shadow"
                           >
                             <div className="min-w-0 flex-1 space-y-2">
                               {scopedRest && (
@@ -3866,34 +4473,95 @@ function MarketplaceApp() {
                           </div>
                         );
                       })}
-                  </div>
+                  </MobileCardSlider>
                 </section>
               )}
+                </>
+              )}
 
-              {/* All Restaurants Grid — Clean Foodpanda Unboxed Typography Below Photo */}
+              {/* All Restaurants / Shops Grid */}
               <section className="space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2
                     id="all-restaurants-heading"
-                    className="text-xl font-extrabold text-[#2E3138] tracking-tight scroll-mt-24"
+                    className="text-xl sm:text-2xl font-extrabold text-[#2E3138] tracking-tight scroll-mt-32 lg:scroll-mt-28"
                   >
-                    {searchQuery.trim()
-                      ? lang === 'bn'
-                        ? `“${searchQuery.trim()}” — মিলে যাওয়া রেস্টুরেন্ট`
-                        : `Matching Restaurants for “${searchQuery.trim()}”`
-                      : lang === 'bn'
-                      ? sc.restaurantsHeadingBn
-                      : sc.restaurantsHeadingEn}{' '}
-                    <span className="text-sm font-semibold text-neutral-400 tabular-nums">
-                      ({filteredRestaurants.length})
-                    </span>
+                    {searchQuery.trim() ? (
+                      <>
+                        {isShopsMode
+                          ? lang === 'bn'
+                            ? `“${searchQuery.trim()}” — মিলে যাওয়া শপ`
+                            : `Matching Shops for “${searchQuery.trim()}”`
+                          : lang === 'bn'
+                          ? `“${searchQuery.trim()}” — মিলে যাওয়া রেস্টুরেন্ট`
+                          : `Matching Restaurants for “${searchQuery.trim()}”`}{' '}
+                        <span className="text-sm font-semibold text-neutral-400 tabular-nums">
+                          ({filteredRestaurants.length})
+                        </span>
+                      </>
+                    ) : isShopsMode ? (
+                      <span data-testid="shops-found-heading">
+                        {formatShopsCountHeading(filteredRestaurants.length, lang)}
+                      </span>
+                    ) : (
+                      <>
+                        {lang === 'bn' ? sc.restaurantsHeadingBn : sc.restaurantsHeadingEn}{' '}
+                        <span className="text-sm font-semibold text-neutral-400 tabular-nums">
+                          ({filteredRestaurants.length})
+                        </span>
+                      </>
+                    )}
                   </h2>
+
+                  {isShopsMode && (
+                    <button
+                      type="button"
+                      data-testid="shops-add-your-shop-btn"
+                      onClick={() => openPartnerPortal(true, 'shop')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E21B70]/35 bg-[#FFF0F6] hover:bg-[#E21B70] text-[#E21B70] hover:text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>
+                        {lang === 'bn' ? 'আপনার শপ / দোকান যোগ করুন' : 'Add Your Shop'}
+                      </span>
+                    </button>
+                  )}
                 </div>
 
+                {/* Compact Shop Category Filter Strip (Only in Shops Mode) */}
+                {isShopsMode && (
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                    {SHOP_CATEGORIES.map((c) => {
+                      const active = selectedCuisine === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          data-testid={`shop-cat-pill-${c.id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                          onClick={() => setSelectedCuisine(c.id)}
+                          className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-colors ${
+                            active
+                              ? 'bg-[#E21B70] border-[#E21B70] text-white shadow-2xs'
+                              : 'bg-white border-neutral-200 text-[#2E3138] hover:border-[#E21B70]'
+                          }`}
+                        >
+                          {lang === 'bn' ? c.labelBn : c.labelEn}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {loadingStore ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
+                  <div
+                    className={`flex overflow-x-auto gap-3.5 pb-2 -mx-3 px-3 no-scrollbar sm:mx-0 sm:px-0 sm:pb-0 sm:grid ${
+                      isShopsMode
+                        ? 'sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 sm:gap-4'
+                        : 'sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 sm:gap-5 xl:gap-6'
+                    }`}
+                  >
                     {[1, 2, 3, 4, 5, 6].map((n) => (
-                      <div key={n} className="space-y-2.5">
+                      <div key={n} className="w-[76vw] max-w-[295px] shrink-0 sm:w-auto sm:max-w-none space-y-2.5">
                         <div className="aspect-[16/10] rounded-xl bg-neutral-100" />
                         <div className="h-4 w-2/3 rounded bg-neutral-100" />
                         <div className="h-3 w-1/2 rounded bg-neutral-100" />
@@ -3902,7 +4570,9 @@ function MarketplaceApp() {
                   </div>
                 ) : filteredRestaurants.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-neutral-200 p-12 text-center">
-                    <p className="font-bold text-[#2E3138]">{t(lang, 'noResults')}</p>
+                    <p className="font-bold text-[#2E3138]">
+                      {t(lang, isShopsMode ? 'noShopsResults' : 'noResults')}
+                    </p>
                     <button
                       type="button"
                       onClick={() => {
@@ -3920,21 +4590,156 @@ function MarketplaceApp() {
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
-                    {filteredRestaurants.map((rest) => {
+                  (() => {
+                    const openRestaurants: Restaurant[] = [];
+                    const closedRestaurants: Restaurant[] = [];
+                    const unavailableRestaurants: Restaurant[] = [];
+
+                    for (const r of filteredRestaurants) {
+                      const live = computeRestaurantLiveStatus(r);
+                      if (live.code === 'open_now') {
+                        openRestaurants.push(r);
+                      } else if (live.code === 'closed') {
+                        closedRestaurants.push(r);
+                      } else {
+                        unavailableRestaurants.push(r);
+                      }
+                    }
+
+                    const renderShopCard = (
+                      rest: Restaurant,
+                      variant: 'open' | 'closed' | 'unavailable'
+                    ) => {
                       const isFav = favoriteIds.includes(rest.id);
                       const offerMeta = formatMapRestaurantOfferBadge({
                         restaurantId: rest.id,
                         discountPct: rest.discountPct,
+                        orderingEnabled: rest.orderingEnabled,
+                        coupons,
+                        lang,
+                      });
+                      const liveStatus = computeRestaurantLiveStatus(rest);
+                      const shopBadge =
+                        liveStatus.orderingEnabled
+                          ? formatShopCardVoucherBadge({
+                              discountPct: rest.discountPct,
+                              topCoupon: offerMeta.topCoupon,
+                              lang,
+                            })
+                          : null;
+
+                      return (
+                        <article
+                          key={rest.id}
+                          data-testid={`restaurant-card-${rest.slug}`}
+                          onClick={() => openRestaurant(rest.slug)}
+                          className="w-[70vw] max-w-[260px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col"
+                        >
+                          <div className="relative aspect-[16/10] rounded-xl bg-neutral-100 border border-neutral-200/70 overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
+                            <img
+                              src={rest.coverUrl}
+                              alt={rest.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+
+                            {/* Closed / Unavailable overlay matching Image 2 */}
+                            {variant === 'closed' ? (
+                              <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-2 px-3 text-center">
+                                <span className="text-xs font-extrabold text-white drop-shadow">
+                                  {lang === 'bn'
+                                    ? liveStatus.closedUntilBn || liveStatus.labelBn
+                                    : liveStatus.closedUntilEn || liveStatus.labelEn}
+                                </span>
+                                <span className="px-3.5 py-1 rounded-full bg-white text-[#2E3138] text-[11px] font-bold shadow-sm">
+                                  {lang === 'bn' ? 'শপ দেখুন' : 'View Shop'}
+                                </span>
+                              </div>
+                            ) : variant === 'unavailable' ? (
+                              <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-1 px-3 text-center">
+                                <span className="text-xs font-extrabold text-white drop-shadow">
+                                  {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
+                                </span>
+                              </div>
+                            ) : null}
+
+                            <button
+                              type="button"
+                              aria-label={`Favorite ${rest.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleFavorite(rest.id);
+                              }}
+                              className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-white/95 shadow-sm flex items-center justify-center text-neutral-700 hover:text-[#E21B70] transition-colors"
+                            >
+                              <Heart
+                                className={`w-3.5 h-3.5 ${isFav ? 'text-[#E21B70] fill-[#E21B70]' : ''}`}
+                              />
+                            </button>
+                          </div>
+
+                          <div className="pt-2 px-0.5 space-y-0.5">
+                            <h3 className="font-bold text-[13.5px] text-[#2E3138] group-hover:text-[#E21B70] transition-colors truncate">
+                              {lang === 'bn' ? rest.nameBn : rest.name}
+                            </h3>
+                            <p className="text-[11px] text-neutral-500 tabular-nums">
+                              {lang === 'bn'
+                                ? `প্রায় ${rest.deliveryTimeMin} মিনিট`
+                                : `From ${rest.deliveryTimeMin} min`}
+                            </p>
+                            <p className="text-[11px] text-neutral-600 font-medium inline-flex items-center gap-1 tabular-nums">
+                              <Bike className="w-3 h-3 text-neutral-500 shrink-0" />
+                              <span>
+                                {!liveStatus.orderingEnabled
+                                  ? lang === 'bn'
+                                    ? 'অর্ডার বন্ধ'
+                                    : 'Paused'
+                                  : rest.deliveryFee <= 0
+                                  ? lang === 'bn'
+                                    ? 'ফ্রি ডেলিভারি'
+                                    : 'Free'
+                                  : lang === 'bn'
+                                  ? `${formatBdt(rest.deliveryFee, lang)} থেকে`
+                                  : `From ${formatBdt(rest.deliveryFee, lang)}`}
+                              </span>
+                            </p>
+                            {shopBadge && (
+                              <div className="pt-0.5">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FFF0F6] text-[#E21B70] text-[10px] font-bold tabular-nums">
+                                  <Tag className="w-2.5 h-2.5 shrink-0" />
+                                  <span>{shopBadge}</span>
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    };
+
+                    const renderRestaurantCard = (
+                      rest: Restaurant,
+                      variant: 'open' | 'closed' | 'unavailable'
+                    ) => {
+                      if (isShopsMode) {
+                        return renderShopCard(rest, variant);
+                      }
+                      const isFav = favoriteIds.includes(rest.id);
+                      const offerMeta = formatMapRestaurantOfferBadge({
+                        restaurantId: rest.id,
+                        discountPct: rest.discountPct,
+                        orderingEnabled: rest.orderingEnabled,
                         coupons,
                         lang,
                       });
                       const locEval = customerLocationSummary.evaluationsById[rest.id];
+                      const liveStatus = computeRestaurantLiveStatus(rest);
+
                       return (
                         <article
                           key={rest.id}
+                          data-testid={`restaurant-card-${rest.slug}`}
                           onClick={() => openRestaurant(rest.slug)}
-                          className="group cursor-pointer flex flex-col"
+                          className="w-[76vw] max-w-[295px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col"
                         >
                           <div className="relative aspect-[16/10] rounded-xl bg-neutral-100 overflow-hidden shadow-[0_1px_4px_rgba(0,0,0,0.06)]">
                             <img
@@ -3943,10 +4748,37 @@ function MarketplaceApp() {
                               referrerPolicy="no-referrer"
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             />
-                            {/* Single Clean Image Tag */}
-                            {!rest.isOpen ? (
-                              <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-neutral-900/85 text-white text-[11px] font-bold shadow-xs">
-                                {lang === 'bn' ? 'বন্ধ রয়েছে' : 'Closed'}
+
+                            {/* Image 4 Closed / Unavailable Cover Scrim Overlay */}
+                            {variant === 'closed' ? (
+                              <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-2 px-3 text-center">
+                                <span className="text-xs sm:text-sm font-extrabold text-white drop-shadow">
+                                  {lang === 'bn'
+                                    ? liveStatus.closedUntilBn || liveStatus.labelBn
+                                    : liveStatus.closedUntilEn || liveStatus.labelEn}
+                                </span>
+                                <span className="px-3.5 py-1 rounded-full bg-white text-[#2E3138] text-[11px] font-bold shadow-sm">
+                                  {rest.storeType === 'shop'
+                                    ? lang === 'bn'
+                                      ? 'শপ দেখুন'
+                                      : 'View Shop'
+                                    : lang === 'bn'
+                                    ? 'মেনু দেখুন'
+                                    : 'View Menu'}
+                                </span>
+                              </div>
+                            ) : variant === 'unavailable' ? (
+                              <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-1.5 px-3 text-center">
+                                <span className="text-xs sm:text-sm font-extrabold text-white drop-shadow">
+                                  {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
+                                </span>
+                                <span className="text-[10px] font-medium text-white/85">
+                                  {lang === 'bn' ? 'মেনু দেখতে ট্যাপ করুন' : 'Tap to inspect details'}
+                                </span>
+                              </div>
+                            ) : !liveStatus.orderingEnabled ? (
+                              <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-amber-600 text-white text-[11px] font-bold shadow-xs">
+                                {lang === 'bn' ? 'অর্ডার সাময়িকভাবে বন্ধ' : 'Ordering Paused'}
                               </span>
                             ) : rest.discountPct > 0 ? (
                               <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-[#E21B70] text-white text-[11px] font-bold shadow-xs">
@@ -3956,7 +4788,7 @@ function MarketplaceApp() {
                               <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-amber-400 text-[#1F2937] text-[11px] font-extrabold shadow-xs">
                                 🏷️ {offerMeta.badgeShortText}
                               </span>
-                            ) : rest.isSponsored ? (
+                            ) : rest.isSponsored && liveStatus.orderingEnabled ? (
                               <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/65 text-white text-[10px] font-semibold">
                                 {t(lang, 'sponsored')}
                               </span>
@@ -3966,7 +4798,7 @@ function MarketplaceApp() {
                               </span>
                             ) : null}
 
-                            {rest.logoUrl && (
+                            {variant === 'open' && rest.logoUrl && (
                               <img
                                 src={rest.logoUrl}
                                 alt={`${rest.name} logo`}
@@ -3982,7 +4814,7 @@ function MarketplaceApp() {
                                 e.stopPropagation();
                                 handleToggleFavorite(rest.id);
                               }}
-                              className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-white/95 shadow-sm flex items-center justify-center text-neutral-700 hover:text-[#E21B70] transition-colors"
+                              className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-white/95 shadow-sm flex items-center justify-center text-neutral-700 hover:text-[#E21B70] transition-colors"
                             >
                               <Heart
                                 className={`w-4 h-4 ${isFav ? 'text-[#E21B70] fill-[#E21B70]' : ''}`}
@@ -4003,50 +4835,60 @@ function MarketplaceApp() {
                             </div>
 
                             <p className="text-xs text-neutral-500 truncate tabular-nums">
-                              {formatDurationEstimate(rest.deliveryTimeMin, lang)} · {rest.priceTier} · {rest.cuisine} · {rest.area}
+                              {rest.openingHours} · {rest.priceTier} · {rest.cuisine} · {rest.area}
                             </p>
 
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <p className="text-xs font-semibold text-[#E21B70] inline-flex items-center gap-1.5 tabular-nums">
-                                <Bike className="w-3.5 h-3.5 shrink-0" />
-                                <span>
-                                  {fulfillmentTab === 'pickup'
-                                    ? lang === 'bn'
-                                      ? 'পিকআপ ফ্রি'
-                                      : 'Free Pickup'
-                                    : rest.deliveryFee <= 35
-                                    ? t(lang, 'firstOrderFree')
-                                    : formatBdt(rest.deliveryFee, lang)}
-                                </span>
-                                <span className="text-neutral-400 font-normal">
-                                  · {rest.deliveryMode === 'third_party' ? 'Pathao' : 'Foodron Rider'}
-                                </span>
-                              </p>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {customerLocationActive && locEval && (
-                                  <span
-                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${
-                                      locEval.availabilityStatus === 'available'
-                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                        : locEval.availabilityStatus === 'outside_zone'
-                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                        : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
-                                    }`}
-                                  >
-                                    {locEval.availabilityStatus === 'available'
+                              {liveStatus.orderingEnabled ? (
+                                <p className="text-xs font-semibold text-[#E21B70] inline-flex items-center gap-1.5 tabular-nums">
+                                  <Bike className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    {fulfillmentTab === 'pickup'
                                       ? lang === 'bn'
-                                        ? `✓ চালু · ${locEval.distanceKm.toFixed(1)} কিমি`
-                                        : `✓ Available · ${locEval.distanceKm.toFixed(1)} km`
-                                      : locEval.availabilityStatus === 'outside_zone'
-                                      ? lang === 'bn'
-                                        ? `এরিয়ার বাইরে · ${locEval.distanceKm.toFixed(1)} কিমি`
-                                        : `Outside zone · ${locEval.distanceKm.toFixed(1)} km`
-                                      : lang === 'bn'
-                                      ? 'এখন বন্ধ'
-                                      : 'Closed'}
+                                        ? 'পিকআপ ফ্রি'
+                                        : 'Free Pickup'
+                                      : rest.deliveryFee <= 35
+                                      ? t(lang, 'firstOrderFree')
+                                      : formatBdt(rest.deliveryFee, lang)}
                                   </span>
-                                )}
-                                {offerMeta.topCoupon && (
+                                  <span className="text-neutral-400 font-normal">
+                                    ·{' '}
+                                    {rest.deliveryMode === 'restaurant'
+                                      ? lang === 'bn'
+                                        ? 'নিজস্ব ডেলিভারি'
+                                        : 'Self-Delivery'
+                                      : rest.deliveryMode === 'third_party'
+                                      ? 'Courier'
+                                      : 'Foodron Email Order'}
+                                  </span>
+                                </p>
+                              ) : (
+                                <p className="text-[11px] font-semibold text-amber-800 inline-flex items-center gap-1">
+                                  <Store className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                                  <span>
+                                    {lang === 'bn'
+                                      ? 'অনলাইন অর্ডার সাময়িকভাবে বন্ধ'
+                                      : 'Ordering Paused'}
+                                  </span>
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${
+                                    liveStatus.code === 'open_now'
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : liveStatus.code === 'ordering_paused' ||
+                                        liveStatus.code === 'temporarily_unavailable'
+                                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                      : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
+                                  }`}
+                                >
+                                  {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
+                                  {customerLocationActive && locEval
+                                    ? ` · ${locEval.distanceKm.toFixed(1)} ${lang === 'bn' ? 'কিমি' : 'km'}`
+                                    : ''}
+                                </span>
+                                {liveStatus.orderingEnabled && offerMeta.topCoupon && (
                                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-extrabold font-mono-nums">
                                     <Tag className="w-2.5 h-2.5 text-[#E21B70]" />
                                     {offerMeta.topCoupon.code}
@@ -4057,8 +4899,80 @@ function MarketplaceApp() {
                           </div>
                         </article>
                       );
-                    })}
-                  </div>
+                    };
+
+                    const gridColsClass = isShopsMode
+                      ? 'sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 sm:gap-4'
+                      : 'sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 sm:gap-5 xl:gap-6';
+
+                    return (
+                      <div className="space-y-10">
+                        {/* Open Now Slider (Mobile) / Grid (Tablet & Desktop) */}
+                        {openRestaurants.length > 0 && (
+                          <MobileCardSlider
+                            testId="open-restaurants-grid"
+                            desktopGridClassName={gridColsClass}
+                            ariaLabel={isShopsMode ? 'Open shops' : 'Open restaurants'}
+                            showArrows={openRestaurants.length > 1}
+                          >
+                            {openRestaurants.map((rest) => renderRestaurantCard(rest, 'open'))}
+                          </MobileCardSlider>
+                        )}
+
+                        {/* "Closed for now" Grouped Section */}
+                        {closedRestaurants.length > 0 && (
+                          <div
+                            data-testid="closed-for-now-section"
+                            className="space-y-4 pt-2 border-t border-neutral-100"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="text-lg font-extrabold text-[#2E3138] tracking-tight">
+                                {lang === 'bn' ? 'এখন বন্ধ রয়েছে' : 'Closed for now'}{' '}
+                                <span className="text-sm font-semibold text-neutral-400 tabular-nums">
+                                  ({closedRestaurants.length})
+                                </span>
+                              </h3>
+                            </div>
+                            <MobileCardSlider
+                              desktopGridClassName={gridColsClass}
+                              ariaLabel={isShopsMode ? 'Closed shops' : 'Closed restaurants'}
+                              showArrows={closedRestaurants.length > 1}
+                            >
+                              {closedRestaurants.map((rest) => renderRestaurantCard(rest, 'closed'))}
+                            </MobileCardSlider>
+                          </div>
+                        )}
+
+                        {/* "Temporarily unavailable" Grouped Section */}
+                        {unavailableRestaurants.length > 0 && (
+                          <div
+                            data-testid="temporarily-unavailable-section"
+                            className="space-y-4 pt-2 border-t border-neutral-100"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="text-lg font-extrabold text-[#2E3138] tracking-tight">
+                                {lang === 'bn'
+                                  ? 'সাময়িকভাবে অনুপলব্ধ'
+                                  : 'Temporarily unavailable'}{' '}
+                                <span className="text-sm font-semibold text-neutral-400 tabular-nums">
+                                  ({unavailableRestaurants.length})
+                                </span>
+                              </h3>
+                            </div>
+                            <MobileCardSlider
+                              desktopGridClassName={gridColsClass}
+                              ariaLabel={isShopsMode ? 'Temporarily unavailable shops' : 'Temporarily unavailable restaurants'}
+                              showArrows={unavailableRestaurants.length > 1}
+                            >
+                              {unavailableRestaurants.map((rest) =>
+                                renderRestaurantCard(rest, 'unavailable')
+                              )}
+                            </MobileCardSlider>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()
                 )}
               </section>
             </div>
@@ -4066,27 +4980,79 @@ function MarketplaceApp() {
         )}
       </main>
 
-      {/* Mobile Sticky Bottom Cart Bar (<= 15% viewport height) */}
+      {/* Mobile & Tablet Fixed Bottom Cart Bar (<= 15% viewport height) */}
       {totalCartItems > 0 && !cartOpen && view.type !== 'tracking' && (
-        <div className="lg:hidden sticky bottom-0 z-30 bg-white border-t border-neutral-200 px-4 py-2.5 flex items-center justify-between gap-3">
-          <div className="text-xs">
-            <p className="font-bold text-[#2E3138]">
-              {totalCartItems} {lang === 'bn' ? 'টি আইটেম' : 'items'} · {cartRestaurant?.name}
+        <div
+          data-testid="mobile-fixed-cart-bar"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-neutral-200 px-3.5 py-2 flex items-center justify-between gap-3 shadow-[0_-4px_18px_rgba(0,0,0,0.08)]"
+        >
+          <div className="text-xs min-w-0">
+            <p className="font-extrabold text-[#2E3138] truncate tabular-nums">
+              {totalCartItems} {lang === 'bn' ? 'টি আইটেম' : 'items'} ·{' '}
+              <span className="text-[#E21B70]">{formatBdt(totalCartSubtotal, lang)}</span>
+              {cartRestaurant?.name ? ` · ${cartRestaurant.name}` : ''}
             </p>
-            <p className="text-neutral-500">{lang === 'bn' ? 'চেকআউট করতে ট্যাপ করুন' : 'Tap to view cart'}</p>
+            <p className="text-neutral-500 text-[11px] truncate">
+              {lang === 'bn' ? 'কার্ট ও চেকআউট করতে ট্যাপ করুন' : 'Tap to view cart & checkout'}
+            </p>
           </div>
           <button
             type="button"
+            data-testid="mobile-fixed-cart-open-btn"
             onClick={() => setCartOpen(true)}
-            className="px-4 py-2 rounded-lg bg-[#E21B70] text-white text-xs font-bold"
+            style={{ backgroundColor: sc.accentColor }}
+            className="px-4 py-2 rounded-xl hover:opacity-95 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
           >
-            {t(lang, 'cart')} ({totalCartItems})
+            <ShoppingBag className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'bn' ? 'কার্ট দেখুন' : 'View Cart'} ({totalCartItems})
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Desktop Floating Bottom Cart Bar (visible when scrolled on storefront/other views so no need to scroll up) */}
+      {totalCartItems > 0 && !cartOpen && view.type !== 'tracking' && view.type !== 'restaurant' && (
+        <div
+          data-testid="desktop-floating-cart-bar"
+          className="hidden lg:flex fixed bottom-5 left-1/2 -translate-x-1/2 z-40 bg-[#2E3138] text-white rounded-2xl pl-4 pr-2 py-2 items-center gap-4 shadow-[0_12px_32px_rgba(0,0,0,0.22)] border border-white/10"
+        >
+          <div className="flex items-center gap-2.5 text-xs min-w-0">
+            <span
+              style={{ backgroundColor: sc.accentColor }}
+              className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+            >
+              <ShoppingBag className="w-4 h-4 text-white" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-extrabold tabular-nums truncate max-w-[260px]">
+                {totalCartItems} {lang === 'bn' ? 'টি আইটেম' : 'items'} · {formatBdt(totalCartSubtotal, lang)}
+              </p>
+              {cartRestaurant?.name && (
+                <p className="text-[11px] text-neutral-300 truncate max-w-[260px]">
+                  {lang === 'bn' ? cartRestaurant.nameBn || cartRestaurant.name : cartRestaurant.name}
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="desktop-floating-cart-open-btn"
+            onClick={() => setCartOpen(true)}
+            style={{ backgroundColor: sc.accentColor }}
+            className="px-4 py-2 rounded-xl hover:opacity-95 text-white text-xs font-extrabold whitespace-nowrap shrink-0 transition-opacity"
+          >
+            {lang === 'bn' ? 'কার্ট ও চেকআউট →' : 'View Cart & Checkout →'}
           </button>
         </div>
       )}
 
       {/* Foodpanda-Style Cuisine Directory & Marketplace Footer */}
-      <footer className="bg-white border-t border-neutral-200 mt-14">
+      <footer
+        className={`bg-white border-t border-neutral-200 mt-14 ${
+          totalCartItems > 0 && !cartOpen && view.type !== 'tracking' ? 'pb-16 lg:pb-20' : ''
+        }`}
+      >
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-10 space-y-8 text-xs text-neutral-600">
           {/* Popular Dhaka Cuisines Directory */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 pb-8 border-b border-neutral-100">
@@ -4124,7 +5090,7 @@ function MarketplaceApp() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 items-start">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8 items-start">
             <div className="space-y-2.5">
               <BrandLogo
                 brandPrefix={sc.brandPrefix}
@@ -4137,36 +5103,6 @@ function MarketplaceApp() {
                 {lang === 'bn' ? sc.footerDescBn : sc.footerDescEn}
               </p>
               <p className="text-neutral-400">{sc.footerCopyright}</p>
-            </div>
-
-            <div className="space-y-1.5">
-              <p className="font-bold text-[#2E3138] text-sm">
-                {lang === 'bn' ? 'অফিসিয়াল লোগো ফাইল' : 'Official Brand Logo'}
-              </p>
-              <a
-                href="/foodron-brand-emblem.svg"
-                download="foodron-bd-logo.svg"
-                className="block text-xs text-neutral-600 hover:text-[#E21B70] transition-colors"
-              >
-                {lang === 'bn' ? '⬇️ ভেক্টর লোগো (SVG ডাউনলোড)' : '⬇️ Vector Logo (SVG Download)'}
-              </a>
-              <a
-                href="/src/assets/images/foodron_own_fd_crest_1796800110217.jpg"
-                download="foodron-bd-crest.jpg"
-                className="block text-xs text-neutral-600 hover:text-[#E21B70] transition-colors"
-              >
-                {lang === 'bn' ? '⬇️ হাই-রেস লোগো (JPG ডাউনলোড)' : '⬇️ High-Res Logo (JPG Download)'}
-              </a>
-              <button
-                type="button"
-                onClick={() => {
-                  setView({ type: 'admin' });
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="block text-xs font-semibold text-[#E21B70] hover:underline pt-1 text-left cursor-pointer"
-              >
-                {lang === 'bn' ? '⚙️ অ্যাডমিন প্যানেল (ব্র্যান্ডিং)' : '⚙️ Admin Panel Branding'}
-              </button>
             </div>
 
             <div className="space-y-1.5">
@@ -4194,11 +5130,12 @@ function MarketplaceApp() {
                 type="button"
                 onClick={() => {
                   setTrackLookupError(null);
+                  setTrackLookupMode('orderId');
                   setEmailTrackModalOpen(true);
                 }}
                 className="block hover:text-[#E21B70]"
               >
-                {lang === 'bn' ? 'ইমেইলে অর্ডার ট্র্যাক করুন' : 'Track Order by Email'}
+                {lang === 'bn' ? 'অর্ডার আইডি দিয়ে ট্র্যাক করুন' : 'Track Order by ID'}
               </button>
               <button
                 type="button"
@@ -4271,6 +5208,7 @@ function MarketplaceApp() {
         paymentGateways={publicGateways}
         deliveryFinancialConfig={deliveryFinancialConfig}
         dhakaZoneCoverage={dhakaZoneCoverage}
+        serviceAreas={serviceAreas}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveCartItem}
         onClearCart={handleClearCart}
@@ -4373,8 +5311,8 @@ function MarketplaceApp() {
                   </h3>
                   <p className="text-[11px] text-neutral-500 truncate">
                     {lang === 'bn'
-                      ? 'ঠিকানা সার্চ করুন অথবা ম্যাপে পিন বসিয়ে এলাকা নির্ধারণ করুন'
-                      : 'Search your street or drop a pin anywhere in Bangladesh'}
+                      ? 'FOODRON ডেলিভারি শুধু গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকায় উপলব্ধ'
+                      : 'FOODRON service is available in Gulshan, Banani & Bashundhara R/A'}
                   </p>
                 </div>
               </div>
@@ -4397,23 +5335,28 @@ function MarketplaceApp() {
               onUseGps={() => handleUseCurrentGps(false)}
               currentCoords={{ lat: selectedArea.lat, lng: selectedArea.lng }}
               onSelectAddress={(picked) => {
+                const canonical = normalizeFoodronServiceArea(picked.shortName || picked.displayName);
                 setSelectedArea({
-                  name: picked.shortName,
-                  nameBn: picked.shortNameBn || picked.shortName,
+                  name: canonical?.name || picked.shortName,
+                  nameBn: canonical?.nameBn || picked.shortNameBn || picked.shortName,
                   lat: picked.lat,
                   lng: picked.lng,
                   displayName: picked.displayName,
                 });
                 setLocationModalTab('map');
                 showToast(
-                  lang === 'bn'
-                    ? `ডেলিভারি ঠিকানা নির্বাচন হয়েছে: ${picked.shortNameBn || picked.shortName}`
-                    : `Delivery address set: ${picked.shortName}`
+                  canonical
+                    ? lang === 'bn'
+                      ? `ডেলিভারি এলাকা নির্বাচন হয়েছে: ${canonical.nameBn}`
+                      : `Delivery area set: ${canonical.name}`
+                    : lang === 'bn'
+                    ? 'দ্রষ্টব্য: ডেলিভারি শুধু গুলশান, বনানী ও বসুন্ধরা R/A-তে উপলব্ধ'
+                    : 'Note: Checkout delivery is only available in Gulshan, Banani, and Bashundhara R/A'
                 );
               }}
             />
 
-            {/* Clean 2-Tab Switcher: Map & Pin vs Browse Zones & Cities */}
+            {/* Clean 2-Tab Switcher: Map & Pin vs Service Areas */}
             <div className="flex items-center justify-between gap-2 border-b border-neutral-100 pb-2">
               <div className="inline-flex items-center rounded-xl bg-neutral-100 p-1 gap-1">
                 <button
@@ -4436,26 +5379,12 @@ function MarketplaceApp() {
                       : 'text-neutral-600 hover:text-[#2E3138]'
                   }`}
                 >
-                  {lang === 'bn' ? 'এলাকা ও শহর তালিকা' : 'Areas & Cities'}
+                  {lang === 'bn' ? 'সার্ভিস এলাকা (৩টি)' : 'Service Areas (3)'}
                 </button>
               </div>
-
-              {locationModalTab === 'zones' && (
-                <select
-                  aria-label={lang === 'bn' ? 'এলাকা ফিল্টার' : 'Filter by area'}
-                  value={locationZoneFilter}
-                  onChange={(e) => setLocationZoneFilter(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-[#2E3138] focus:outline-none focus:border-[#E21B70] max-w-[200px]"
-                >
-                  <option value="all">{lang === 'bn' ? 'সব এলাকা ও শহর' : 'All Areas & Cities'}</option>
-                  {DHAKA_DELIVERY_ZONES.map((z) => (
-                    <option key={z.code} value={z.code}>
-                      {lang === 'bn' ? z.nameBn : z.name}
-                    </option>
-                  ))}
-                  <option value="NATIONWIDE">{lang === 'bn' ? 'অন্যান্য জেলা (BD Cities)' : 'Other BD Districts'}</option>
-                </select>
-              )}
+              <span className="text-[11px] font-semibold text-neutral-500">
+                Gulshan · Banani · Bashundhara R/A
+              </span>
             </div>
 
             {locationModalTab === 'map' ? (
@@ -4515,18 +5444,17 @@ function MarketplaceApp() {
                 selectedRestaurantId={locationModalSelectedRestId}
                 onSelectRestaurantPin={(id) => {
                   setLocationModalSelectedRestId(id);
-                  const slug = resolveRestaurantSlugById(restaurants, id);
-                  if (slug) {
-                    setCustomerLocationActive(true);
-                    setLocationModalOpen(false);
-                    openRestaurant(slug);
-                  }
                 }}
                 heightClass="h-[290px]"
                 onSelectLocation={(c) => {
-                  const exactPreset = BANGLADESH_AREAS.find(
-                    (a) => Math.abs(a.lat - c.lat) < 0.004 && Math.abs(a.lng - c.lng) < 0.004
-                  );
+                  const canonical = normalizeFoodronServiceArea(c.areaName || c.displayName);
+                  const exactPreset = canonical
+                    ? FOODRON_PUBLIC_AREA_PRESETS.find(
+                        (a) => a.name.toLowerCase() === canonical.name.toLowerCase()
+                      )
+                    : FOODRON_PUBLIC_AREA_PRESETS.find(
+                        (a) => Math.abs(a.lat - c.lat) < 0.012 && Math.abs(a.lng - c.lng) < 0.012
+                      );
                   const nextName =
                     exactPreset?.name ||
                     (c.areaName && c.areaName.trim()) ||
@@ -4545,48 +5473,56 @@ function MarketplaceApp() {
                 }}
               />
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[290px] overflow-y-auto pr-1">
-                {BANGLADESH_AREAS.filter((a) => {
-                  if (locationZoneFilter === 'all') return true;
-                  if (locationZoneFilter === 'NATIONWIDE') return !a.zoneCode;
-                  return a.zoneCode === locationZoneFilter;
-                }).map((a) => {
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 py-1">
+                {FOODRON_PUBLIC_AREA_PRESETS.map((a) => {
                   const isExactPreset =
-                    Math.abs(a.lat - selectedArea.lat) < 0.005 &&
-                    Math.abs(a.lng - selectedArea.lng) < 0.005;
-                  const areaRestCount = locationDirectory.countsByArea[a.name.toLowerCase()] || 0;
+                    selectedArea.name.toLowerCase().includes(a.name.toLowerCase().split(' ')[0]) ||
+                    (Math.abs(a.lat - selectedArea.lat) < 0.006 &&
+                      Math.abs(a.lng - selectedArea.lng) < 0.006);
+                  const saMatch = serviceAreas.find(
+                    (s) => s.name.toLowerCase() === a.name.toLowerCase()
+                  );
+                  const areaRestCount = restaurants.filter((r) => {
+                    const norm = normalizeFoodronServiceArea(r.area);
+                    return norm?.name.toLowerCase() === a.name.toLowerCase();
+                  }).length;
+                  const isAreaDisabled = saMatch ? !saMatch.isActive : false;
                   return (
                     <button
                       key={a.name}
                       type="button"
+                      disabled={isAreaDisabled}
                       onClick={() => {
                         setSelectedArea({
                           ...a,
-                          displayName: `${a.name}, ${a.division}, Bangladesh`,
+                          displayName: `${a.name}, Dhaka`,
                         });
                         setLocationModalTab('map');
                       }}
-                      className={`px-3 py-2.5 rounded-xl border text-xs font-semibold text-left transition-colors ${
+                      className={`px-4 py-3.5 rounded-xl border text-xs font-semibold text-left transition-colors disabled:opacity-50 ${
                         isExactPreset
                           ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
                           : 'border-neutral-200 text-neutral-700 hover:border-[#E21B70]/40 hover:bg-[#FFF9FB]'
                       }`}
                     >
-                      <span className="flex items-center justify-between gap-1">
-                        <span className="truncate">{lang === 'bn' ? a.nameBn : a.name}</span>
-                        {areaRestCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-extrabold shrink-0 tabular-nums">
-                            {areaRestCount}
-                          </span>
-                        )}
-                      </span>
-                      <span className="block text-[10px] text-neutral-400 font-normal truncate">
-                        {a.zoneCode ? `${a.zoneCode} · ${a.division}` : a.division}
-                        {areaRestCount > 0
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-extrabold text-sm text-[#2E3138]">
+                          {lang === 'bn' ? a.nameBn : a.name}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-extrabold shrink-0 tabular-nums">
+                          {areaRestCount} {lang === 'bn' ? 'টি' : 'spots'}
+                        </span>
+                      </div>
+                      <span className="block text-[11px] text-neutral-500 mt-1">
+                        {isAreaDisabled
                           ? lang === 'bn'
-                            ? ` · ${areaRestCount}টি রেস্টুরেন্ট`
-                            : ` · ${areaRestCount} restaurants`
-                          : ''}
+                            ? 'সাময়িকভাবে বন্ধ'
+                            : 'Temporarily disabled'
+                          : saMatch
+                          ? lang === 'bn'
+                            ? `ডেলিভারি ৳${saMatch.deliveryFee} · সর্বনিম্ন ৳${saMatch.minOrder}`
+                            : `Delivery ৳${saMatch.deliveryFee} · Min ৳${saMatch.minOrder}`
+                          : 'Dhaka Active Service Area'}
                       </span>
                     </button>
                   );
@@ -4627,15 +5563,18 @@ function MarketplaceApp() {
                         type="button"
                         data-testid={`location-area-chip-${grp.area.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                         onClick={() => {
-                          const preset = BANGLADESH_AREAS.find(
-                            (a) => a.name.toLowerCase() === grp.area.toLowerCase()
-                          );
+                          const canonical = normalizeFoodronServiceArea(grp.area);
+                          const preset = canonical
+                            ? FOODRON_PUBLIC_AREA_PRESETS.find(
+                                (a) => a.name.toLowerCase() === canonical.name.toLowerCase()
+                              )
+                            : undefined;
                           setSelectedArea({
                             name: preset?.name || grp.area,
                             nameBn: preset?.nameBn || grp.area,
                             lat: preset?.lat ?? grp.lat,
                             lng: preset?.lng ?? grp.lng,
-                            displayName: `${grp.area}, Bangladesh`,
+                            displayName: `${preset?.name || grp.area}, Dhaka`,
                           });
                           if (grp.entries[0]) {
                             setLocationModalSelectedRestId(grp.entries[0].restaurant.id);
@@ -5688,7 +6627,7 @@ function MarketplaceApp() {
         </div>
       )}
 
-      {/* Email Order & Rider Tracking Lookup Modal */}
+      {/* Order ID & Email Order Tracking Lookup Modal */}
       {emailTrackModalOpen && (
         <div
           onClick={() => setEmailTrackModalOpen(false)}
@@ -5701,13 +6640,7 @@ function MarketplaceApp() {
               setTrackLookupLoading(true);
               setTrackLookupError(null);
               try {
-                const params = new URLSearchParams({
-                  email: trackEmailInput.trim(),
-                });
-                if (trackOrderNumInput.trim()) {
-                  params.set('orderNumber', trackOrderNumInput.trim());
-                }
-                const res = await apiFetch<{
+                let res: {
                   order: {
                     id: number;
                     orderNumber: string;
@@ -5715,7 +6648,28 @@ function MarketplaceApp() {
                     restaurantName?: string;
                     estimatedMinutes?: number;
                   };
-                }>(`/api/orders/track-by-email?${params.toString()}`);
+                };
+                if (trackLookupMode === 'orderId') {
+                  const cleanOrderId = trackOrderNumInput.trim().replace(/^#/, '');
+                  if (!cleanOrderId) {
+                    throw new Error(
+                      lang === 'bn'
+                        ? 'অর্ডার আইডি লিখুন (যেমন: FD-1001)'
+                        : 'Please enter a FOODRON Order ID (e.g. FD-1001)'
+                    );
+                  }
+                  res = await apiFetch(
+                    `/api/orders/track-by-id?orderId=${encodeURIComponent(cleanOrderId)}`
+                  );
+                } else {
+                  const params = new URLSearchParams({
+                    email: trackEmailInput.trim(),
+                  });
+                  if (trackOrderNumInput.trim()) {
+                    params.set('orderNumber', trackOrderNumInput.trim());
+                  }
+                  res = await apiFetch(`/api/orders/track-by-email?${params.toString()}`);
+                }
                 setLastTrackedOrder({
                   orderId: res.order.id,
                   trackingToken: res.order.trackingToken,
@@ -5735,8 +6689,8 @@ function MarketplaceApp() {
                   err instanceof Error
                     ? err.message
                     : lang === 'bn'
-                    ? 'এই ইমেইলে কোনো অর্ডার পাওয়া যায়নি'
-                    : 'No matching order found for this email'
+                    ? 'কোনো অর্ডার পাওয়া যায়নি'
+                    : 'No matching order found'
                 );
               } finally {
                 setTrackLookupLoading(false);
@@ -5751,12 +6705,12 @@ function MarketplaceApp() {
                 </div>
                 <div>
                   <h3 className="font-bold text-base text-[#2E3138]">
-                    {lang === 'bn' ? 'রাইডার ও অর্ডার ট্র্যাক করুন' : 'Track Rider & Order Live'}
+                    {lang === 'bn' ? 'অর্ডার স্ট্যাটাস ট্র্যাক করুন' : 'Track Your FOODRON Order'}
                   </h3>
                   <p className="text-[11px] text-neutral-500">
                     {lang === 'bn'
-                      ? 'রাইডার এখন কোথায় আছে ও কতক্ষণ লাগবে দেখতে ইমেইল দিন'
-                      : 'See live rider location & delivery ETA using checkout email'}
+                      ? 'লগইন ছাড়াই অর্ডার আইডি (যেমন FD-1001) দিয়ে লাইভ স্ট্যাটাস দেখুন'
+                      : 'Check live order status & updates by Order ID (e.g. FD-1001)'}
                   </p>
                 </div>
               </div>
@@ -5767,6 +6721,39 @@ function MarketplaceApp() {
                 className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100"
               >
                 <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-neutral-100 text-xs font-bold">
+              <button
+                type="button"
+                data-testid="track-mode-orderid-btn"
+                onClick={() => {
+                  setTrackLookupError(null);
+                  setTrackLookupMode('orderId');
+                }}
+                className={`py-2 rounded-lg transition-colors ${
+                  trackLookupMode === 'orderId'
+                    ? 'bg-white text-[#E21B70] shadow-xs'
+                    : 'text-neutral-600 hover:text-[#2E3138]'
+                }`}
+              >
+                {lang === 'bn' ? 'অর্ডার আইডি' : 'By Order ID'}
+              </button>
+              <button
+                type="button"
+                data-testid="track-mode-email-btn"
+                onClick={() => {
+                  setTrackLookupError(null);
+                  setTrackLookupMode('email');
+                }}
+                className={`py-2 rounded-lg transition-colors ${
+                  trackLookupMode === 'email'
+                    ? 'bg-white text-[#E21B70] shadow-xs'
+                    : 'text-neutral-600 hover:text-[#2E3138]'
+                }`}
+              >
+                {lang === 'bn' ? 'ইমেইল + আইডি' : 'By Email'}
               </button>
             </div>
 
@@ -5808,23 +6795,26 @@ function MarketplaceApp() {
             )}
 
             <div className="space-y-3 text-xs">
-              <label className="block">
-                <span className="font-semibold text-neutral-700">
-                  {lang === 'bn' ? 'গ্রাহকের ইমেইল *' : 'Customer Email *'}
-                </span>
-                <input
-                  type="email"
-                  required
-                  value={trackEmailInput}
-                  onChange={(e) => setTrackEmailInput(e.target.value)}
-                  placeholder="customer@example.com"
-                  className="mt-1 w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:border-[#E21B70]"
-                />
-              </label>
+              {trackLookupMode === 'email' && (
+                <label className="block">
+                  <span className="font-semibold text-neutral-700">
+                    {lang === 'bn' ? 'গ্রাহকের ইমেইল *' : 'Customer Email *'}
+                  </span>
+                  <input
+                    type="email"
+                    required
+                    value={trackEmailInput}
+                    onChange={(e) => setTrackEmailInput(e.target.value)}
+                    placeholder="customer@example.com"
+                    className="mt-1 w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:border-[#E21B70]"
+                  />
+                </label>
+              )}
 
               <label className="block">
                 {(() => {
                   const signedInMatches =
+                    trackLookupMode === 'email' &&
                     Boolean(user) &&
                     (user?.role === 'admin' ||
                       user?.role === 'super_admin' ||
@@ -5833,7 +6823,11 @@ function MarketplaceApp() {
                   return (
                     <>
                       <span className="font-semibold text-neutral-700">
-                        {signedInMatches
+                        {trackLookupMode === 'orderId'
+                          ? lang === 'bn'
+                            ? 'অর্ডার আইডি * (যেমন: FD-1001)'
+                            : 'Order ID * (e.g. FD-1001)'
+                          : signedInMatches
                           ? lang === 'bn'
                             ? 'অর্ডার নম্বর (ঐচ্ছিক)'
                             : 'Order Number (Optional)'
@@ -5844,9 +6838,10 @@ function MarketplaceApp() {
                       <input
                         type="text"
                         required={!signedInMatches}
+                        data-testid="track-order-id-input"
                         value={trackOrderNumInput}
                         onChange={(e) => setTrackOrderNumInput(e.target.value)}
-                        placeholder="e.g. FD-BD-100001"
+                        placeholder="FD-1001"
                         className="mt-1 w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:border-[#E21B70]"
                       />
                     </>
@@ -5858,6 +6853,7 @@ function MarketplaceApp() {
             <button
               type="submit"
               disabled={trackLookupLoading}
+              data-testid="track-order-submit-btn"
               className="w-full py-2.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold disabled:opacity-50"
             >
               {trackLookupLoading
@@ -5865,8 +6861,8 @@ function MarketplaceApp() {
                   ? 'খুঁজছি...'
                   : 'Looking up order...'
                 : lang === 'bn'
-                ? 'লাইভ অর্ডার ট্র্যাক করুন'
-                : 'Find & Track Order Live'}
+                ? 'অর্ডার ট্র্যাক করুন'
+                : 'Track Order Status'}
             </button>
           </form>
         </div>
@@ -5877,6 +6873,7 @@ function MarketplaceApp() {
         uiLang={lang}
         area={selectedArea.name}
         viewType={view.type}
+        hasMobileCartBar={totalCartItems > 0 && !cartOpen && view.type !== 'tracking'}
         activeOrderNumber={lastTrackedOrder?.orderNumber}
         accentColor={sc.accentColor}
         messengerUrl={sc.messengerUrl}
@@ -5900,9 +6897,71 @@ function MarketplaceApp() {
         </button>
       )}
 
+      <MobileMegaMenuDrawer
+        open={mobileMegaMenuOpen}
+        lang={lang}
+        accentColor={sc.accentColor}
+        cuisines={megaMenuCuisines}
+        quickPicks={megaMenuQuickPicks}
+        featuredAreas={megaMenuAreas}
+        selectedCuisine={selectedCuisine}
+        selectedAreaName={lang === 'bn' ? selectedArea.nameBn : selectedArea.name}
+        fulfillmentTab={fulfillmentTab}
+        onlyDiscount={onlyDiscount}
+        onlyFreeFirst={onlyFreeFirst}
+        sortBy={sortBy}
+        priceTierFilter={priceTierFilter}
+        totalRestaurantsCount={activeModeRestaurants.length}
+        onSelectCuisine={handleMegaMenuSelectCuisine}
+        onSelectQuickPick={handleMegaMenuSelectQuickPick}
+        onSelectArea={handleMegaMenuSelectArea}
+        onOpenAllAreasModal={() => {
+          setLocationRouteOrigin({
+            name: selectedArea.name,
+            nameBn: selectedArea.nameBn,
+            lat: selectedArea.lat,
+            lng: selectedArea.lng,
+          });
+          setLocationModalTab('zones');
+          setLocationModalOpen(true);
+        }}
+        onOpenPartnerPortal={() => openPartnerPortal(true)}
+        onOpenRiderPortal={() => {
+          setView({ type: 'rider', onboarding: true });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onOpenTrackOrder={() => {
+          if (lastTrackedOrder) {
+            setView({
+              type: 'tracking',
+              orderId: lastTrackedOrder.orderId,
+              token: lastTrackedOrder.trackingToken,
+            });
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
+          }
+          setTrackLookupError(null);
+          if (!trackEmailInput && user && !user.isSandbox && user.email) {
+            setTrackEmailInput(user.email);
+          }
+          setEmailTrackModalOpen(true);
+        }}
+        onOpenCustomerOrders={() => setView({ type: 'customer' })}
+        onOpenLiveSupport={() => window.dispatchEvent(new CustomEvent('foodora:open-live-chat'))}
+        onSwitchFulfillment={(tab) => {
+          setView({ type: 'home' });
+          switchFulfillmentTab(tab);
+        }}
+        onClose={() => setMobileMegaMenuOpen(false)}
+      />
+
       {/* Toast Notification */}
       {toastMsg && (
-        <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl bg-[#2E3138] text-white text-xs font-semibold shadow-lg">
+        <div
+          className={`fixed ${
+            totalCartItems > 0 && !cartOpen && view.type !== 'tracking' ? 'bottom-[74px]' : 'bottom-4'
+          } lg:bottom-6 left-3 right-16 sm:right-auto sm:left-6 z-[60] pointer-events-none px-4 py-2.5 rounded-xl bg-[#2E3138] text-white text-xs font-semibold shadow-lg`}
+        >
           {toastMsg}
         </div>
       )}

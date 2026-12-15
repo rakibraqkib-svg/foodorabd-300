@@ -15,9 +15,14 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import {
+  computeRestaurantLiveStatus,
+  FOODRON_SERVICE_AREAS,
+  normalizeFoodronServiceArea,
+  validateFoodronServiceArea,
+} from '../lib/foodron-directory-logic';
+import {
   BANGLADESH_DELIVERY_SERVICES,
   type BangladeshDeliveryServiceCode,
-  buildRestaurantUnavailableMessage,
   calculateCartItemUnitPrice,
   calculateCartSubtotal,
   calculateSplitOrderFinancials,
@@ -37,13 +42,12 @@ import {
   selectAutoBangladeshiDeliveryService,
   toPublicPaymentGatewayView,
 } from '../lib/marketplace-logic';
-import { BANGLADESH_AREAS, getBangladeshAreaSelectPresets } from '../lib/i18n';
 import { isValidCoordinatePair, validateContactPhone } from '../lib/order-security';
 import { AddressSearchInput, saveRecentAddress } from './AddressSearchInput';
 import { DhakaMapPicker } from './DhakaMapPicker';
-import { SelectWithCustom } from './SelectWithCustom';
 import type {
   DhakaZoneCoverageItem,
+  FoodronServiceAreaItem,
   Lang,
   PublicPaymentGateway,
   Restaurant,
@@ -60,6 +64,7 @@ interface CartCheckoutDrawerProps {
   paymentGateways?: PublicPaymentGateway[];
   deliveryFinancialConfig?: DeliveryFinancialConfig | null;
   dhakaZoneCoverage?: DhakaZoneCoverageItem[];
+  serviceAreas?: FoodronServiceAreaItem[];
   selectedArea: { name: string; lat: number; lng: number; displayName?: string };
   customerName: string;
   customerEmail?: string;
@@ -135,6 +140,7 @@ export function CartCheckoutDrawer({
   paymentGateways,
   deliveryFinancialConfig,
   dhakaZoneCoverage,
+  serviceAreas,
   selectedArea,
   customerName,
   customerEmail,
@@ -174,11 +180,19 @@ export function CartCheckoutDrawer({
     return onlineOnly.length > 0 ? onlineOnly : selectableGateways;
   }, [selectableGateways]);
 
-  const [paymentOptionMode, setPaymentOptionMode] = useState<'online_food_cash_delivery' | 'full_online'>(
-    'online_food_cash_delivery'
+  const [paymentOptionMode, setPaymentOptionMode] = useState<
+    'online_food_cash_delivery' | 'full_online' | 'pay_after_delivery_bkash'
+  >(() =>
+    restaurant?.deliveryMode === 'restaurant' || restaurant?.pricingMode === 'affiliate_markup'
+      ? 'pay_after_delivery_bkash'
+      : 'online_food_cash_delivery'
   );
 
   const activeGateways = React.useMemo(() => {
+    if (paymentOptionMode === 'pay_after_delivery_bkash') {
+      const bkashOnly = onlineGateways.filter((g) => g.code === 'bkash');
+      return bkashOnly.length > 0 ? bkashOnly : onlineGateways;
+    }
     return paymentOptionMode === 'online_food_cash_delivery' ? onlineGateways : selectableGateways;
   }, [paymentOptionMode, onlineGateways, selectableGateways]);
 
@@ -191,20 +205,48 @@ export function CartCheckoutDrawer({
   } | null>(null);
   const [couponError, setCouponError] = useState<string | null>(null);
 
+  const allowedAreas = React.useMemo(() => {
+    if (serviceAreas && serviceAreas.length > 0) {
+      const mapped = FOODRON_SERVICE_AREAS.map((def) => {
+        const dbRow = serviceAreas.find((s) => s.code === def.code);
+        return {
+          ...def,
+          isActive: dbRow ? dbRow.isActive : true,
+          deliveryFee: dbRow ? dbRow.deliveryFee : def.defaultDeliveryFee,
+          minOrder: dbRow ? dbRow.minOrder : def.defaultMinOrder,
+        };
+      });
+      const activeOnly = mapped.filter((a) => a.isActive);
+      return activeOnly.length > 0 ? activeOnly : mapped;
+    }
+    return FOODRON_SERVICE_AREAS.map((def) => ({
+      ...def,
+      isActive: true,
+      deliveryFee: def.defaultDeliveryFee,
+      minOrder: def.defaultMinOrder,
+    }));
+  }, [serviceAreas]);
+
+  const initialMatchedArea =
+    normalizeFoodronServiceArea(selectedArea.name) || allowedAreas[0] || FOODRON_SERVICE_AREAS[0];
+
   const [name, setName] = useState(customerName || '');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState(customerEmail || '');
-  const [area, setArea] = useState(selectedArea.name);
+  const [area, setArea] = useState<string>(initialMatchedArea.name);
   const [addressLine, setAddressLine] = useState(
     () =>
       formatResolvedMapAddress({
         displayName: selectedArea.displayName,
-        areaName: selectedArea.name,
-        lat: selectedArea.lat,
-        lng: selectedArea.lng,
-      }) || `${selectedArea.name}, Bangladesh`
+        areaName: initialMatchedArea.name,
+        lat: initialMatchedArea.lat,
+        lng: initialMatchedArea.lng,
+      }) || `${initialMatchedArea.name}, Dhaka, Bangladesh`
   );
-  const [coords, setCoords] = useState({ lat: selectedArea.lat, lng: selectedArea.lng });
+  const [coords, setCoords] = useState({
+    lat: initialMatchedArea.lat,
+    lng: initialMatchedArea.lng,
+  });
   const [instructions, setInstructions] = useState('');
   const [deliveryServiceCode, setDeliveryServiceCode] = useState<BangladeshDeliveryServiceCode>(() =>
     selectAutoBangladeshiDeliveryService({
@@ -232,13 +274,15 @@ export function CartCheckoutDrawer({
   }, [activeGateways, paymentMethod]);
 
   useEffect(() => {
-    setArea(selectedArea.name);
-    setCoords({ lat: selectedArea.lat, lng: selectedArea.lng });
+    const matched = normalizeFoodronServiceArea(selectedArea.name);
+    if (!matched) return;
+    setArea(matched.name);
+    setCoords({ lat: matched.lat, lng: matched.lng });
     const resolved = formatResolvedMapAddress({
       displayName: selectedArea.displayName,
-      areaName: selectedArea.name,
-      lat: selectedArea.lat,
-      lng: selectedArea.lng,
+      areaName: matched.name,
+      lat: matched.lat,
+      lng: matched.lng,
     });
     if (resolved) {
       setAddressLine(resolved);
@@ -260,6 +304,10 @@ export function CartCheckoutDrawer({
       });
       setDeliveryServiceCode(autoService.code);
       setDeliveryMode(autoService.mode);
+      if (restaurant.deliveryMode === 'restaurant' || restaurant.pricingMode === 'affiliate_markup') {
+        setPaymentOptionMode('pay_after_delivery_bkash');
+        setPaymentMethod('bkash');
+      }
       setQuoteFee(Math.max(autoService.minBaseFee, restaurant.deliveryFee ?? 49));
       setQuoteEta((restaurant.deliveryTimeMin ?? 25) + autoService.etaOffsetMin);
       setAppliedCoupon(null);
@@ -333,7 +381,8 @@ export function CartCheckoutDrawer({
     commissionType: primaryRestaurant?.commissionType || 'percentage',
     commissionRate: Number(primaryRestaurant?.commissionRate ?? 15),
     fixedCommission: primaryRestaurant?.fixedCommission ?? 0,
-    paymentMethod,
+    pricingMode: primaryRestaurant?.pricingMode,
+    paymentMethod: paymentOptionMode === 'pay_after_delivery_bkash' ? 'bkash' : paymentMethod,
     paymentSplitMode: paymentOptionMode,
     riderEarningRule: activeFinancialConfig.riderEarningRule,
   });
@@ -399,8 +448,9 @@ export function CartCheckoutDrawer({
       setSubmitError(lang === 'bn' ? 'সঠিক ডেলিভারি ঠিকানা লিখুন।' : 'Please enter your complete delivery address.');
       return;
     }
-    if (trimmedArea.length < 2) {
-      setSubmitError(lang === 'bn' ? 'ডেলিভারি এলাকা নির্বাচন করুন।' : 'Please select or enter a delivery area.');
+    const areaCheck = validateFoodronServiceArea(trimmedArea, serviceAreas);
+    if (areaCheck.valid === false) {
+      setSubmitError(areaCheck.reason);
       return;
     }
     if (!isValidCoordinatePair(coords.lat, coords.lng)) {
@@ -422,9 +472,6 @@ export function CartCheckoutDrawer({
 
       for (const restId of restIds) {
         const items = itemsByRestaurant.get(restId) || [];
-        const currentRest =
-          allRestaurants?.find((r) => r.id === restId) ||
-          (primaryRestaurant?.id === restId ? primaryRestaurant : null);
 
         const res = await apiFetch<{
           order: {
@@ -440,12 +487,13 @@ export function CartCheckoutDrawer({
             restaurantId: restId,
             customerName: trimmedName,
             customerPhone: phoneCheck.normalized,
-            customerEmail: trimmedEmail,
+            customerEmail: trimmedEmail || undefined,
             deliveryAddress: trimmedAddress,
-            deliveryArea: trimmedArea || 'Bangladesh',
+            deliveryArea: areaCheck.area.name,
             deliveryLat: coords.lat,
             deliveryLng: coords.lng,
             deliveryInstructions: instructions.trim(),
+            specialInstructions: instructions.trim(),
             deliveryMode,
             deliveryServiceCode,
             paymentMethod,
@@ -456,7 +504,7 @@ export function CartCheckoutDrawer({
               quantity: i.quantity,
               variationName: i.variationName,
               addons: i.addons.map((a) => a.name),
-              specialInstructions: i.specialInstructions,
+              specialInstructions: i.specialInstructions || instructions.trim() || undefined,
             })),
           }),
         });
@@ -483,7 +531,16 @@ export function CartCheckoutDrawer({
         });
       }
     } catch (err: unknown) {
-      setSubmitError(err instanceof Error ? err.message : 'Order submission failed');
+      const msg = err instanceof Error ? err.message : 'Order submission failed';
+      if (/unauthorized|missing or invalid authentication/i.test(msg)) {
+        setSubmitError(
+          lang === 'bn'
+            ? 'অর্ডার করতে অনুগ্রহ করে লগইন করুন অথবা Demo Customer দিয়ে সাইন-ইন করুন।'
+            : 'Please sign in (or click Demo Customer) to place your order.'
+        );
+      } else {
+        setSubmitError(msg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -492,7 +549,7 @@ export function CartCheckoutDrawer({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex justify-end bg-black/45"
+      className="fixed inset-0 z-[500] flex justify-end bg-black/45"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -734,7 +791,31 @@ export function CartCheckoutDrawer({
                 data-testid="cart-split-payment-breakdown"
                 className="rounded-xl border border-neutral-200 bg-white p-2.5 space-y-2 text-xs"
               >
-                <div className="grid grid-cols-2 gap-1.5" data-testid="cart-payment-mode-toggle">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5" data-testid="cart-payment-mode-toggle">
+                  <button
+                    type="button"
+                    data-testid="cart-mode-post-bkash-btn"
+                    onClick={() => {
+                      setPaymentOptionMode('pay_after_delivery_bkash');
+                      setPaymentMethod('bkash');
+                      if (primaryRestaurant?.deliveryMode === 'restaurant') {
+                        setDeliveryServiceCode('restaurant_fleet');
+                        setDeliveryMode('restaurant');
+                      }
+                    }}
+                    className={`px-2 py-1.5 rounded-lg border text-left transition-colors ${
+                      paymentOptionMode === 'pay_after_delivery_bkash'
+                        ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                        : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-neutral-300'
+                    }`}
+                  >
+                    <p className="font-bold text-[11px]">
+                      {lang === 'bn' ? 'ডেলিভারির পর বিকাশ' : 'bKash After Delivery'}
+                    </p>
+                    <p className="text-[10px] opacity-80 truncate">
+                      {lang === 'bn' ? 'ডেলিভারির পর সাইটে বিকাশ' : 'Self-delivery · bKash after'}
+                    </p>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setPaymentOptionMode('online_food_cash_delivery')}
@@ -761,7 +842,7 @@ export function CartCheckoutDrawer({
                     }`}
                   >
                     <p className="font-bold text-[11px]">
-                      {lang === 'bn' ? 'সম্পূর্ণ বিল (Total Pay)' : 'Normal Total Pay'}
+                      {lang === 'bn' ? 'সম্পূর্ণ বিল (Total)' : 'Normal Total'}
                     </p>
                     <p className="text-[10px] opacity-80 truncate">
                       {lang === 'bn' ? 'খাবার + ডেলিভারি একসাথে' : 'Full total (Online / COD)'}
@@ -792,6 +873,17 @@ export function CartCheckoutDrawer({
                       </span>
                     </div>
                   </>
+                ) : financials.paymentSplitMode === 'pay_after_delivery_bkash' ? (
+                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FFF0F6] border border-[#E21B70]/30 text-[#9D174D]">
+                    <span className="font-semibold">
+                      {lang === 'bn'
+                        ? 'রেস্টুরেন্ট নিজস্ব ডেলিভারির পর বিকাশ পেমেন্ট'
+                        : 'Pay via bKash After Restaurant Self-Delivery'}
+                    </span>
+                    <span className="font-bold tabular-nums">
+                      {formatBdt(financials.customerTotalCost, lang)}
+                    </span>
+                  </div>
                 ) : financials.paymentSplitMode === 'full_online' ? (
                   <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
                     <span className="font-semibold">
@@ -827,22 +919,27 @@ export function CartCheckoutDrawer({
                 </div>
               </div>
 
-              {primaryRestaurant && (primaryRestaurant.status !== 'approved' || !primaryRestaurant.isOpen) && (
-                <div
-                  role="alert"
-                  className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
-                >
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    {buildRestaurantUnavailableMessage(
-                      primaryRestaurant.name,
-                      primaryRestaurant.status,
-                      primaryRestaurant.isOpen,
-                      lang
-                    )}
-                  </span>
-                </div>
-              )}
+              {primaryRestaurant && (() => {
+                const live = computeRestaurantLiveStatus(primaryRestaurant);
+                if (live.canOrder) return null;
+                return (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      {!live.orderingEnabled
+                        ? lang === 'bn'
+                          ? live.directoryNoticeBn
+                          : live.directoryNoticeEn
+                        : lang === 'bn'
+                        ? `${primaryRestaurant.nameBn || primaryRestaurant.name}: ${live.labelBn}`
+                        : `${primaryRestaurant.name} is ${live.labelEn} (${primaryRestaurant.openingHours})`}
+                    </span>
+                  </div>
+                );
+              })()}
 
               {primaryRestaurant && itemsByRestaurant.size === 1 && subtotal < primaryRestaurant.minOrder && (
                 <p className="text-xs text-amber-700 font-medium">
@@ -858,8 +955,7 @@ export function CartCheckoutDrawer({
                   itemsByRestaurant.size === 1 &&
                     primaryRestaurant &&
                     (subtotal < primaryRestaurant.minOrder ||
-                      primaryRestaurant.status !== 'approved' ||
-                      !primaryRestaurant.isOpen)
+                      !computeRestaurantLiveStatus(primaryRestaurant).canOrder)
                 )}
                 onClick={() => setStep('checkout')}
                 className="w-full py-3 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white font-semibold text-sm disabled:opacity-50 transition-colors mt-2"
@@ -959,22 +1055,27 @@ export function CartCheckoutDrawer({
                 </div>
               </div>
 
-              {restaurant && (restaurant.status !== 'approved' || !restaurant.isOpen) && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
-                >
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    {buildRestaurantUnavailableMessage(
-                      restaurant.name,
-                      restaurant.status,
-                      restaurant.isOpen,
-                      lang
-                    )}
-                  </span>
-                </div>
-              )}
+              {primaryRestaurant && (() => {
+                const live = computeRestaurantLiveStatus(primaryRestaurant);
+                if (live.canOrder) return null;
+                return (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      {!live.orderingEnabled
+                        ? lang === 'bn'
+                          ? live.directoryNoticeBn
+                          : live.directoryNoticeEn
+                        : lang === 'bn'
+                        ? `${primaryRestaurant.nameBn || primaryRestaurant.name}: ${live.labelBn}`
+                        : `${primaryRestaurant.name} is currently ${live.labelEn}.`}
+                    </span>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -1018,12 +1119,11 @@ export function CartCheckoutDrawer({
                   <span className="inline-flex items-center gap-1">
                     <Mail className="w-3.5 h-3.5 text-[#E21B70]" />
                     {lang === 'bn'
-                      ? 'ইমেইল ঠিকানা (অর্ডারের প্রতিটি আপডেট ও ট্র্যাকিং লিংক ইমেইলে পাবেন)'
-                      : 'Email Address (Live order & rider updates sent here)'}
+                      ? 'ইমেইল ঠিকানা (ঐচ্ছিক – দিলে কনফার্মেশন ইমেইল পাবেন)'
+                      : 'Email Address (Optional – confirmation sent if provided)'}
                   </span>
                 </label>
                 <input
-                  required
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -1034,39 +1134,37 @@ export function CartCheckoutDrawer({
 
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  {lang === 'bn' ? 'বাংলাদেশের ডেলিভারি শহর / এলাকা' : 'Delivery City / Area (All Bangladesh)'}
+                  {lang === 'bn'
+                    ? 'ডেলিভারি এলাকা (শুধু গুলশান, বনানী ও বসুন্ধরা R/A)'
+                    : 'Delivery Area (Gulshan, Banani & Bashundhara R/A only)'}
                 </label>
-                <SelectWithCustom
+                <select
                   required
-                  lang={lang}
+                  data-testid="checkout-delivery-area-select"
+                  aria-label="Checkout delivery area"
                   value={area}
-                  onChange={setArea}
-                  storageKey="bd_areas"
-                  ariaLabel="Checkout delivery city or area"
-                  placeholder={
-                    lang === 'bn'
-                      ? 'আপনার এলাকা বা জেলার নাম লিখুন (যেমন: বগুড়া সদর)'
-                      : 'Enter your area, thana or district (e.g. Rampura, Dhaka)'
-                  }
-                  customOptionLabel={
-                    lang === 'bn'
-                      ? '+ কাস্টম এলাকা / উপজেলা যোগ করুন...'
-                      : '+ Add Custom Area in Bangladesh...'
-                  }
-                  presets={getBangladeshAreaSelectPresets(lang)}
-                  onSelectPreset={(val) => {
-                    const found = BANGLADESH_AREAS.find((a) => a.name === val);
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setArea(nextName);
+                    const found = allowedAreas.find((a) => a.name === nextName);
                     if (found) {
                       setCoords({ lat: found.lat, lng: found.lng });
-                      const formatted = formatResolvedMapAddress({
-                        areaName: found.name,
-                        lat: found.lat,
-                        lng: found.lng,
-                      });
-                      if (formatted) setAddressLine(formatted);
+                      setAddressLine(`${found.name}, Dhaka, Bangladesh`);
                     }
                   }}
-                />
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white font-semibold text-[#2E3138]"
+                >
+                  {allowedAreas.map((a) => (
+                    <option key={a.code} value={a.name}>
+                      {lang === 'bn' ? a.nameBn : a.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-neutral-500 mt-1">
+                  {lang === 'bn'
+                    ? 'FOODRON বর্তমানে শুধুমাত্র গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকায় সার্ভিস দিচ্ছে।'
+                    : 'FOODRON delivers exclusively within Gulshan, Banani, and Bashundhara R/A.'}
+                </p>
                 {matchedAreaZone && (
                   <div
                     data-testid="checkout-dhaka-zone-coverage"
@@ -1233,7 +1331,33 @@ export function CartCheckoutDrawer({
                   <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
                     {lang === 'bn' ? 'পেমেন্ট সিস্টেম বেছে নিন' : 'Payment Style'}
                   </label>
-                  <div className="grid grid-cols-2 gap-2" data-testid="checkout-payment-mode-toggle">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" data-testid="checkout-payment-mode-toggle">
+                    <button
+                      type="button"
+                      data-testid="checkout-mode-post-bkash-btn"
+                      onClick={() => {
+                        setPaymentOptionMode('pay_after_delivery_bkash');
+                        setPaymentMethod('bkash');
+                        if (primaryRestaurant?.deliveryMode === 'restaurant') {
+                          setDeliveryServiceCode('restaurant_fleet');
+                          setDeliveryMode('restaurant');
+                        }
+                      }}
+                      className={`p-2.5 rounded-xl border text-left transition-colors ${
+                        paymentOptionMode === 'pay_after_delivery_bkash'
+                          ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                          : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300'
+                      }`}
+                    >
+                      <p className="text-xs font-bold">
+                        {lang === 'bn' ? 'ডেলিভারির পর বিকাশ' : 'bKash After Delivery'}
+                      </p>
+                      <p className="text-[10px] opacity-85 mt-0.5">
+                        {lang === 'bn'
+                          ? 'ডেলিভারি সম্পন্ন হলে আমাদের সাইটে বিকাশে পেমেন্ট'
+                          : 'Delivered first · Pay via bKash on site after'}
+                      </p>
+                    </button>
                     <button
                       type="button"
                       data-testid="checkout-mode-split-btn"
@@ -1245,12 +1369,12 @@ export function CartCheckoutDrawer({
                       }`}
                     >
                       <p className="text-xs font-bold">
-                        {lang === 'bn' ? 'অনলাইন + ক্যাশ (Split)' : 'Online + Cash (Split)'}
+                        {lang === 'bn' ? 'অনলাইন + ক্যাশ' : 'Online + Cash'}
                       </p>
                       <p className="text-[10px] opacity-85 mt-0.5">
                         {lang === 'bn'
                           ? 'খাবার অনলাইনে · ডেলিভারি চার্জ ক্যাশ'
-                          : 'Pay food online · Delivery cash to rider'}
+                          : 'Pay food online · Delivery cash'}
                       </p>
                     </button>
                     <button
@@ -1264,12 +1388,12 @@ export function CartCheckoutDrawer({
                       }`}
                     >
                       <p className="text-xs font-bold">
-                        {lang === 'bn' ? 'নরমাল টোটাল পে (Full)' : 'Normal Total Pay (Full)'}
+                        {lang === 'bn' ? 'সম্পূর্ণ বিল (এখন)' : 'Full Total (Now)'}
                       </p>
                       <p className="text-[10px] opacity-85 mt-0.5">
                         {lang === 'bn'
-                          ? 'খাবার + ডেলিভারি সম্পূর্ণ বিল একসাথে'
-                          : 'Pay full total (Online or Cash COD)'}
+                          ? 'খাবার + ডেলিভারি একসাথে'
+                          : 'Online or Cash COD'}
                       </p>
                     </button>
                   </div>
@@ -1277,7 +1401,11 @@ export function CartCheckoutDrawer({
 
                 <div>
                   <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
-                    {paymentOptionMode === 'online_food_cash_delivery'
+                    {paymentOptionMode === 'pay_after_delivery_bkash'
+                      ? lang === 'bn'
+                        ? 'পেমেন্ট মাধ্যম: ডেলিভারি শেষে বিকাশ (bKash)'
+                        : 'Payment Gateway: bKash Upon Delivery Completion'
+                      : paymentOptionMode === 'online_food_cash_delivery'
                       ? lang === 'bn'
                         ? 'অনলাইন ফুড পেমেন্ট মাধ্যম (শুধুমাত্র খাবারের দাম)'
                         : 'Online Food Payment Method (Food Price Only)'
@@ -1385,6 +1513,24 @@ export function CartCheckoutDrawer({
                           </span>
                         </div>
                       </>
+                    ) : financials.paymentSplitMode === 'pay_after_delivery_bkash' ? (
+                      <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-[#FFF0F6] border border-[#E21B70]/30 text-[#2E3138]">
+                        <div>
+                          <p className="font-bold text-[#E21B70]">
+                            {lang === 'bn'
+                              ? 'রেস্টুরেন্ট ডেলিভারির পর বিকাশ পেমেন্ট'
+                              : 'Pay via bKash After Restaurant Delivery'}
+                          </p>
+                          <p className="text-[10px] text-neutral-600">
+                            {lang === 'bn'
+                              ? 'রেস্টুরেন্ট নিজস্ব রাইডারে খাবার পৌঁছে দিলে আমাদের সাইট থেকে বিকাশে পেমেন্ট করবেন (৳০ অগ্রিম)'
+                              : 'Restaurant delivers via own rider · Pay full total on our site via bKash once delivered (৳0 due now)'}
+                          </p>
+                        </div>
+                        <span className="font-bold text-sm text-[#E21B70] tabular-nums">
+                          {formatBdt(financials.customerTotalCost, lang)}
+                        </span>
+                      </div>
                     ) : (
                       <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
                         <div>
@@ -1417,25 +1563,31 @@ export function CartCheckoutDrawer({
 
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  {lang === 'bn' ? 'ডেলিভারি নির্দেশনা' : 'Delivery Instructions'}
+                  {lang === 'bn' ? 'বিশেষ নির্দেশনা (ঐচ্ছিক)' : 'Special Instructions (Optional)'}
                 </label>
                 <input
                   value={instructions}
                   onChange={(e) => setInstructions(e.target.value)}
-                  placeholder={lang === 'bn' ? 'গেটে পৌঁছে কল দেবেন...' : 'Ring bell / Call at main gate'}
+                  placeholder={
+                    lang === 'bn'
+                      ? 'যেমন: ঝাল কম দেবেন, গেটে পৌঁছে কল দেবেন...'
+                      : 'e.g. Ring bell, extra tissue, call at gate'
+                  }
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                 />
               </div>
+            </div>
 
+            <div className="p-4 border-t border-neutral-200 bg-white space-y-2">
               {submitError && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium"
+                >
                   {submitError}
                 </div>
               )}
-            </div>
-
-            <div className="p-4 border-t border-neutral-200 bg-white">
-              <div className="flex items-center justify-between text-xs text-neutral-500 mb-2">
+              <div className="flex items-center justify-between text-xs text-neutral-500">
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                   {financials.paymentSplitMode === 'online_food_cash_delivery'
@@ -1446,6 +1598,10 @@ export function CartCheckoutDrawer({
                     ? lang === 'bn'
                       ? `সম্পূর্ণ অনলাইনে: ${formatBdt(financials.customerTotalCost, lang)} · ক্যাশ ৳০`
                       : `Full online total: ${formatBdt(financials.customerTotalCost, lang)} · ৳0 cash`
+                    : financials.paymentSplitMode === 'pay_after_delivery_bkash'
+                    ? lang === 'bn'
+                      ? `ডেলিভারি শেষে বিকাশে দেবেন: ${formatBdt(financials.customerTotalCost, lang)}`
+                      : `Pay via bKash after delivery: ${formatBdt(financials.customerTotalCost, lang)}`
                     : lang === 'bn'
                     ? `ডেলিভারিতে সম্পূর্ণ ক্যাশ: ${formatBdt(financials.customerTotalCost, lang)}`
                     : `Cash on delivery total: ${formatBdt(financials.customerTotalCost, lang)}`}
@@ -1464,7 +1620,7 @@ export function CartCheckoutDrawer({
                 disabled={
                   submitting ||
                   Boolean(
-                    primaryRestaurant && (primaryRestaurant.status !== 'approved' || !primaryRestaurant.isOpen)
+                    primaryRestaurant && !computeRestaurantLiveStatus(primaryRestaurant).canOrder
                   )
                 }
                 className="w-full py-3 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white font-semibold text-sm disabled:opacity-50 transition-colors"
@@ -1477,6 +1633,10 @@ export function CartCheckoutDrawer({
                   ? lang === 'bn'
                     ? `অনলাইনে ${formatBdt(financials.onlineFoodPayable, lang)} পে করুন · রাইডারকে ${formatBdt(financials.cashDueToRider, lang)} ক্যাশ`
                     : `Pay ${formatBdt(financials.onlineFoodPayable, lang)} Online · ${formatBdt(financials.cashDueToRider, lang)} Cash to Rider`
+                  : financials.paymentSplitMode === 'pay_after_delivery_bkash'
+                  ? lang === 'bn'
+                    ? `অর্ডার নিশ্চিত করুন · ডেলিভারির পর ${formatBdt(financials.customerTotalCost, lang)} বিকাশ`
+                    : `Confirm Order · Pay ${formatBdt(financials.customerTotalCost, lang)} bKash After Delivery`
                   : financials.paymentSplitMode === 'full_online'
                   ? lang === 'bn'
                     ? `সম্পূর্ণ ${formatBdt(financials.customerTotalCost, lang)} অনলাইনে পে করুন`

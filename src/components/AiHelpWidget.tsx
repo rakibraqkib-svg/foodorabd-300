@@ -36,6 +36,7 @@ interface AiHelpWidgetProps {
   uiLang: Lang;
   area: string;
   viewType: string;
+  hasMobileCartBar?: boolean;
   activeOrderNumber?: string;
   accentColor?: string;
   messengerUrl?: string;
@@ -132,6 +133,7 @@ function AiHelpWidgetInner({
   uiLang,
   area,
   viewType,
+  hasMobileCartBar = false,
   activeOrderNumber,
   accentColor = '#E21B70',
   messengerUrl,
@@ -319,7 +321,11 @@ function AiHelpWidgetInner({
       {!open && (
         <div
           data-testid="support-dock"
-          className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40"
+          className={`fixed ${
+            hasMobileCartBar ? 'bottom-[74px]' : 'bottom-4'
+          } lg:bottom-6 z-40 ${
+            viewType === 'restaurant' ? 'right-3 lg:left-6 lg:right-auto' : 'right-3 sm:right-6'
+          }`}
         >
           <button
             type="button"
@@ -327,10 +333,10 @@ function AiHelpWidgetInner({
             onClick={() => setOpen(true)}
             aria-label="Open Bilingual AI Help (Bangla and English)"
             style={{ backgroundColor: accentColor }}
-            className="px-4 py-2.5 rounded-2xl text-white shadow-xl hover:opacity-95 transition-all inline-flex items-center gap-2 text-xs font-extrabold"
+            className="w-11 h-11 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-full sm:rounded-2xl text-white shadow-xl hover:opacity-95 transition-all inline-flex items-center justify-center gap-2 text-xs font-extrabold"
           >
             <Sparkles className="w-4 h-4 shrink-0" />
-            <span>
+            <span className="hidden sm:inline">
               {uiLang === 'bn' ? 'লাইভ চ্যাট · AI / বাংলা' : 'Live Chat · AI / বাংলা'}
             </span>
           </button>

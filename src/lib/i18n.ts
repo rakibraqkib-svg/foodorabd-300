@@ -5,18 +5,21 @@ export const copy = {
     partnerCta: 'রেস্টুরেন্ট পার্টনার হোন',
     riderCta: 'রাইডার পোর্টাল',
     adminCta: 'অ্যাডমিন প্যানেল',
-    selectAddress: 'আপনার ঠিকানা নির্বাচন করুন',
+    selectAddress: 'ডেলিভারি এলাকা নির্বাচন করুন (গুলশান, বনানী, বসুন্ধরা)',
     login: 'লগইন',
     signup: 'সাইন আপ',
     delivery: 'ডেলিভারি',
     pickup: 'পিক আপ',
-    searchPlaceholder: 'রেস্টুরেন্ট, শহর, কুইজিন বা খাবার খুঁজুন (ঢাকা ও সারাদেশ)...',
-    heroBadge: 'সারাদেশে ডেলিভারি অফার',
-    heroHeadline: 'ঢাকা ও বাংলাদেশের যেকোনো শহরে অর্ডার করুন ৫০% ছাড়ে',
-    heroSub: 'ঢাকা, চট্টগ্রাম, সিলেট, রাজশাহী, খুলনা, বরিশাল, রংপুর, ময়মনসিংহসহ বাংলাদেশের যেকোনো এলাকার সেরা রেস্টুরেন্ট থেকে দ্রুত খাবার ডেলিভারি।',
-    heroBtn: 'অর্ডার করুন',
-    heroTrust: 'সারাদেশে ডেলিভারি · বিকাশ ও নগদ পেমেন্ট · লাইভ রাইডার ট্র্যাকিং · ইমেইল ট্র্যাকিং',
+    shops: 'শপস',
+    searchPlaceholder: 'গুলশান, বনানী বা বসুন্ধরায় রেস্টুরেন্ট ও খাবার খুঁজুন...',
+    searchShopsPlaceholder: 'সুপারমার্কেট, কাঁচাবাজার, ফল বা নিত্যপণ্য খুঁজুন...',
+    heroBadge: 'গুলশান · বনানী · বসুন্ধরা',
+    heroHeadline: 'গুলশান, বনানী ও বসুন্ধরার সেরা রেস্টুরেন্ট এক ম্যাপে',
+    heroSub: 'ঢাকার গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকার শীর্ষ ১০টি রেস্টুরেন্টের ভেরিফায়েড মেনু, লাইভ ওপেন/ক্লোজড স্ট্যাটাস ও ইমেইল অর্ডার সিস্টেম।',
+    heroBtn: 'মেনু দেখুন',
+    heroTrust: 'গুলশান, বনানী ও বসুন্ধরা সার্ভিস · লাইভ খোলা/বন্ধ স্ট্যাটাস · ইমেইল অর্ডার · বিকাশ ও ক্যাশ',
     favCuisines: 'আপনার পছন্দের কুইজিন',
+    shopCategoryRibbon: 'শপ ক্যাটাগরি অনুযায়ী ব্রাউজ করুন',
     dailyDeals: 'আপনার প্রতিদিনের ভাউচার ও ডিল',
     allRestaurants: 'সব রেস্টুরেন্ট',
     filters: 'ফিল্টার',
@@ -38,6 +41,7 @@ export const copy = {
     firstOrderFree: 'ফ্রি ডেলিভারি ডিল',
     discountOff: '% ছাড়',
     noResults: 'কোনো রেস্টুরেন্ট পাওয়া যায়নি',
+    noShopsResults: 'কোনো শপ পাওয়া যায়নি',
     cart: 'কার্ট',
     checkout: 'চেকআউট করুন',
     addToCart: 'কার্টে যোগ করুন',
@@ -49,18 +53,21 @@ export const copy = {
     partnerCta: 'Become a Restaurant Partner',
     riderCta: 'Join as Rider (Job)',
     adminCta: 'Super Admin',
-    selectAddress: 'Select Delivery Area Anywhere in Bangladesh',
+    selectAddress: 'Select Delivery Area (Gulshan, Banani, Bashundhara R/A)',
     login: 'Log in',
     signup: 'Sign up',
     delivery: 'Delivery',
     pickup: 'Pickup',
-    searchPlaceholder: 'Search restaurants, cities, cuisines & dishes across Bangladesh...',
-    heroBadge: 'All Bangladesh Delivery',
-    heroHeadline: 'Enjoy Free Delivery & 50% Off Across Bangladesh',
-    heroSub: 'Order from top restaurants & cloud kitchens in Dhaka, Chattogram, Sylhet, Rajshahi, Khulna, Barishal, Rangpur, Mymensingh & any area in BD.',
-    heroBtn: 'Order Now',
-    heroTrust: 'Nationwide BD coverage · bKash & Nagad · Live rider GPS · Email order tracking',
+    shops: 'Shops',
+    searchPlaceholder: 'Search restaurants & dishes in Gulshan, Banani, or Bashundhara...',
+    searchShopsPlaceholder: 'Search shops, groceries, fresh produce, or pharmacy...',
+    heroBadge: 'Gulshan · Banani · Bashundhara R/A',
+    heroHeadline: 'Discover Top Dhaka Restaurants & Order via Email',
+    heroSub: 'Browse verified menus, live Open/Closed status, and map locations for 10 top restaurants across Gulshan, Banani, and Bashundhara R/A.',
+    heroBtn: 'Explore Menu',
+    heroTrust: 'Gulshan, Banani & Bashundhara R/A · Live Hours · Direct Restaurant Email · bKash & Cash',
     favCuisines: 'Explore by Cuisine',
+    shopCategoryRibbon: 'Browse Shop Categories',
     dailyDeals: 'Daily Vouchers & Deals',
     allRestaurants: 'All Restaurants',
     filters: 'Filters',
@@ -82,6 +89,7 @@ export const copy = {
     firstOrderFree: 'Free delivery deal',
     discountOff: '% off',
     noResults: 'No matching restaurants found',
+    noShopsResults: 'No matching shops found',
     cart: 'Cart',
     checkout: 'Proceed to Checkout',
     addToCart: 'Add to Cart',
@@ -345,11 +353,49 @@ export const BANGLADESH_SEARCH_PLACES: BangladeshLandmarkPreset[] = [
   ...BANGLADESH_LANDMARKS,
 ];
 
-export function getBangladeshAreaSelectPresets(lang: Lang) {
-  return BANGLADESH_AREAS.map((a) => ({
+export const FOODRON_PUBLIC_AREA_PRESETS: BangladeshAreaPreset[] = [
+  {
+    name: 'Gulshan',
+    nameBn: 'গুলশান',
+    division: 'Dhaka',
+    zoneCode: 'ZONE 01',
+    zoneLabel: 'Gulshan · Dhaka',
+    lat: 23.7925,
+    lng: 90.4078,
+  },
+  {
+    name: 'Banani',
+    nameBn: 'বনানী',
+    division: 'Dhaka',
+    zoneCode: 'ZONE 02',
+    zoneLabel: 'Banani · Dhaka',
+    lat: 23.7937,
+    lng: 90.4066,
+  },
+  {
+    name: 'Bashundhara R/A',
+    nameBn: 'বসুন্ধরা আবাসিক এলাকা',
+    division: 'Dhaka',
+    zoneCode: 'ZONE 03',
+    zoneLabel: 'Bashundhara R/A · Dhaka',
+    lat: 23.8165,
+    lng: 90.4312,
+  },
+];
+
+export function getFoodronAreaSelectPresets(lang: Lang) {
+  return FOODRON_PUBLIC_AREA_PRESETS.map((a) => ({
     value: a.name,
     label: lang === 'bn' ? `${a.nameBn} (${a.name})` : `${a.name} — ${a.nameBn}`,
-    group: a.zoneLabel || `${a.division} Division`,
+    group: 'FOODRON Dhaka Service Areas',
+  }));
+}
+
+export function getBangladeshAreaSelectPresets(lang: Lang) {
+  return FOODRON_PUBLIC_AREA_PRESETS.map((a) => ({
+    value: a.name,
+    label: lang === 'bn' ? `${a.nameBn} (${a.name})` : `${a.name} — ${a.nameBn}`,
+    group: 'FOODRON Dhaka Service Areas',
   }));
 }
 

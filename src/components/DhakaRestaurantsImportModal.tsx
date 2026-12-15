@@ -35,6 +35,9 @@ export const DhakaRestaurantsImportModal: React.FC<DhakaRestaurantsImportModalPr
   const [areaFilter, setAreaFilter] = useState<string>('all');
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
   const [bulkText, setBulkText] = useState('');
+  const [useAffiliateMarkup, setUseAffiliateMarkup] = useState(true);
+  const [useRestaurantSelfDelivery, setUseRestaurantSelfDelivery] = useState(true);
+  const [commissionRate, setCommissionRate] = useState('15.00');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -99,7 +102,12 @@ export const DhakaRestaurantsImportModal: React.FC<DhakaRestaurantsImportModalPr
         '/api/admin/restaurants/import-dhaka',
         {
           method: 'POST',
-          body: JSON.stringify({ presetSlugs: slugsToImport }),
+          body: JSON.stringify({
+            presetSlugs: slugsToImport,
+            useAffiliateMarkup,
+            useRestaurantSelfDelivery,
+            commissionRate: commissionRate.trim() || '15.00',
+          }),
         }
       );
       await onImported({ addedCount: res.addedCount, skippedCount: res.skippedCount });
@@ -128,7 +136,12 @@ export const DhakaRestaurantsImportModal: React.FC<DhakaRestaurantsImportModalPr
         '/api/admin/restaurants/import-dhaka',
         {
           method: 'POST',
-          body: JSON.stringify({ customRestaurants: bulkPreview.validItems }),
+          body: JSON.stringify({
+            customRestaurants: bulkPreview.validItems,
+            useAffiliateMarkup,
+            useRestaurantSelfDelivery,
+            commissionRate: commissionRate.trim() || '15.00',
+          }),
         }
       );
       await onImported({ addedCount: res.addedCount, skippedCount: res.skippedCount });
@@ -248,6 +261,48 @@ export const DhakaRestaurantsImportModal: React.FC<DhakaRestaurantsImportModalPr
             </div>
           )}
 
+          {/* Partner Affiliate Commission & Self-Delivery Options */}
+          <div className="p-3.5 rounded-xl bg-[#FFF9FB] border border-[#E21B70]/20 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-[#2E3138]">
+                <input
+                  type="checkbox"
+                  checked={useAffiliateMarkup}
+                  onChange={(e) => setUseAffiliateMarkup(e.target.checked)}
+                  className="accent-[#E21B70]"
+                />
+                <span>
+                  {lang === 'bn'
+                    ? 'অ্যাফিলিয়েট প্রাইসিং (মূল দাম + কমিশন %)'
+                    : 'Affiliate Markup (Base + Comm%)'}
+                </span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-[#2E3138]">
+                <input
+                  type="checkbox"
+                  checked={useRestaurantSelfDelivery}
+                  onChange={(e) => setUseRestaurantSelfDelivery(e.target.checked)}
+                  className="accent-[#E21B70]"
+                />
+                <span>
+                  {lang === 'bn'
+                    ? 'নিজস্ব ডেলিভারি + ডেলিভারির পর বিকাশ'
+                    : 'Self-Delivery + bKash After Delivery'}
+                </span>
+              </label>
+            </div>
+            <label className="inline-flex items-center gap-1.5 font-semibold text-neutral-700">
+              <span>{lang === 'bn' ? 'কমিশন %' : 'Comm %'}</span>
+              <input
+                type="text"
+                value={commissionRate}
+                onChange={(e) => setCommissionRate(e.target.value)}
+                aria-label="Default affiliate commission rate"
+                className="w-16 px-2 py-1 text-center rounded-lg border border-neutral-200 bg-white tabular-nums font-bold"
+              />
+            </label>
+          </div>
+
           {tab === 'curated' ? (
             <>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -318,8 +373,11 @@ export const DhakaRestaurantsImportModal: React.FC<DhakaRestaurantsImportModalPr
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-neutral-500 truncate">{item.nameBn}</p>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-600">
+                        <p className="text-[11px] text-neutral-500 truncate">
+                          {item.nameBn}
+                          {item.email ? ` · ${item.email}` : ''}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-600 tabular-nums">
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="w-3 h-3 text-[#E21B70]" />
                             {item.area}
@@ -331,6 +389,11 @@ export const DhakaRestaurantsImportModal: React.FC<DhakaRestaurantsImportModalPr
                             +{item.starterItems.length} dishes
                           </span>
                         </div>
+                        {item.sourceWebsiteUrl && (
+                          <p className="text-[10px] text-neutral-500 truncate">
+                            {item.sourceWebsiteUrl}
+                          </p>
+                        )}
                         {!item.alreadyAdded && (
                           <div className="pt-1 flex items-center gap-2">
                             <button

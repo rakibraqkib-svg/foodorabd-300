@@ -167,3 +167,47 @@ test('recent search history helpers save, deduplicate, and remove entries', () =
   removeRecentSearch('Burger', mockStorage);
   assert.deepEqual(loadRecentSearches(mockStorage), ['kacchi']);
 });
+
+test('rewriting a search query cleanly updates instant search matches and clearing resets', () => {
+  const kacchi = makeProduct({ id: 1, name: 'Kacchi Biriyani', category: 'Biriyani', inStock: true });
+  const pizza = makeProduct({
+    id: 2,
+    name: 'Pepperoni Pizza',
+    nameBn: 'পেপারনি পিজ্জা',
+    category: 'Pizza',
+    inStock: true,
+  });
+  const rest1 = makeRestaurant({ id: 10, name: "Sultan's Dine", cuisine: 'Biriyani' });
+  const rest2 = makeRestaurant({ id: 11, name: 'Pizza Corner', cuisine: 'Pizza' });
+
+  const first = buildInstantSearchResults({
+    query: 'kacchi',
+    filteredProducts: [kacchi],
+    filteredRestaurants: [rest1],
+    allProducts: [kacchi, pizza],
+    allRestaurants: [rest1, rest2],
+  });
+  assert.equal(first.matchedProducts.length, 1);
+  assert.equal(first.matchedProducts[0].name, 'Kacchi Biriyani');
+
+  const rewritten = buildInstantSearchResults({
+    query: 'pizza',
+    filteredProducts: [pizza],
+    filteredRestaurants: [rest2],
+    allProducts: [kacchi, pizza],
+    allRestaurants: [rest1, rest2],
+  });
+  assert.equal(rewritten.matchedProducts.length, 1);
+  assert.equal(rewritten.matchedProducts[0].name, 'Pepperoni Pizza');
+  assert.equal(rewritten.matchedRestaurants[0].name, 'Pizza Corner');
+
+  const cleared = buildInstantSearchResults({
+    query: '   ',
+    filteredProducts: [kacchi, pizza],
+    filteredRestaurants: [rest1, rest2],
+    allProducts: [kacchi, pizza],
+    allRestaurants: [rest1, rest2],
+  });
+  assert.equal(cleared.query, '');
+  assert.equal(cleared.matchedProducts.length, 0);
+});

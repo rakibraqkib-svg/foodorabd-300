@@ -13,7 +13,7 @@ import fs2 from "node:fs";
 import crypto4 from "node:crypto";
 import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
-import { and as and2, asc as asc2, desc as desc3, eq as eq5, inArray as inArray3, isNull, ne, notInArray, or as or2, sql as sql3 } from "drizzle-orm";
+import { and as and2, asc as asc2, desc as desc3, eq as eq6, inArray as inArray4, isNull, ne, notInArray, or as or2, sql as sql3 } from "drizzle-orm";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { z } from "zod";
 
@@ -34,6 +34,7 @@ __export(schema_exports, {
   localCredentials: () => localCredentials,
   notifications: () => notifications,
   orderEmailLogs: () => orderEmailLogs,
+  orderItems: () => orderItems,
   orderStatusHistory: () => orderStatusHistory,
   orders: () => orders,
   partnerApiKeys: () => partnerApiKeys,
@@ -47,6 +48,7 @@ __export(schema_exports, {
   riderJobs: () => riderJobs,
   riderWalletLedger: () => riderWalletLedger,
   riders: () => riders,
+  serviceAreas: () => serviceAreas,
   users: () => users,
   vendorAdminMessages: () => vendorAdminMessages
 });
@@ -99,6 +101,8 @@ var restaurants = pgTable("restaurants", {
   name: text("name").notNull(),
   nameBn: text("name_bn").notNull(),
   slug: text("slug").notNull().unique(),
+  storeType: text("store_type").notNull().default("restaurant"),
+  // restaurant | shop
   description: text("description").notNull().default(""),
   cuisine: text("cuisine").notNull(),
   area: text("area").notNull(),
@@ -134,7 +138,17 @@ var restaurants = pgTable("restaurants", {
   // free | basic | premium | enterprise
   deliveryMode: text("delivery_mode").notNull().default("platform"),
   // platform | restaurant | third_party
-  openingHours: text("opening_hours").notNull().default("10:00 AM - 11:30 PM"),
+  openingHours: text("opening_hours").notNull().default("11:30 AM - 11:30 PM"),
+  openingTime: text("opening_time").notNull().default("11:30"),
+  closingTime: text("closing_time").notNull().default("23:30"),
+  orderingEnabled: boolean("ordering_enabled").notNull().default(true),
+  availabilityOverride: text("availability_override").notNull().default("open_now"),
+  // auto | open_now | closed | temporarily_unavailable | ordering_paused
+  menuVerifiedAt: timestamp("menu_verified_at").defaultNow().notNull(),
+  sourceWebsiteUrl: text("source_website_url").default(""),
+  pricingMode: text("pricing_mode").notNull().default("commission_deduct"),
+  // commission_deduct | affiliate_markup
+  lastSyncedAt: timestamp("last_synced_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull()
 });
@@ -147,13 +161,17 @@ var foodItems = pgTable("food_items", {
   description: text("description").notNull().default(""),
   imageUrl: text("image_url").notNull(),
   price: integer("price").notNull(),
+  basePrice: integer("base_price"),
   discountPrice: integer("discount_price"),
+  sourceItemUrl: text("source_item_url").default(""),
+  lastSyncedAt: timestamp("last_synced_at"),
   variationsJson: jsonb("variations_json").$type().notNull().default([]),
   addonsJson: jsonb("addons_json").$type().notNull().default([]),
   inStock: boolean("in_stock").notNull().default(true),
   isAvailable: boolean("is_available").notNull().default(true),
   isPopular: boolean("is_popular").notNull().default(false),
   isVisibleOnStorefront: boolean("is_visible_on_storefront").notNull().default(true),
+  menuVerifiedAt: timestamp("menu_verified_at").defaultNow().notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull()
 });
@@ -245,6 +263,7 @@ var orders = pgTable("orders", {
   riderName: text("rider_name").default(""),
   estimatedMinutes: integer("estimated_minutes").notNull().default(30),
   paymentSplitMode: text("payment_split_mode").notNull().default("online_food_cash_delivery"),
+  affiliateBaseSubtotal: integer("affiliate_base_subtotal").notNull().default(0),
   onlineFoodPaidAmount: integer("online_food_paid_amount").notNull().default(0),
   cashDueToRider: integer("cash_due_to_rider").notNull().default(0),
   riderEarningAmount: integer("rider_earning_amount").notNull().default(0),
@@ -255,6 +274,35 @@ var orders = pgTable("orders", {
   cashCollectedAt: timestamp("cash_collected_at"),
   itemsSnapshotJson: jsonb("items_snapshot_json").$type().notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull()
+});
+var orderItems = pgTable("order_items", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id").references(() => orders.id, { onDelete: "cascade" }).notNull(),
+  foodItemId: integer("food_item_id").notNull(),
+  name: text("name").notNull(),
+  nameBn: text("name_bn").notNull().default(""),
+  quantity: integer("quantity").notNull(),
+  unitPrice: integer("unit_price").notNull(),
+  basePrice: integer("base_price"),
+  variation: text("variation").default(""),
+  addonsJson: jsonb("addons_json").$type().notNull().default([]),
+  specialInstructions: text("special_instructions").default(""),
+  lineTotal: integer("line_total").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull()
+});
+var serviceAreas = pgTable("service_areas", {
+  id: serial("id").primaryKey(),
+  code: text("code").notNull().unique(),
+  // gulshan | banani | bashundhara
+  name: text("name").notNull(),
+  // Gulshan | Banani | Bashundhara R/A
+  nameBn: text("name_bn").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  deliveryFee: integer("delivery_fee").notNull().default(60),
+  minOrder: integer("min_order").notNull().default(250),
+  lat: doublePrecision("lat").notNull().default(23.7925),
+  lng: doublePrecision("lng").notNull().default(90.4078),
   updatedAt: timestamp("updated_at").defaultNow().notNull()
 });
 var orderStatusHistory = pgTable("order_status_history", {
@@ -590,6 +638,8 @@ var EXPECTED_TABLES = [
   "payment_gateways",
   "coupons",
   "orders",
+  "order_items",
+  "service_areas",
   "order_status_history",
   "order_email_logs",
   "commission_ledger",
@@ -623,40 +673,49 @@ async function runCreateTablesIfMissing() {
     if (missingTables.length > 0) {
       await createMissingTables(existingSet);
     }
-    if (existingSet.has("food_items")) {
-      await db.execute(sql`
-        ALTER TABLE food_items
-        ADD COLUMN IF NOT EXISTS is_visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE;
-      `);
-    }
-    if (existingSet.has("orders")) {
-      await db.execute(sql`
-        ALTER TABLE orders
-        ADD COLUMN IF NOT EXISTS customer_email TEXT NOT NULL DEFAULT '',
-        ADD COLUMN IF NOT EXISTS tracking_token TEXT NOT NULL DEFAULT '',
-        ADD COLUMN IF NOT EXISTS payment_split_mode TEXT NOT NULL DEFAULT 'online_food_cash_delivery',
-        ADD COLUMN IF NOT EXISTS online_food_paid_amount INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS cash_due_to_rider INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS rider_earning_amount INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS foodora_delivery_commission INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS cash_collection_status TEXT NOT NULL DEFAULT 'pending',
-        ADD COLUMN IF NOT EXISTS cash_collected_amount INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS cash_collected_at TIMESTAMP;
-      `);
-    }
-    if (existingSet.has("platform_settings")) {
-      await db.execute(sql`
-        ALTER TABLE platform_settings
-        ADD COLUMN IF NOT EXISTS delivery_financial_config JSONB NOT NULL DEFAULT '{}'::jsonb;
-      `);
-    }
-    if (existingSet.has("riders")) {
-      await db.execute(sql`
-        ALTER TABLE riders
-        ADD COLUMN IF NOT EXISTS restaurant_id INTEGER,
-        ADD COLUMN IF NOT EXISTS added_by_uid TEXT NOT NULL DEFAULT '';
-      `);
-    }
+    await db.execute(sql`
+      ALTER TABLE restaurants
+      ADD COLUMN IF NOT EXISTS opening_time TEXT NOT NULL DEFAULT '11:30',
+      ADD COLUMN IF NOT EXISTS closing_time TEXT NOT NULL DEFAULT '23:30',
+      ADD COLUMN IF NOT EXISTS ordering_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      ADD COLUMN IF NOT EXISTS availability_override TEXT NOT NULL DEFAULT 'open_now',
+      ADD COLUMN IF NOT EXISTS menu_verified_at TIMESTAMP NOT NULL DEFAULT NOW(),
+      ADD COLUMN IF NOT EXISTS source_website_url TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS pricing_mode TEXT NOT NULL DEFAULT 'commission_deduct',
+      ADD COLUMN IF NOT EXISTS store_type TEXT NOT NULL DEFAULT 'restaurant',
+      ADD COLUMN IF NOT EXISTS last_synced_at TIMESTAMP;
+    `);
+    await db.execute(sql`
+      ALTER TABLE food_items
+      ADD COLUMN IF NOT EXISTS is_visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE,
+      ADD COLUMN IF NOT EXISTS base_price INTEGER,
+      ADD COLUMN IF NOT EXISTS source_item_url TEXT DEFAULT '',
+      ADD COLUMN IF NOT EXISTS last_synced_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS menu_verified_at TIMESTAMP NOT NULL DEFAULT NOW();
+    `);
+    await db.execute(sql`
+      ALTER TABLE orders
+      ADD COLUMN IF NOT EXISTS customer_email TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS tracking_token TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS payment_split_mode TEXT NOT NULL DEFAULT 'online_food_cash_delivery',
+      ADD COLUMN IF NOT EXISTS affiliate_base_subtotal INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS online_food_paid_amount INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS cash_due_to_rider INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS rider_earning_amount INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS foodora_delivery_commission INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS cash_collection_status TEXT NOT NULL DEFAULT 'pending',
+      ADD COLUMN IF NOT EXISTS cash_collected_amount INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS cash_collected_at TIMESTAMP;
+    `);
+    await db.execute(sql`
+      ALTER TABLE platform_settings
+      ADD COLUMN IF NOT EXISTS delivery_financial_config JSONB NOT NULL DEFAULT '{}'::jsonb;
+    `);
+    await db.execute(sql`
+      ALTER TABLE riders
+      ADD COLUMN IF NOT EXISTS restaurant_id INTEGER,
+      ADD COLUMN IF NOT EXISTS added_by_uid TEXT NOT NULL DEFAULT '';
+    `);
   } catch (err) {
     const code = err?.code || err?.cause?.code;
     if (code === "42501") {
@@ -719,6 +778,7 @@ async function createMissingTables(existingSet) {
         name TEXT NOT NULL,
         name_bn TEXT NOT NULL,
         slug TEXT NOT NULL UNIQUE,
+        store_type TEXT NOT NULL DEFAULT 'restaurant',
         description TEXT NOT NULL DEFAULT '',
         cuisine TEXT NOT NULL,
         area TEXT NOT NULL,
@@ -749,7 +809,15 @@ async function createMissingTables(existingSet) {
         fixed_commission INTEGER NOT NULL DEFAULT 0,
         subscription_plan TEXT NOT NULL DEFAULT 'free',
         delivery_mode TEXT NOT NULL DEFAULT 'platform',
-        opening_hours TEXT NOT NULL DEFAULT '10:00 AM - 11:30 PM',
+        opening_hours TEXT NOT NULL DEFAULT '11:30 AM - 11:30 PM',
+        opening_time TEXT NOT NULL DEFAULT '11:30',
+        closing_time TEXT NOT NULL DEFAULT '23:30',
+        ordering_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        availability_override TEXT NOT NULL DEFAULT 'open_now',
+        menu_verified_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        source_website_url TEXT DEFAULT '',
+        pricing_mode TEXT NOT NULL DEFAULT 'commission_deduct',
+        last_synced_at TIMESTAMP,
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
@@ -766,13 +834,17 @@ async function createMissingTables(existingSet) {
         description TEXT NOT NULL DEFAULT '',
         image_url TEXT NOT NULL,
         price INTEGER NOT NULL,
+        base_price INTEGER,
         discount_price INTEGER,
+        source_item_url TEXT DEFAULT '',
+        last_synced_at TIMESTAMP,
         variations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
         addons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
         in_stock BOOLEAN NOT NULL DEFAULT TRUE,
         is_available BOOLEAN NOT NULL DEFAULT TRUE,
         is_popular BOOLEAN NOT NULL DEFAULT FALSE,
         is_visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE,
+        menu_verified_at TIMESTAMP NOT NULL DEFAULT NOW(),
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
@@ -872,6 +944,7 @@ async function createMissingTables(existingSet) {
         rider_name TEXT DEFAULT '',
         estimated_minutes INTEGER NOT NULL DEFAULT 30,
         payment_split_mode TEXT NOT NULL DEFAULT 'online_food_cash_delivery',
+        affiliate_base_subtotal INTEGER NOT NULL DEFAULT 0,
         online_food_paid_amount INTEGER NOT NULL DEFAULT 0,
         cash_due_to_rider INTEGER NOT NULL DEFAULT 0,
         rider_earning_amount INTEGER NOT NULL DEFAULT 0,
@@ -881,6 +954,41 @@ async function createMissingTables(existingSet) {
         cash_collected_at TIMESTAMP,
         items_snapshot_json JSONB NOT NULL,
         created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+    `);
+  }
+  if (!existingSet.has("order_items")) {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS order_items (
+        id SERIAL PRIMARY KEY,
+        order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        food_item_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        name_bn TEXT NOT NULL DEFAULT '',
+        quantity INTEGER NOT NULL,
+        unit_price INTEGER NOT NULL,
+        base_price INTEGER,
+        variation TEXT DEFAULT '',
+        addons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+        special_instructions TEXT DEFAULT '',
+        line_total INTEGER NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+    `);
+  }
+  if (!existingSet.has("service_areas")) {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS service_areas (
+        id SERIAL PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        name_bn TEXT NOT NULL,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        delivery_fee INTEGER NOT NULL DEFAULT 60,
+        min_order INTEGER NOT NULL DEFAULT 250,
+        lat DOUBLE PRECISION NOT NULL DEFAULT 23.7925,
+        lng DOUBLE PRECISION NOT NULL DEFAULT 90.4078,
         updated_at TIMESTAMP NOT NULL DEFAULT NOW()
       );
     `);
@@ -1163,8 +1271,258 @@ async function createMissingTables(existingSet) {
 }
 
 // src/db/seed.ts
-import { count } from "drizzle-orm";
-var seedPromise = null;
+import { count, eq, inArray } from "drizzle-orm";
+
+// src/lib/foodron-directory-logic.ts
+var FOODRON_SERVICE_AREAS = [
+  {
+    code: "gulshan",
+    name: "Gulshan",
+    nameBn: "\u0997\u09C1\u09B2\u09B6\u09BE\u09A8",
+    lat: 23.7925,
+    lng: 90.4078,
+    defaultDeliveryFee: 60,
+    defaultMinOrder: 250
+  },
+  {
+    code: "banani",
+    name: "Banani",
+    nameBn: "\u09AC\u09A8\u09BE\u09A8\u09C0",
+    lat: 23.7937,
+    lng: 90.4066,
+    defaultDeliveryFee: 60,
+    defaultMinOrder: 250
+  },
+  {
+    code: "bashundhara",
+    name: "Bashundhara R/A",
+    nameBn: "\u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE \u0986\u09AC\u09BE\u09B8\u09BF\u0995 \u098F\u09B2\u09BE\u0995\u09BE",
+    lat: 23.8151,
+    lng: 90.4255,
+    defaultDeliveryFee: 60,
+    defaultMinOrder: 250
+  }
+];
+var DIRECTORY_ONLY_NOTICE_EN = "Restaurant information only \u2013 Online ordering currently unavailable.";
+var DIRECTORY_ONLY_NOTICE_BN = "\u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u09A4\u09A5\u09CD\u09AF \u09AA\u09CD\u09B0\u09A6\u09B0\u09CD\u09B6\u09BF\u09A4 \u09B9\u099A\u09CD\u099B\u09C7 \u2013 \u0985\u09A8\u09B2\u09BE\u0987\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09BF\u0982 \u09AC\u09B0\u09CD\u09A4\u09AE\u09BE\u09A8\u09C7 \u09AC\u09A8\u09CD\u09A7 \u09B0\u09DF\u09C7\u099B\u09C7\u0964";
+function normalizeFoodronServiceArea(raw) {
+  const cleaned = String(raw || "").trim().toLowerCase();
+  if (!cleaned) return null;
+  if (cleaned.includes("gulshan") || cleaned.includes("\u0997\u09C1\u09B2\u09B6\u09BE\u09A8")) {
+    return FOODRON_SERVICE_AREAS[0];
+  }
+  if (cleaned.includes("banani") || cleaned.includes("\u09AC\u09A8\u09BE\u09A8\u09C0")) {
+    return FOODRON_SERVICE_AREAS[1];
+  }
+  if (cleaned.includes("bashundhara") || cleaned.includes("\u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE")) {
+    return FOODRON_SERVICE_AREAS[2];
+  }
+  return null;
+}
+function validateFoodronServiceArea(rawArea, activeAreas) {
+  const matched = normalizeFoodronServiceArea(rawArea);
+  if (!matched) {
+    return {
+      valid: false,
+      reason: "FOODRON currently delivers ONLY in Gulshan, Banani, and Bashundhara R/A."
+    };
+  }
+  if (activeAreas && activeAreas.length > 0) {
+    const dbRow = activeAreas.find((a) => a.code === matched.code);
+    if (dbRow && !dbRow.isActive) {
+      return {
+        valid: false,
+        reason: `Service in ${matched.name} is currently paused by FOODRON Admin.`
+      };
+    }
+  }
+  return { valid: true, area: matched };
+}
+function getDhakaLocalTimeMinutes(nowDate = /* @__PURE__ */ new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Dhaka",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    }).formatToParts(nowDate);
+    const hourStr = parts.find((p) => p.type === "hour")?.value ?? "12";
+    const minStr = parts.find((p) => p.type === "minute")?.value ?? "00";
+    let hour = Number(hourStr);
+    if (hour === 24) hour = 0;
+    const minute = Number(minStr);
+    if (Number.isFinite(hour) && Number.isFinite(minute)) {
+      return Math.max(0, Math.min(1439, hour * 60 + minute));
+    }
+  } catch {
+  }
+  const dhakaMs = nowDate.getTime() + 6 * 60 * 60 * 1e3;
+  const d = new Date(dhakaMs);
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
+}
+function getDhakaLocalWeekday(nowDate = /* @__PURE__ */ new Date()) {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Dhaka",
+      weekday: "short"
+    }).format(nowDate);
+  } catch {
+    const dhakaMs = nowDate.getTime() + 6 * 60 * 60 * 1e3;
+    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    return days[new Date(dhakaMs).getUTCDay()] || "Sat";
+  }
+}
+function formatMinutesAsClock12h(totalMins) {
+  const normalized = (Math.round(totalMins) % 1440 + 1440) % 1440;
+  const h24 = Math.floor(normalized / 60);
+  const m = String(normalized % 60).padStart(2, "0");
+  const suffix = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${m} ${suffix}`;
+}
+function parseTimeStringMinutes(raw, fallbackMinutes = 690, isClosing = false) {
+  const cleaned = String(raw || "").trim().toUpperCase();
+  if (!cleaned) return fallbackMinutes;
+  const amPmMatch = cleaned.match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)$/);
+  if (amPmMatch) {
+    let hour = Number(amPmMatch[1]);
+    const min = amPmMatch[2] ? Number(amPmMatch[2]) : 0;
+    const meridiem = amPmMatch[3];
+    if (hour >= 1 && hour <= 12 && min >= 0 && min < 60) {
+      if (meridiem === "AM" && hour === 12) {
+        if (isClosing && min === 0) return 1440;
+        hour = 0;
+      }
+      if (meridiem === "PM" && hour < 12) hour += 12;
+      return hour * 60 + min;
+    }
+  }
+  const h24Match = cleaned.match(/^(\d{1,2}):(\d{2})$/);
+  if (h24Match) {
+    const hour = Number(h24Match[1]);
+    const min = Number(h24Match[2]);
+    if (hour === 24 && min === 0) {
+      return isClosing ? 1440 : 0;
+    }
+    if (hour >= 0 && hour <= 23 && min >= 0 && min < 60) {
+      return hour * 60 + min;
+    }
+  }
+  return fallbackMinutes;
+}
+function isWithinOpeningWindow(currentMins, openingMins, closingMins) {
+  if (openingMins === closingMins) return true;
+  if (closingMins > openingMins) {
+    return currentMins >= openingMins && currentMins < closingMins;
+  }
+  return currentMins >= openingMins || currentMins < closingMins;
+}
+var TIME_RANGE_REGEX = /(\d{1,2}(?::\d{2})?\s*(?:AM|PM))\s*[–—-]\s*(\d{1,2}(?::\d{2})?\s*(?:AM|PM))/i;
+function resolveScheduleWindowMinutes(restaurant, nowDate = /* @__PURE__ */ new Date()) {
+  const weekday = getDhakaLocalWeekday(nowDate);
+  const isFriday = weekday === "Fri";
+  const rawHours = String(restaurant.openingHours || "").trim();
+  if (rawHours) {
+    const parenFri = rawHours.match(/\(friday\s+([^)]+)\)/i);
+    if (isFriday && parenFri?.[1]) {
+      const m = parenFri[1].match(TIME_RANGE_REGEX);
+      if (m) {
+        const openingMins2 = parseTimeStringMinutes(m[1], 14 * 60, false);
+        const closingMins2 = parseTimeStringMinutes(m[2], 23 * 60, true);
+        return {
+          openingMins: openingMins2,
+          closingMins: closingMins2,
+          openingLabel: formatMinutesAsClock12h(openingMins2),
+          closingLabel: formatMinutesAsClock12h(closingMins2)
+        };
+      }
+    }
+    const clauses = rawHours.split(";").map((c) => c.trim()).filter(Boolean);
+    if (clauses.length > 1) {
+      const friClause = clauses.find((c) => /fri/i.test(c));
+      const nonFriClause = clauses.find((c) => !/^fri/i.test(c));
+      const chosen = isFriday ? friClause || clauses[0] : nonFriClause || clauses[0];
+      const m = chosen?.match(TIME_RANGE_REGEX);
+      if (m) {
+        const openingMins2 = parseTimeStringMinutes(m[1], 11 * 60, false);
+        const closingMins2 = parseTimeStringMinutes(m[2], 23 * 60, true);
+        return {
+          openingMins: openingMins2,
+          closingMins: closingMins2,
+          openingLabel: formatMinutesAsClock12h(openingMins2),
+          closingLabel: formatMinutesAsClock12h(closingMins2)
+        };
+      }
+    }
+  }
+  let openStr = String(restaurant.openingTime || "").trim();
+  let closeStr = String(restaurant.closingTime || "").trim();
+  if ((!openStr || !closeStr) && rawHours) {
+    const basePart = rawHours.replace(/\([^)]*\)/g, "").trim();
+    const m = basePart.match(TIME_RANGE_REGEX);
+    if (m) {
+      if (!openStr) openStr = m[1];
+      if (!closeStr) closeStr = m[2];
+    }
+  }
+  const openingMins = parseTimeStringMinutes(openStr, 11 * 60 + 30, false);
+  const closingMins = parseTimeStringMinutes(closeStr, 23 * 60 + 30, true);
+  return {
+    openingMins,
+    closingMins,
+    openingLabel: formatMinutesAsClock12h(openingMins),
+    closingLabel: formatMinutesAsClock12h(closingMins)
+  };
+}
+function normalizeAvailabilityOverride(raw) {
+  const val = String(raw || "").trim().toLowerCase();
+  if (val === "open_now" || val === "closed" || val === "temporarily_unavailable" || val === "ordering_paused") {
+    return val;
+  }
+  return "auto";
+}
+function computeRestaurantLiveStatus(restaurant, nowDate = /* @__PURE__ */ new Date()) {
+  const orderingEnabled = Boolean(restaurant.orderingEnabled);
+  const override = normalizeAvailabilityOverride(restaurant.availabilityOverride);
+  const schedule = resolveScheduleWindowMinutes(restaurant, nowDate);
+  let code = "open_now";
+  if (restaurant.status && restaurant.status !== "approved") {
+    code = "temporarily_unavailable";
+  } else if (override === "temporarily_unavailable") {
+    code = "temporarily_unavailable";
+  } else if (override === "ordering_paused") {
+    code = "ordering_paused";
+  } else if (override === "closed" || restaurant.isOpen === false) {
+    code = "closed";
+  } else if (override === "open_now") {
+    code = "open_now";
+  } else {
+    const currentDhakaMins = getDhakaLocalTimeMinutes(nowDate);
+    code = isWithinOpeningWindow(currentDhakaMins, schedule.openingMins, schedule.closingMins) ? "open_now" : "closed";
+  }
+  const labels = {
+    open_now: { en: "Open Now", bn: "\u098F\u0996\u09A8 \u0996\u09CB\u09B2\u09BE" },
+    closed: { en: "Closed", bn: "\u09AC\u09A8\u09CD\u09A7" },
+    temporarily_unavailable: { en: "Temporarily Unavailable", bn: "\u09B8\u09BE\u09AE\u09AF\u09BC\u09BF\u0995\u09AD\u09BE\u09AC\u09C7 \u0985\u09A8\u09C1\u09AA\u09B2\u09AC\u09CD\u09A7" },
+    ordering_paused: { en: "Ordering Paused", bn: "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09BE\u09AE\u09AF\u09BC\u09BF\u0995\u09AD\u09BE\u09AC\u09C7 \u09AC\u09BF\u09B0\u09A4\u09BF\u09A4\u09C7" }
+  };
+  const isOpenNow = code === "open_now";
+  const canOrder = orderingEnabled && isOpenNow;
+  const closedUntilEn = code === "closed" ? `Closed until ${schedule.openingLabel}` : null;
+  const closedUntilBn = code === "closed" ? `${schedule.openingLabel} \u09AA\u09B0\u09CD\u09AF\u09A8\u09CD\u09A4 \u09AC\u09A8\u09CD\u09A7` : null;
+  return {
+    code,
+    labelEn: labels[code].en,
+    labelBn: labels[code].bn,
+    closedUntilEn,
+    closedUntilBn,
+    isOpenNow,
+    orderingEnabled,
+    canOrder,
+    directoryNoticeEn: orderingEnabled ? null : DIRECTORY_ONLY_NOTICE_EN,
+    directoryNoticeBn: orderingEnabled ? null : DIRECTORY_ONLY_NOTICE_BN
+  };
+}
 var IMG_HERO = "/src/assets/images/hero_dhaka_feast_1794831374659.jpg";
 var IMG_BIRIYANI = "/src/assets/images/food_kacchi_biriyani_1794831373742.jpg";
 var IMG_BURGER = "/src/assets/images/food_gourmet_burger_1794831375029.jpg";
@@ -1173,6 +1531,2252 @@ var IMG_ASIAN = "/src/assets/images/food_asian_momos_1794831375934.jpg";
 var IMG_DESSERT = "/src/assets/images/food_cafe_dessert_1794831375892.jpg";
 var IMG_BANGLA = "/src/assets/images/food_bangla_platter_1794831377030.jpg";
 var IMG_KABAB = "/src/assets/images/food_tandoori_kabab_1794831377175.jpg";
+var FOODRON_MENU_VERIFIED_DATE = "2026-12-13";
+var FOODRON_15_RESTAURANTS = [
+  // ── BASHUNDHARA R/A (5) ──────────────────────────────────────────────
+  {
+    ownerUid: "owner-kacchibhai-bashundhara",
+    name: "Kacchi Bhai \u2013 Bashundhara",
+    nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u09AD\u09BE\u0987 \u2013 \u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE",
+    slug: "kacchi-bhai-bashundhara",
+    description: "Authentic Bashmoti Kacchi, Chui Jhal Beef, Jali Kabab & Shahi Borhani at Bashundhara R/A Gate.",
+    cuisine: "Biriyani",
+    area: "Bashundhara R/A",
+    address: "Bashundhara R/A Gate, Nosor Tower, Dhaka-1229",
+    lat: 23.8136,
+    lng: 90.4227,
+    phone: "+880 1712-744447",
+    email: "kacchibhai.bashundhara@gmail.com",
+    coverUrl: IMG_BIRIYANI,
+    deliveryTimeMin: 30,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 4120,
+    discountPct: 0,
+    openingHours: "11:30 AM\u201311:30 PM",
+    openingTime: "11:30",
+    closingTime: "23:30",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Kacchi Platter",
+        name: "Bashmoti Kacchi (1:1)",
+        nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09C0 \u0995\u09BE\u099A\u09CD\u099A\u09BF (\u09E7:\u09E7)",
+        description: "Verified regular serving of fragrant basmati rice slow-cooked with marinated mutton and boiled potato.",
+        imageUrl: IMG_BIRIYANI,
+        price: 499,
+        discountPrice: null,
+        variationsJson: [
+          { name: "1 Person (1:1)", priceDelta: 0 },
+          { name: "3 Persons (1:3)", priceDelta: 990 },
+          { name: "5 Persons (1:5)", priceDelta: 1950 }
+        ],
+        addonsJson: [
+          { name: "Shahi Borhani (250ml)", price: 70 },
+          { name: "Jali Kabab", price: 85 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Combo Platter",
+        name: "Bashmoti Kacchi with Borhani & Firni",
+        nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09C0 \u0995\u09BE\u099A\u09CD\u099A\u09BF, \u09AC\u09CB\u09B0\u09B9\u09BE\u09A8\u09BF \u0993 \u09AB\u09BF\u09B0\u09A8\u09BF \u0995\u09AE\u09CD\u09AC\u09CB",
+        description: "Classic Kacchi Bhai platter served with chilled shahi borhani and creamy firni.",
+        imageUrl: IMG_HERO,
+        price: 620,
+        discountPrice: null,
+        variationsJson: [{ name: "Single Platter", priceDelta: 0 }],
+        addonsJson: [{ name: "Extra Jali Kabab", price: 85 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Tehari & Polao",
+        name: "Chui Jhal Beef & Plain Polao",
+        nameBn: "\u099A\u09C1\u0987\u099D\u09BE\u09B2 \u09AC\u09BF\u09AB \u0993 \u09B8\u09BE\u09A6\u09BE \u09AA\u09CB\u09B2\u09BE\u0993",
+        description: "Slow-braised Khulna-style chui jhal beef curry paired with aromatic chinigura polao.",
+        imageUrl: IMG_BANGLA,
+        price: 390,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular Portion", priceDelta: 0 }],
+        addonsJson: [{ name: "Roast Chicken Piece", price: 150 }],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-sultansdine-bashundhara",
+    name: "Sultan's Dine \u2013 Bashundhara",
+    nameBn: "\u09B8\u09C1\u09B2\u09A4\u09BE\u09A8\u09B8 \u09A1\u09BE\u0987\u09A8 \u2013 \u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE",
+    slug: "sultans-dine-bashundhara",
+    description: "Signature copper-handi Kacchi Biriyani, Chicken Roast & Shahi Morog Polao on Bashundhara Road.",
+    cuisine: "Biriyani",
+    area: "Bashundhara R/A",
+    address: "KA-11/2, Below Apex Showroom, Bashundhara Road, Dhaka-1229",
+    lat: 23.8138,
+    lng: 90.4234,
+    phone: "+880 9610-916250",
+    email: "sultansdine.bashundhara@gmail.com",
+    coverUrl: IMG_HERO,
+    deliveryTimeMin: 30,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3\u09F3",
+    rating: "4.9",
+    reviewCount: 3890,
+    discountPct: 0,
+    openingHours: "12 PM\u201311 PM",
+    openingTime: "12:00",
+    closingTime: "23:00",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Signature Kacchi",
+        name: "Traditional Mutton Kacchi (Half)",
+        nameBn: "\u0990\u09A4\u09BF\u09B9\u09CD\u09AF\u09AC\u09BE\u09B9\u09C0 \u09AE\u09BE\u099F\u09A8 \u0995\u09BE\u099A\u09CD\u099A\u09BF (\u09B9\u09BE\u09AB)",
+        description: "Saffron-infused basmati kacchi with tender bone-in mutton and ghee.",
+        imageUrl: IMG_BIRIYANI,
+        price: 520,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Half (1 Person)", priceDelta: 0 },
+          { name: "Full (2 Persons)", priceDelta: 480 }
+        ],
+        addonsJson: [
+          { name: "Borhani (Glass)", price: 75 },
+          { name: "Jali Kabab", price: 90 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Polao & Specials",
+        name: "Kacchi Khadok Combo (With Roast & Borhani)",
+        nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u0996\u09BE\u09A6\u0995 \u0995\u09AE\u09CD\u09AC\u09CB",
+        description: "Mutton Kacchi paired with Shahi Chicken Roast, Jali Kabab and Borhani.",
+        imageUrl: IMG_HERO,
+        price: 680,
+        discountPrice: null,
+        variationsJson: [{ name: "Single Box", priceDelta: 0 }],
+        addonsJson: [{ name: "Zafrani Firni", price: 95 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Sides & Drinks",
+        name: "Beef Rezala with Shahi Polao",
+        nameBn: "\u09AC\u09BF\u09AB \u09B0\u09C7\u099C\u09BE\u09B2\u09BE \u0993 \u09B6\u09BE\u09B9\u09C0 \u09AA\u09CB\u09B2\u09BE\u0993",
+        description: "Rich Old Dhaka style creamy beef rezala served with aromatic polao.",
+        imageUrl: IMG_BANGLA,
+        price: 440,
+        discountPrice: null,
+        variationsJson: [{ name: "Single Plate", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-pizzaburg-bashundhara",
+    name: "PizzaBurg \u2013 Bashundhara",
+    nameBn: "\u09AA\u09BF\u09CE\u099C\u09BE\u09AC\u09BE\u09B0\u09CD\u0997 \u2013 \u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE",
+    slug: "pizzaburg-bashundhara",
+    description: "Hand-tossed cheesy pizzas, meatbox specials, and gourmet loaded burgers on Bashundhara Road.",
+    cuisine: "Pizza",
+    area: "Bashundhara R/A",
+    address: "9/KA, Hazi Abdul Latif Mansion, Bashundhara Road, Dhaka-1229",
+    lat: 23.8143,
+    lng: 90.4244,
+    phone: "+880 1892-698866",
+    email: "pizzaburg.bashundhara@gmail.com",
+    coverUrl: IMG_PIZZA,
+    deliveryTimeMin: 35,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.7",
+    reviewCount: 2940,
+    discountPct: 0,
+    openingHours: "11 AM\u201311 PM (Friday 2 PM\u201311 PM)",
+    openingTime: "11:00",
+    closingTime: "23:00",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Signature Pizza",
+        name: 'Cheddar Cream Pizza (Medium 9")',
+        nameBn: "\u099A\u09C7\u09A1\u09BE\u09B0 \u0995\u09CD\u09B0\u09BF\u09AE \u09AA\u09BF\u09CE\u099C\u09BE (\u09EF \u0987\u099E\u09CD\u099A\u09BF)",
+        description: "Rich cheddar cream sauce, smoked chicken, mushrooms, mozzarella, and black olives.",
+        imageUrl: IMG_PIZZA,
+        price: 685,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Medium (9 inch)", priceDelta: 0 },
+          { name: "Large (12 inch)", priceDelta: 340 }
+        ],
+        addonsJson: [{ name: "Extra Mozzarella Crust", price: 140 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Meatbox & Pasta",
+        name: 'Four Seasons Cheesy Pizza (Medium 9")',
+        nameBn: "\u09AB\u09CB\u09B0 \u09B8\u09BF\u099C\u09A8\u09B8 \u099A\u09BF\u099C\u09BF \u09AA\u09BF\u09CE\u099C\u09BE (\u09EF \u0987\u099E\u09CD\u099A\u09BF)",
+        description: "Four topping quarters with pepperoni, BBQ chicken, sausage, and sweet corn.",
+        imageUrl: IMG_PIZZA,
+        price: 720,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Medium (9 inch)", priceDelta: 0 },
+          { name: "Large (12 inch)", priceDelta: 360 }
+        ],
+        addonsJson: [{ name: "Garlic Mayo Dip", price: 50 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Meatbox",
+        name: "Sausage Carnival Meatbox",
+        nameBn: "\u09B8\u09B8\u09C7\u099C \u0995\u09BE\u09B0\u09CD\u09A8\u09BF\u09AD\u09BE\u09B2 \u09AE\u09BF\u099F\u09AC\u0995\u09CD\u09B8",
+        description: "Crispy fries loaded with smoked chicken, sliced beef sausage, and garlic cheese sauce.",
+        imageUrl: IMG_BURGER,
+        price: 335,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular Box", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-khanas-clubhouse",
+    name: "Khana's \u2013 The Club House",
+    nameBn: "\u0996\u09BE\u09A8\u09BE\u09B8 \u2013 \u09A6\u09CD\u09AF \u0995\u09CD\u09B2\u09BE\u09AC \u09B9\u09BE\u0989\u09B8",
+    slug: "khanas-the-club-house",
+    description: "Popular Bashundhara hangout on New Apollo Road known for Naga Drumsticks, Gourmet Burgers, Cold Coffee & Rice Bowls.",
+    cuisine: "Burger",
+    area: "Bashundhara R/A",
+    address: "442, New Apollo Road, Dhalibari, Bashundhara R/A, Dhaka-1229",
+    lat: 23.8165,
+    lng: 90.431,
+    phone: "+880 1700-995603",
+    email: "khanas.clubhouse@gmail.com",
+    coverUrl: IMG_BURGER,
+    deliveryTimeMin: 25,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.6",
+    reviewCount: 2150,
+    discountPct: 0,
+    openingHours: "Sat\u2013Thu 11 AM\u201310:30 PM; Friday 3 PM\u201310:30 PM",
+    openingTime: "11:00",
+    closingTime: "22:30",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Burgers",
+        name: "Double Beef Cheese Burger",
+        nameBn: "\u09A1\u09BE\u09AC\u09B2 \u09AC\u09BF\u09AB \u099A\u09BF\u099C \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        description: "Double grilled beef patties layered with melted cheddar and house Khana\u2019s sauce.",
+        imageUrl: IMG_BURGER,
+        price: 360,
+        discountPrice: null,
+        variationsJson: [{ name: "Burger Only", priceDelta: 0 }],
+        addonsJson: [
+          { name: "French Fries", price: 110 },
+          { name: "Khana\u2019s Cold Coffee", price: 120 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Starters & Wings",
+        name: "Crispy Naga Drumsticks (4 pcs)",
+        nameBn: "\u0995\u09CD\u09B0\u09BF\u09B8\u09CD\u09AA\u09BF \u09A8\u09BE\u0997\u09BE \u09A1\u09CD\u09B0\u09BE\u09AE\u09B8\u09CD\u099F\u09BF\u0995\u09B8 (\u09EA \u09AA\u09BF\u09B8)",
+        description: "Fiery Bangladeshi naga chili glazed fried drumsticks served crispy hot.",
+        imageUrl: IMG_KABAB,
+        price: 295,
+        discountPrice: null,
+        variationsJson: [{ name: "4 Pieces", priceDelta: 0 }],
+        addonsJson: [{ name: "Garlic Dip", price: 45 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Drinks & Coffee",
+        name: "Signature Thick Cold Coffee",
+        nameBn: "\u09B8\u09BF\u0997\u09A8\u09C7\u099A\u09BE\u09B0 \u09A5\u09BF\u0995 \u0995\u09CB\u09B2\u09CD\u09A1 \u0995\u09AB\u09BF",
+        description: "Velvety blended iced espresso topped with cocoa and cream.",
+        imageUrl: IMG_DESSERT,
+        price: 165,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular Glass", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-takeout-bashundhara",
+    name: "Takeout \u2013 Bashundhara",
+    nameBn: "\u099F\u09C7\u0995\u0986\u0989\u099F \u2013 \u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE",
+    slug: "takeout-bashundhara",
+    description: "Bashundhara Block I branch serving signature Beef Cheese Delight, Spicy Chicken Burgers, Poutine & Shakes.",
+    cuisine: "Burger",
+    area: "Bashundhara R/A",
+    address: "Plot 1317, Road 30\u201331, Sonia Sobhan 5th Avenue, Block I, Bashundhara R/A, Dhaka-1229",
+    lat: 23.8192,
+    lng: 90.4332,
+    phone: "+880 1847-290010",
+    email: "takeout.bashundhara@gmail.com",
+    coverUrl: IMG_BURGER,
+    deliveryTimeMin: 28,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 3420,
+    discountPct: 0,
+    openingHours: "11:30 AM\u201311:45 PM",
+    openingTime: "11:30",
+    closingTime: "23:45",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Beef Burgers",
+        name: "Beef Cheese Delight Burger",
+        nameBn: "\u09AC\u09BF\u09AB \u099A\u09BF\u099C \u09A1\u09BF\u09B2\u09BE\u0987\u099F \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        description: "Flame-grilled seasoned beef patty with melted double cheddar and Takeout signature sauce.",
+        imageUrl: IMG_BURGER,
+        price: 340,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Single Patty", priceDelta: 0 },
+          { name: "Double Patty", priceDelta: 150 }
+        ],
+        addonsJson: [
+          { name: "French Fries (Regular)", price: 110 },
+          { name: "Oreo Shake", price: 210 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Chicken Burgers",
+        name: "Chicken Cheese Delight Burger",
+        nameBn: "\u099A\u09BF\u0995\u09C7\u09A8 \u099A\u09BF\u099C \u09A1\u09BF\u09B2\u09BE\u0987\u099F \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        description: "Golden crispy fried chicken breast layered with cheddar cheese and crisp lettuce.",
+        imageUrl: IMG_BURGER,
+        price: 320,
+        discountPrice: null,
+        variationsJson: [{ name: "Single Fillet", priceDelta: 0 }],
+        addonsJson: [{ name: "Beef Bacon Strips", price: 75 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Sides & Shakes",
+        name: "Cheesy Beef Poutine Fries",
+        nameBn: "\u099A\u09BF\u099C\u09BF \u09AC\u09BF\u09AB \u09AA\u09C1\u099F\u09BF\u09A8 \u09AB\u09CD\u09B0\u09BE\u0987\u099C",
+        description: "Crispy fries smothered with savory beef gravy and gooey mozzarella.",
+        imageUrl: IMG_BURGER,
+        price: 295,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular Bowl", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  // ── GULSHAN (5) ───────────────────────────────────────────────────────
+  {
+    ownerUid: "owner-kacchibhai-gulshan",
+    name: "Kacchi Bhai \u2013 Gulshan",
+    nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u09AD\u09BE\u0987 \u2013 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8",
+    slug: "kacchi-bhai-gulshan",
+    description: "Gulshan-2 flagship beside The Westin serving fragrant Bashmoti Mutton Kacchi, Polao & Kabab Platters.",
+    cuisine: "Biriyani",
+    area: "Gulshan",
+    address: "Road 45, Gulshan-2, beside The Westin, Dhaka-1212",
+    lat: 23.7939,
+    lng: 90.4141,
+    phone: "+880 1713-698940",
+    email: "kacchibhai.gulshan@gmail.com",
+    coverUrl: IMG_BIRIYANI,
+    deliveryTimeMin: 25,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.9",
+    reviewCount: 5300,
+    discountPct: 0,
+    openingHours: "11:30 AM\u201311 PM",
+    openingTime: "11:30",
+    closingTime: "23:00",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Kacchi Platter",
+        name: "Bashmoti Kacchi (1:1)",
+        nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09C0 \u0995\u09BE\u099A\u09CD\u099A\u09BF (\u09E7:\u09E7)",
+        description: "Classic Kacchi Bhai saffron basmati mutton kacchi crafted fresh at Gulshan-2.",
+        imageUrl: IMG_BIRIYANI,
+        price: 499,
+        discountPrice: null,
+        variationsJson: [
+          { name: "1 Person (1:1)", priceDelta: 0 },
+          { name: "3 Persons (1:3)", priceDelta: 990 }
+        ],
+        addonsJson: [
+          { name: "Shahi Borhani (250ml)", price: 70 },
+          { name: "Jali Kabab", price: 85 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Polao & Roast",
+        name: "Chicken Roast & Plain Polao",
+        nameBn: "\u099A\u09BF\u0995\u09C7\u09A8 \u09B0\u09CB\u09B8\u09CD\u099F \u0993 \u09AA\u09CB\u09B2\u09BE\u0993",
+        description: "Aromatic chinigura polao served with rich spiced Dhaka wedding chicken roast.",
+        imageUrl: IMG_HERO,
+        price: 375,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular Box", priceDelta: 0 }],
+        addonsJson: [{ name: "Shahi Firni", price: 85 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Dessert & Drinks",
+        name: "Shahi Zafrani Firni",
+        nameBn: "\u09B6\u09BE\u09B9\u09C0 \u099C\u09BE\u09AB\u09B0\u09BE\u09A8\u09BF \u09AB\u09BF\u09B0\u09A8\u09BF",
+        description: "Slow-simmered sweet rice pudding garnished with saffron and pistachios.",
+        imageUrl: IMG_DESSERT,
+        price: 90,
+        discountPrice: null,
+        variationsJson: [{ name: "Earthen Cup", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-sultansdine-gulshan",
+    name: "Sultan's Dine \u2013 Gulshan",
+    nameBn: "\u09B8\u09C1\u09B2\u09A4\u09BE\u09A8\u09B8 \u09A1\u09BE\u0987\u09A8 \u2013 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8",
+    slug: "sultans-dine-gulshan",
+    description: "Gulshan-2 dining destination at Samsuddin Mansion famous for royal Mutton Kacchi, Beef Rezala & Zafrani Firni.",
+    cuisine: "Biriyani",
+    area: "Gulshan",
+    address: "House 41, Road 52, 1st Floor, Samsuddin Mansion, Gulshan-2, Dhaka-1212",
+    lat: 23.7931,
+    lng: 90.4153,
+    phone: "+880 9610-916250",
+    email: "sultansdine.gulshan@gmail.com",
+    coverUrl: IMG_HERO,
+    deliveryTimeMin: 30,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3\u09F3",
+    rating: "4.9",
+    reviewCount: 6410,
+    discountPct: 0,
+    openingHours: "12 PM\u201311 PM",
+    openingTime: "12:00",
+    closingTime: "23:00",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Signature Kacchi",
+        name: "Traditional Mutton Kacchi (Half)",
+        nameBn: "\u0990\u09A4\u09BF\u09B9\u09CD\u09AF\u09AC\u09BE\u09B9\u09C0 \u09AE\u09BE\u099F\u09A8 \u0995\u09BE\u099A\u09CD\u099A\u09BF (\u09B9\u09BE\u09AB)",
+        description: "Slow-dum cooked basmati kacchi with tender mutton, saffron, and ghee.",
+        imageUrl: IMG_BIRIYANI,
+        price: 520,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Half (1 Person)", priceDelta: 0 },
+          { name: "Full (2 Persons)", priceDelta: 480 }
+        ],
+        addonsJson: [
+          { name: "Borhani (Glass)", price: 75 },
+          { name: "Jali Kabab", price: 90 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Polao & Specials",
+        name: "Kacchi Khadok Combo (With Roast & Borhani)",
+        nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u0996\u09BE\u09A6\u0995 \u0995\u09AE\u09CD\u09AC\u09CB",
+        description: "Mutton Kacchi paired with Shahi Chicken Roast, Jali Kabab, and Borhani.",
+        imageUrl: IMG_HERO,
+        price: 680,
+        discountPrice: null,
+        variationsJson: [{ name: "Single Box", priceDelta: 0 }],
+        addonsJson: [{ name: "Zafrani Firni", price: 95 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Sides & Drinks",
+        name: "Beef Rezala with Shahi Polao",
+        nameBn: "\u09AC\u09BF\u09AB \u09B0\u09C7\u099C\u09BE\u09B2\u09BE \u0993 \u09B6\u09BE\u09B9\u09C0 \u09AA\u09CB\u09B2\u09BE\u0993",
+        description: "Creamy Old Dhaka style beef rezala served alongside aromatic polao.",
+        imageUrl: IMG_BANGLA,
+        price: 440,
+        discountPrice: null,
+        variationsJson: [{ name: "Single Plate", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-pizzaburg-gulshan",
+    name: "PizzaBurg \u2013 Gulshan",
+    nameBn: "\u09AA\u09BF\u09CE\u099C\u09BE\u09AC\u09BE\u09B0\u09CD\u0997 \u2013 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8",
+    slug: "pizzaburg-gulshan",
+    description: "Freshly baked cheesy pizzas, stuffed crusts, and spicy meatboxes on Road 21 Gulshan.",
+    cuisine: "Pizza",
+    area: "Gulshan",
+    address: "1st Floor, Plot 09, Road 21, Gulshan, Dhaka-1212",
+    lat: 23.7798,
+    lng: 90.4165,
+    phone: "+880 1404-461233",
+    email: "pizzaburg.gulshan@gmail.com",
+    coverUrl: IMG_PIZZA,
+    deliveryTimeMin: 30,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 3180,
+    discountPct: 0,
+    openingHours: "11 AM\u201312 AM (Friday 2 PM\u201312 AM)",
+    openingTime: "11:00",
+    closingTime: "24:00",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Signature Pizza",
+        name: 'BBQ Temptation Pizza (Medium 9")',
+        nameBn: "\u09AC\u09BF\u09AC\u09BF\u0995\u09BF\u0989 \u099F\u09C7\u09AE\u09CD\u09AA\u099F\u09C7\u09B6\u09A8 \u09AA\u09BF\u09CE\u099C\u09BE (\u09EF \u0987\u099E\u09CD\u099A\u09BF)",
+        description: "Smoky barbecue chicken, red onions, capsicum, and rich mozzarella cheese.",
+        imageUrl: IMG_PIZZA,
+        price: 695,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Medium (9 inch)", priceDelta: 0 },
+          { name: "Large (12 inch)", priceDelta: 350 }
+        ],
+        addonsJson: [{ name: "Garlic Mayo Sauce", price: 50 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Signature Pizza",
+        name: 'Meaty Onion Cheesy Pizza (Medium 9")',
+        nameBn: "\u09AE\u09BF\u099F\u09BF \u0985\u09A8\u09BF\u09AF\u09BC\u09A8 \u099A\u09BF\u099C\u09BF \u09AA\u09BF\u09CE\u099C\u09BE (\u09EF \u0987\u099E\u09CD\u099A\u09BF)",
+        description: "Spiced ground beef, caramelized onion rings, and creamy cheddar drizzle.",
+        imageUrl: IMG_PIZZA,
+        price: 660,
+        discountPrice: null,
+        variationsJson: [{ name: "Medium (9 inch)", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Burgers",
+        name: "Juicy Bomb Chicken Burger",
+        nameBn: "\u099C\u09C1\u09B8\u09BF \u09AC\u09AE\u09CD\u09AC \u099A\u09BF\u0995\u09C7\u09A8 \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        description: "Crispy fried chicken fillet layered with cheese sauce and fresh lettuce.",
+        imageUrl: IMG_BURGER,
+        price: 290,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular", priceDelta: 0 }],
+        addonsJson: [{ name: "French Fries", price: 110 }],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-woodhouse-gulshan",
+    name: "Woodhouse Grill \u2013 Gulshan",
+    nameBn: "\u0989\u09A1\u09B9\u09BE\u0989\u09B8 \u0997\u09CD\u09B0\u09BF\u09B2 \u2013 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8",
+    slug: "woodhouse-grill-gulshan",
+    description: "Premium charcoal-grilled steaks, T-Bone cuts, herb-butter mashed potatoes, and steak burgers at Bay\u2019s 23 Gulshan Avenue.",
+    cuisine: "Steak & Grill",
+    area: "Gulshan",
+    address: "Bay's 23, Plot 6, Level 2, Block SW(I), Gulshan Avenue, Dhaka-1212",
+    lat: 23.7885,
+    lng: 90.416,
+    phone: "+880 1319-069266",
+    email: "woodhouse.gulshan@gmail.com",
+    coverUrl: IMG_KABAB,
+    deliveryTimeMin: 35,
+    deliveryFee: 60,
+    minOrder: 500,
+    priceTier: "\u09F3\u09F3\u09F3",
+    rating: "4.9",
+    reviewCount: 2450,
+    discountPct: 0,
+    openingHours: "1 PM\u201311 PM",
+    openingTime: "13:00",
+    closingTime: "23:00",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Charcoal Steaks",
+        name: "Signature Ribeye Steak (250g)",
+        nameBn: "\u09B8\u09BF\u0997\u09A8\u09C7\u099A\u09BE\u09B0 \u09B0\u09BF\u09AC\u0986\u0987 \u09B8\u09CD\u099F\u09C7\u0995 (\u09E8\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Flame-seared local prime ribeye served with rosemary mushroom sauce and two classic sides.",
+        imageUrl: IMG_KABAB,
+        price: 1650,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Medium Well", priceDelta: 0 },
+          { name: "Medium", priceDelta: 0 },
+          { name: "Well Done", priceDelta: 0 }
+        ],
+        addonsJson: [
+          { name: "Creamy Mashed Potato", price: 180 },
+          { name: "Garlic Herb Butter", price: 90 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Charcoal Steaks",
+        name: "Classic T-Bone Steak Platter",
+        nameBn: "\u0995\u09CD\u09B2\u09BE\u09B8\u09BF\u0995 \u099F\u09BF-\u09AC\u09CB\u09A8 \u09B8\u09CD\u099F\u09C7\u0995 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09BE\u09B0",
+        description: "Juicy bone-in T-bone steak grilled over woodfire with saut\xE9ed vegetables.",
+        imageUrl: IMG_KABAB,
+        price: 1890,
+        discountPrice: null,
+        variationsJson: [{ name: "Standard Cut", priceDelta: 0 }],
+        addonsJson: [{ name: "Black Pepper Sauce", price: 90 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Steak Burgers",
+        name: "Woodhouse Steakhouse Burger",
+        nameBn: "\u0989\u09A1\u09B9\u09BE\u0989\u09B8 \u09B8\u09CD\u099F\u09C7\u0995\u09B9\u09BE\u0989\u09B8 \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        description: "Chargrilled steak mince patty topped with aged cheddar and caramelized onions.",
+        imageUrl: IMG_BURGER,
+        price: 620,
+        discountPrice: null,
+        variationsJson: [{ name: "With Steak Fries", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-takeout-gulshan",
+    name: "Takeout \u2013 Gulshan",
+    nameBn: "\u099F\u09C7\u0995\u0986\u0989\u099F \u2013 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8",
+    slug: "takeout-gulshan",
+    description: "Gulshan-1 South Avenue late-night burger favorite at Crystal Palace serving Beef Cheese Delight & Loaded Fries.",
+    cuisine: "Burger",
+    area: "Gulshan",
+    address: "Level 2, Crystal Palace, Plot 22, Road 140, South Avenue, Gulshan-1, Dhaka-1212",
+    lat: 23.7793,
+    lng: 90.4177,
+    phone: "+880 1847-290010",
+    email: "takeout.gulshan@gmail.com",
+    coverUrl: IMG_BURGER,
+    deliveryTimeMin: 25,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 4180,
+    discountPct: 0,
+    openingHours: "9:30 AM\u20132 AM",
+    openingTime: "09:30",
+    closingTime: "02:00",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Beef Burgers",
+        name: "Beef Cheese Delight Burger",
+        nameBn: "\u09AC\u09BF\u09AB \u099A\u09BF\u099C \u09A1\u09BF\u09B2\u09BE\u0987\u099F \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        description: "Juicy grilled beef patty layered with cheddar cheese and Takeout sauce.",
+        imageUrl: IMG_BURGER,
+        price: 340,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Single Patty", priceDelta: 0 },
+          { name: "Double Patty", priceDelta: 150 }
+        ],
+        addonsJson: [
+          { name: "French Fries (Regular)", price: 110 },
+          { name: "Oreo Shake", price: 210 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Chicken Burgers",
+        name: "Chicken Cheese Delight Burger",
+        nameBn: "\u099A\u09BF\u0995\u09C7\u09A8 \u099A\u09BF\u099C \u09A1\u09BF\u09B2\u09BE\u0987\u099F \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        description: "Crispy fried chicken breast topped with melted cheddar and crisp greens.",
+        imageUrl: IMG_BURGER,
+        price: 320,
+        discountPrice: null,
+        variationsJson: [{ name: "Single Fillet", priceDelta: 0 }],
+        addonsJson: [{ name: "Beef Bacon Strips", price: 75 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Sides & Poutine",
+        name: "Cheesy Beef Poutine Fries",
+        nameBn: "\u099A\u09BF\u099C\u09BF \u09AC\u09BF\u09AB \u09AA\u09C1\u099F\u09BF\u09A8 \u09AB\u09CD\u09B0\u09BE\u0987\u099C",
+        description: "Golden French fries loaded with beef gravy and melted mozzarella.",
+        imageUrl: IMG_BURGER,
+        price: 295,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular Bowl", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  // ── BANANI (5) ────────────────────────────────────────────────────────
+  {
+    ownerUid: "owner-kacchibhai-banani",
+    name: "Kacchi Bhai \u2013 Banani",
+    nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u09AD\u09BE\u0987 \u2013 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    slug: "kacchi-bhai-banani",
+    description: "Banani Road 17 branch opposite Star Kabab serving fragrant Bashmoti Mutton Kacchi, Polao & Shahi Borhani.",
+    cuisine: "Biriyani",
+    area: "Banani",
+    address: "House 72, Road 17, Block C, opposite Star Kabab, Banani, Dhaka-1213",
+    lat: 23.7941,
+    lng: 90.4052,
+    phone: "+880 1332-805878",
+    email: "kacchibhai.banani@gmail.com",
+    coverUrl: IMG_BIRIYANI,
+    deliveryTimeMin: 25,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 4720,
+    discountPct: 0,
+    openingHours: "11:30 AM\u201311:30 PM",
+    openingTime: "11:30",
+    closingTime: "23:30",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Kacchi Platter",
+        name: "Bashmoti Kacchi (1:1)",
+        nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09C0 \u0995\u09BE\u099A\u09CD\u099A\u09BF (\u09E7:\u09E7)",
+        description: "Saffron basmati kacchi slow-cooked with succulent mutton and potato at Banani Road 17.",
+        imageUrl: IMG_BIRIYANI,
+        price: 499,
+        discountPrice: null,
+        variationsJson: [
+          { name: "1 Person (1:1)", priceDelta: 0 },
+          { name: "3 Persons (1:3)", priceDelta: 990 }
+        ],
+        addonsJson: [
+          { name: "Shahi Borhani (250ml)", price: 70 },
+          { name: "Jali Kabab", price: 85 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Combo Platter",
+        name: "Bashmoti Kacchi with Borhani & Firni",
+        nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09C0 \u0995\u09BE\u099A\u09CD\u099A\u09BF, \u09AC\u09CB\u09B0\u09B9\u09BE\u09A8\u09BF \u0993 \u09AB\u09BF\u09B0\u09A8\u09BF \u0995\u09AE\u09CD\u09AC\u09CB",
+        description: "Signature Kacchi platter served with chilled shahi borhani and creamy firni.",
+        imageUrl: IMG_HERO,
+        price: 620,
+        discountPrice: null,
+        variationsJson: [{ name: "Single Platter", priceDelta: 0 }],
+        addonsJson: [{ name: "Extra Jali Kabab", price: 85 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Tehari & Polao",
+        name: "Chicken Roast & Plain Polao",
+        nameBn: "\u099A\u09BF\u0995\u09C7\u09A8 \u09B0\u09CB\u09B8\u09CD\u099F \u0993 \u09AA\u09CB\u09B2\u09BE\u0993",
+        description: "Fragrant chinigura polao served with classic spiced Dhaka wedding chicken roast.",
+        imageUrl: IMG_BANGLA,
+        price: 375,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular Box", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-woodhouse-banani",
+    name: "Woodhouse Grill \u2013 Banani",
+    nameBn: "\u0989\u09A1\u09B9\u09BE\u0989\u09B8 \u0997\u09CD\u09B0\u09BF\u09B2 \u2013 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    slug: "woodhouse-grill-banani",
+    description: "Original Banani Road 11 steakhouse at BTI Laureate offering flame-grilled sirloin, peri-peri chicken & platters.",
+    cuisine: "Steak & Grill",
+    area: "Banani",
+    address: "Level 4, BTI Laureate, House 56, Block F, Road 11, Banani, Dhaka-1213",
+    lat: 23.7924,
+    lng: 90.4062,
+    phone: "+880 1798-474305",
+    email: "woodhouse.banani@gmail.com",
+    coverUrl: IMG_KABAB,
+    deliveryTimeMin: 35,
+    deliveryFee: 60,
+    minOrder: 500,
+    priceTier: "\u09F3\u09F3\u09F3",
+    rating: "4.9",
+    reviewCount: 4100,
+    discountPct: 0,
+    openingHours: "1 PM\u201311 PM",
+    openingTime: "13:00",
+    closingTime: "23:00",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Charcoal Steaks",
+        name: "Woodfire Sirloin Steak (220g)",
+        nameBn: "\u0989\u09A1\u09AB\u09BE\u09AF\u09BC\u09BE\u09B0 \u09B8\u09BF\u09B0\u09B2\u09AF\u09BC\u09C7\u09A8 \u09B8\u09CD\u099F\u09C7\u0995 (\u09E8\u09E8\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Tender sirloin steak seared over hardwood charcoal with garlic butter and fries.",
+        imageUrl: IMG_KABAB,
+        price: 1450,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Medium Well", priceDelta: 0 },
+          { name: "Well Done", priceDelta: 0 }
+        ],
+        addonsJson: [{ name: "Mushroom Peppercorn Sauce", price: 95 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Grill & Chicken",
+        name: "Flame-Grilled Peri Peri Half Chicken",
+        nameBn: "\u09AB\u09CD\u09B2\u09C7\u09AE-\u0997\u09CD\u09B0\u09BF\u09B2\u09A1 \u09AA\u09C7\u09B0\u09BF \u09AA\u09C7\u09B0\u09BF \u099A\u09BF\u0995\u09C7\u09A8",
+        description: "Marinated half chicken basted with tangy peri-peri sauce and served with buttered rice.",
+        imageUrl: IMG_KABAB,
+        price: 780,
+        discountPrice: null,
+        variationsJson: [{ name: "Mild / Spicy", priceDelta: 0 }],
+        addonsJson: [{ name: "Herb Butter Rice", price: 150 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Appetizers",
+        name: "Beef Quesadilla & Salsa",
+        nameBn: "\u09AC\u09BF\u09AB \u0995\u09C7\u09B8\u09BE\u09A1\u09BF\u09B2\u09BE",
+        description: "Toasted tortilla stuffed with grilled steak strips, mozzarella, and jalape\xF1os.",
+        imageUrl: IMG_ASIAN,
+        price: 540,
+        discountPrice: null,
+        variationsJson: [{ name: "4 Slices", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-takeout-banani",
+    name: "Takeout \u2013 Banani",
+    nameBn: "\u099F\u09C7\u0995\u0986\u0989\u099F \u2013 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    slug: "takeout-banani",
+    description: "Dhaka burger icon at Abedin Tower Banani known for Beef Cheese Delight, Crispy Chicken Burgers & Shakes.",
+    cuisine: "Burger",
+    area: "Banani",
+    address: "1st Floor, Abedin Tower, Plot 35, Road 17, Kemal Ataturk Avenue, Banani, Dhaka-1213",
+    lat: 23.7939,
+    lng: 90.4044,
+    phone: "+880 1847-290010",
+    email: "takeout.banani@gmail.com",
+    coverUrl: IMG_BURGER,
+    deliveryTimeMin: 25,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 7420,
+    discountPct: 0,
+    openingHours: "11:30 AM\u201311:45 PM",
+    openingTime: "11:30",
+    closingTime: "23:45",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Beef Burgers",
+        name: "Beef Cheese Delight Burger",
+        nameBn: "\u09AC\u09BF\u09AB \u099A\u09BF\u099C \u09A1\u09BF\u09B2\u09BE\u0987\u099F \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        description: "Signature chargrilled beef patty topped with double cheddar and house special sauce.",
+        imageUrl: IMG_BURGER,
+        price: 340,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Single Patty", priceDelta: 0 },
+          { name: "Double Patty", priceDelta: 150 }
+        ],
+        addonsJson: [
+          { name: "French Fries (Regular)", price: 110 },
+          { name: "Oreo Shake", price: 210 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Chicken Burgers",
+        name: "Chicken Cheese Delight Burger",
+        nameBn: "\u099A\u09BF\u0995\u09C7\u09A8 \u099A\u09BF\u099C \u09A1\u09BF\u09B2\u09BE\u0987\u099F \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        description: "Crispy fried chicken breast with melted cheddar, lettuce, and house mayo.",
+        imageUrl: IMG_BURGER,
+        price: 320,
+        discountPrice: null,
+        variationsJson: [{ name: "Single Fillet", priceDelta: 0 }],
+        addonsJson: [{ name: "Bacon Strips (Beef)", price: 75 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Sides & Poutine",
+        name: "Cheesy Beef Poutine Fries",
+        nameBn: "\u099A\u09BF\u099C\u09BF \u09AC\u09BF\u09AB \u09AA\u09C1\u099F\u09BF\u09A8 \u09AB\u09CD\u09B0\u09BE\u0987\u099C",
+        description: "Golden fries drenched in spiced beef gravy and melted mozzarella.",
+        imageUrl: IMG_BURGER,
+        price: 295,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular Bowl", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-manhattan-banani",
+    name: "The Manhattan FISH MARKET \u2013 Banani",
+    nameBn: "\u09A6\u09CD\u09AF \u09AE\u09CD\u09AF\u09BE\u09A8\u09B9\u09BE\u099F\u09A8 \u09AB\u09BF\u09B6 \u09AE\u09BE\u09B0\u09CD\u0995\u09C7\u099F \u2013 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    slug: "manhattan-fish-market-banani",
+    description: "American-style seafood restaurant at Awal Center on Kemal Ataturk Ave serving Flaming Prawns & Fish \u2019N Chips.",
+    cuisine: "Seafood",
+    area: "Banani",
+    address: "1st Floor, Awal Center, 34 Kemal Ataturk Avenue, Banani, Dhaka-1213",
+    lat: 23.7944,
+    lng: 90.4036,
+    phone: "+880 1757-334411",
+    email: "manhattanfish.banani@gmail.com",
+    coverUrl: IMG_ASIAN,
+    deliveryTimeMin: 35,
+    deliveryFee: 60,
+    minOrder: 400,
+    priceTier: "\u09F3\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 3150,
+    discountPct: 0,
+    openingHours: "12 PM\u201311 PM",
+    openingTime: "12:00",
+    closingTime: "23:00",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Fish & Chips",
+        name: "Manhattan Fish 'N Chips (Dory)",
+        nameBn: "\u09AE\u09CD\u09AF\u09BE\u09A8\u09B9\u09BE\u099F\u09A8 \u09AB\u09BF\u09B6 \u098F\u09A8\u09CD\u09A1 \u099A\u09BF\u09AA\u09B8 (\u09A1\u09CB\u09B0\u09BF)",
+        description: "Crispy hand-battered dory fillet served with hand-cut chips and garlic herb tartar sauce.",
+        imageUrl: IMG_ASIAN,
+        price: 745,
+        discountPrice: null,
+        variationsJson: [
+          { name: "Regular Fillet", priceDelta: 0 },
+          { name: "Cheesy Baked", priceDelta: 145 }
+        ],
+        addonsJson: [{ name: "Garlic Herb Mussels (4 pcs)", price: 320 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Seafood Platters",
+        name: "Manhattan Flaming Prawns Platter",
+        nameBn: "\u09AB\u09CD\u09B2\u09C7\u09AE\u09BF\u0982 \u09AA\u09CD\u09B0\u09A8\u09B8 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09BE\u09B0",
+        description: "Flame-torched tiger prawns drizzled with signature flaming sauce over garlic herb rice.",
+        imageUrl: IMG_BANGLA,
+        price: 1295,
+        discountPrice: null,
+        variationsJson: [{ name: "Solo Platter", priceDelta: 0 }],
+        addonsJson: [{ name: "Calamari Rings", price: 340 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Pasta & Rice",
+        name: "Grilled Dory & Spicy Seafood Rice",
+        nameBn: "\u0997\u09CD\u09B0\u09BF\u09B2\u09A1 \u09A1\u09CB\u09B0\u09BF \u0993 \u09B8\u09CD\u09AA\u09BE\u0987\u09B8\u09BF \u09B8\u09BF-\u09AB\u09C1\u09A1 \u09B0\u09BE\u0987\u09B8",
+        description: "Herb-grilled dory fillet served with aromatic spiced seafood rice and saut\xE9ed veggies.",
+        imageUrl: IMG_ASIAN,
+        price: 890,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular Portion", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-khanas-banani",
+    name: "Khana's \u2013 Banani",
+    nameBn: "\u0996\u09BE\u09A8\u09BE\u09B8 \u2013 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    slug: "khanas-banani",
+    description: "Banani Road 11 Block E branch loved for Double Beef Burgers, Naga Drumsticks, and Thick Cold Coffee.",
+    cuisine: "Burger",
+    area: "Banani",
+    address: "2nd Floor, House 116, Road 11, Block E, Banani, Dhaka-1212",
+    lat: 23.792,
+    lng: 90.4076,
+    phone: "+880 1325-413742",
+    email: "khanas.banani@gmail.com",
+    coverUrl: IMG_BURGER,
+    deliveryTimeMin: 25,
+    deliveryFee: 60,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.7",
+    reviewCount: 2890,
+    discountPct: 0,
+    openingHours: "Sat\u2013Thu 11 AM\u201310:30 PM; Friday 3 PM\u201310:30 PM",
+    openingTime: "11:00",
+    closingTime: "22:30",
+    menuVerifiedAt: "2026-12-13T00:00:00.000Z",
+    menuItems: [
+      {
+        category: "Burgers",
+        name: "Double Beef Cheese Burger",
+        nameBn: "\u09A1\u09BE\u09AC\u09B2 \u09AC\u09BF\u09AB \u099A\u09BF\u099C \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        description: "Double grilled beef patties layered with cheddar and house Khana\u2019s sauce.",
+        imageUrl: IMG_BURGER,
+        price: 360,
+        discountPrice: null,
+        variationsJson: [{ name: "Burger Only", priceDelta: 0 }],
+        addonsJson: [
+          { name: "French Fries", price: 110 },
+          { name: "Signature Cold Coffee", price: 120 }
+        ],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Starters & Wings",
+        name: "Crispy Naga Drumsticks (4 pcs)",
+        nameBn: "\u0995\u09CD\u09B0\u09BF\u09B8\u09CD\u09AA\u09BF \u09A8\u09BE\u0997\u09BE \u09A1\u09CD\u09B0\u09BE\u09AE\u09B8\u09CD\u099F\u09BF\u0995\u09B8 (\u09EA \u09AA\u09BF\u09B8)",
+        description: "Crispy fried drumsticks glazed in spicy Bangladeshi naga chili sauce.",
+        imageUrl: IMG_KABAB,
+        price: 295,
+        discountPrice: null,
+        variationsJson: [{ name: "4 Pieces", priceDelta: 0 }],
+        addonsJson: [{ name: "Garlic Dip", price: 45 }],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Drinks & Coffee",
+        name: "Signature Thick Cold Coffee",
+        nameBn: "\u09B8\u09BF\u0997\u09A8\u09C7\u099A\u09BE\u09B0 \u09A5\u09BF\u0995 \u0995\u09CB\u09B2\u09CD\u09A1 \u0995\u09AB\u09BF",
+        description: "Creamy blended iced coffee finished with cocoa drizzle.",
+        imageUrl: IMG_DESSERT,
+        price: 165,
+        discountPrice: null,
+        variationsJson: [{ name: "Regular Glass", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  }
+];
+
+// src/lib/foodron-shops-logic.ts
+var IMG_SHOP_BANNER = "/src/assets/images/shop_supermarket_banner_1797158846780.jpg";
+var IMG_SHOP_FRUITS = "/src/assets/images/shop_fresh_fruits_1797158845963.jpg";
+var IMG_SHOP_VEG = "/src/assets/images/shop_fresh_vegetables_1797158845776.jpg";
+var IMG_SHOP_ESSENTIALS = "/src/assets/images/shop_daily_essentials_1797158845801.jpg";
+var IMG_SHOP_MEAT_FISH = "/src/assets/images/shop_meat_fish_1797158845267.jpg";
+var IMG_SHOP_DAIRY_PHARMA = "/src/assets/images/shop_dairy_pharmacy_1797158846090.jpg";
+var FOODRON_12_SHOPS = [
+  // ── BASHUNDHARA R/A (4) ──────────────────────────────────────────────
+  {
+    ownerUid: "owner-shop-meenabazar-bashundhara",
+    storeType: "shop",
+    name: "Meena Bazar \u2013 Bashundhara R/A",
+    nameBn: "\u09AE\u09C0\u09A8\u09BE \u09AC\u09BE\u099C\u09BE\u09B0 \u2013 \u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE \u0986\u09AC\u09BE\u09B8\u09BF\u0995",
+    slug: "meena-bazar-bashundhara",
+    description: "Verified neighborhood supermarket in Bashundhara R/A for daily essentials, fresh fruits, dairy, rice, and household groceries.",
+    cuisine: "Supermarket",
+    area: "Bashundhara R/A",
+    address: "Plot 15, Block A, Bashundhara R/A Main Road, Dhaka-1229",
+    lat: 23.8141,
+    lng: 90.4239,
+    phone: "+880 9612-001122",
+    email: "meenabazar.bashundhara@gmail.com",
+    coverUrl: IMG_SHOP_BANNER,
+    deliveryTimeMin: 25,
+    deliveryFee: 49,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 2840,
+    discountPct: 10,
+    openingHours: "8:00 AM\u201311:00 PM",
+    openingTime: "08:00",
+    closingTime: "23:00",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Daily Essentials",
+        name: "Chashi Aromatic Chinigura Rice (1kg)",
+        nameBn: "\u099A\u09BE\u09B7\u09C0 \u0985\u09CD\u09AF\u09BE\u09B0\u09CB\u09AE\u09C7\u099F\u09BF\u0995 \u099A\u09BF\u09A8\u09BF\u0997\u09C1\u0981\u09DC\u09BE \u099A\u09BE\u09B2 (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Premium Bangladeshi aromatic chinigura polao rice 1kg pack.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 255,
+        basePrice: 255,
+        discountPrice: 230,
+        variationsJson: [{ name: "1 kg Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Daily Essentials",
+        name: "Fresh Drinking Water Bundle (6 x 2L)",
+        nameBn: "\u09AB\u09CD\u09B0\u09C7\u09B6 \u09A1\u09CD\u09B0\u09BF\u0982\u0995\u09BF\u0982 \u0993\u09DF\u09BE\u099F\u09BE\u09B0 (\u09EC x \u09E8 \u09B2\u09BF\u099F\u09BE\u09B0)",
+        description: "Sealed mineral drinking water family bundle pack.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 260,
+        basePrice: 260,
+        discountPrice: 234,
+        variationsJson: [{ name: "6 Bottles (12L Total)", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Fruits",
+        name: "Premium Sagor Banana (12 Pieces)",
+        nameBn: "\u09AA\u09CD\u09B0\u09BF\u09AE\u09BF\u09DF\u09BE\u09AE \u09B8\u09BE\u0997\u09B0 \u0995\u09B2\u09BE (\u09E7\u09E8 \u09AA\u09BF\u09B8)",
+        description: "Farm-fresh ripe sweet bananas carefully hand-picked.",
+        imageUrl: IMG_SHOP_FRUITS,
+        price: 250,
+        basePrice: 250,
+        discountPrice: 225,
+        variationsJson: [{ name: "1 Dozen (12 pcs)", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Vegetables",
+        name: "Deshi Red Onion (2kg)",
+        nameBn: "\u09A6\u09C7\u09B6\u09BF \u09B2\u09BE\u09B2 \u09AA\u09C7\u0981\u09DF\u09BE\u099C (\u09E8 \u0995\u09C7\u099C\u09BF)",
+        description: "Cleaned and sorted fresh deshi red onions for everyday cooking.",
+        imageUrl: IMG_SHOP_VEG,
+        price: 240,
+        basePrice: 240,
+        discountPrice: 216,
+        variationsJson: [{ name: "2 kg Net Bag", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      },
+      {
+        category: "Dairy, Chilled & Eggs",
+        name: "Aarong Pasteurized Liquid Milk (1L)",
+        nameBn: "\u0986\u09DC\u0982 \u09AA\u09BE\u09B8\u09CD\u09A4\u09C1\u09B0\u09BF\u09A4 \u09A6\u09C1\u09A7 (\u09E7 \u09B2\u09BF\u099F\u09BE\u09B0)",
+        description: "Chilled UHT/pasteurized full-cream liquid cow milk.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 110,
+        discountPrice: null,
+        variationsJson: [{ name: "1 Litre Pouch", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Meat",
+        name: "Broiler Chicken Skinless Dressed (1.5kg)",
+        nameBn: "\u09B8\u09CD\u0995\u09BF\u09A8\u09B2\u09C7\u09B8 \u09AC\u09CD\u09B0\u09DF\u09B2\u09BE\u09B0 \u099A\u09BF\u0995\u09C7\u09A8 (\u09E7.\u09EB \u0995\u09C7\u099C\u09BF)",
+        description: "Halal-certified hygienically cleaned skinless broiler chicken.",
+        imageUrl: IMG_SHOP_MEAT_FISH,
+        price: 599,
+        basePrice: 599,
+        discountPrice: 539,
+        variationsJson: [{ name: "1.5 kg Curry Cut", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-shop-shwapno-bashundhara",
+    storeType: "shop",
+    name: "Shwapno \u2013 Bashundhara R/A",
+    nameBn: "\u09B8\u09CD\u09AC\u09AA\u09CD\u09A8 \u2013 \u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE \u0986\u09AC\u09BE\u09B8\u09BF\u0995",
+    slug: "shwapno-bashundhara",
+    description: "Shwapno Superstore at Bashundhara Block C for everyday groceries, fresh vegetables, chilled dairy, and packaged snacks.",
+    cuisine: "Supermarket",
+    area: "Bashundhara R/A",
+    address: "House 28, Block C Main Road, Bashundhara R/A, Dhaka-1229",
+    lat: 23.8157,
+    lng: 90.4272,
+    phone: "+880 1647-001020",
+    email: "shwapno.bashundhara@gmail.com",
+    coverUrl: IMG_SHOP_ESSENTIALS,
+    deliveryTimeMin: 25,
+    deliveryFee: 49,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.7",
+    reviewCount: 3190,
+    discountPct: 10,
+    openingHours: "8:00 AM\u201310:30 PM",
+    openingTime: "08:00",
+    closingTime: "22:30",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Daily Essentials",
+        name: "Rupchanda Fortified Soybean Oil (2L)",
+        nameBn: "\u09B0\u09C2\u09AA\u099A\u09BE\u0981\u09A6\u09BE \u09B8\u09DF\u09BE\u09AC\u09BF\u09A8 \u09A4\u09C7\u09B2 (\u09E8 \u09B2\u09BF\u099F\u09BE\u09B0)",
+        description: "Vitamin A & D fortified pure vegetable soybean cooking oil.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 356,
+        basePrice: 356,
+        discountPrice: 335,
+        variationsJson: [{ name: "2 Litre Bottle", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Dairy, Chilled & Eggs",
+        name: "Organic Brown Farm Eggs (12 pcs)",
+        nameBn: "\u09AB\u09BE\u09B0\u09CD\u09AE\u09C7\u09B0 \u09B2\u09BE\u09B2 \u09A1\u09BF\u09AE (\u09E7\u09E8 \u09AA\u09BF\u09B8 \u09AC\u0995\u09CD\u09B8)",
+        description: "Cleaned and dated nutrition-rich farm fresh brown eggs.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 165,
+        basePrice: 165,
+        discountPrice: 149,
+        variationsJson: [{ name: "12 Eggs Box", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Vegetables",
+        name: "Local Fresh Ginger (250g)",
+        nameBn: "\u09A6\u09C7\u09B6\u09BF \u0986\u09A6\u09BE (\u09E8\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Aromatic washed fresh ginger root for Bangladeshi curries and tea.",
+        imageUrl: IMG_SHOP_VEG,
+        price: 75,
+        basePrice: 75,
+        discountPrice: 68,
+        variationsJson: [{ name: "250 g", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      },
+      {
+        category: "Bakery & Breakfast",
+        name: "Whole Wheat Sandwich Bread (400g)",
+        nameBn: "\u09B9\u09CB\u09B2 \u09B9\u09C1\u0987\u099F \u09B8\u09CD\u09AF\u09BE\u09A8\u09CD\u09A1\u0989\u0987\u099A \u09AC\u09CD\u09B0\u09C7\u09A1 (\u09EA\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Soft sliced brown breakfast loaf baked fresh daily.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 95,
+        discountPrice: null,
+        variationsJson: [{ name: "400 g Loaf", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Fruits",
+        name: "Paka Papaya Large (1 Piece)",
+        nameBn: "\u09AA\u09BE\u0995\u09BE \u09AE\u09BF\u09B7\u09CD\u099F\u09BF \u09AA\u09C7\u0981\u09AA\u09C7 \u09AC\u09DC (\u09E7 \u09AA\u09BF\u09B8)",
+        description: "Sweet tree-ripened red-flesh papaya.",
+        imageUrl: IMG_SHOP_FRUITS,
+        price: 180,
+        basePrice: 180,
+        discountPrice: 162,
+        variationsJson: [{ name: "1 Whole Fruit (~1.2kg)", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-shop-kachabazar-bashundhara",
+    storeType: "shop",
+    name: "Bashundhara Kacha Bazar Fresh",
+    nameBn: "\u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE \u0995\u09BE\u0981\u099A\u09BE\u09AC\u09BE\u099C\u09BE\u09B0 \u09AB\u09CD\u09B0\u09C7\u09B6",
+    slug: "bashundhara-kacha-bazar-fresh",
+    description: "Daily morning-harvested greens, kacha bazar vegetables, river fish, and halal meat delivered inside Bashundhara R/A.",
+    cuisine: "Kacha Bazar",
+    area: "Bashundhara R/A",
+    address: "Road 2, Block B Bazar Lane, Bashundhara R/A, Dhaka-1229",
+    lat: 23.8169,
+    lng: 90.4258,
+    phone: "+880 1711-889911",
+    email: "kachabazar.bashundhara@gmail.com",
+    coverUrl: IMG_SHOP_VEG,
+    deliveryTimeMin: 30,
+    deliveryFee: 49,
+    minOrder: 250,
+    priceTier: "\u09F3",
+    rating: "4.6",
+    reviewCount: 1640,
+    discountPct: 10,
+    openingHours: "7:00 AM\u201310:00 PM",
+    openingTime: "07:00",
+    closingTime: "22:00",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Vegetables",
+        name: "Fresh Red Spinach / Lal Shak (1 Bunch)",
+        nameBn: "\u09A4\u09BE\u099C\u09BE \u09B2\u09BE\u09B2 \u09B6\u09BE\u0995 (\u09E7 \u0986\u0981\u099F\u09BF)",
+        description: "Crisp pesticide-checked morning harvested red amaranth greens.",
+        imageUrl: IMG_SHOP_VEG,
+        price: 45,
+        basePrice: 45,
+        discountPrice: 40,
+        variationsJson: [{ name: "1 Fresh Bunch", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Vegetables",
+        name: "Vine Ripened Tomatoes (1kg)",
+        nameBn: "\u09A6\u09C7\u09B6\u09BF \u099F\u09AE\u09C7\u099F\u09CB (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Juicy red kitchen tomatoes sorted and packed cleanly.",
+        imageUrl: IMG_SHOP_VEG,
+        price: 110,
+        basePrice: 110,
+        discountPrice: 99,
+        variationsJson: [{ name: "1 kg Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Fish",
+        name: "Padma Fresh Rohu / Rui Steak Cut (1kg)",
+        nameBn: "\u09A4\u09BE\u099C\u09BE \u09B0\u09C1\u0987 \u09AE\u09BE\u099B \u0995\u09BE\u099F\u09BE (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Cleaned and gutted sweetwater Rohu fish cut into curry steaks.",
+        imageUrl: IMG_SHOP_MEAT_FISH,
+        price: 540,
+        basePrice: 540,
+        discountPrice: 486,
+        variationsJson: [{ name: "1 kg Dressed Weight", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Fish",
+        name: "Medium Golda Chingri / Prawns (500g)",
+        nameBn: "\u0997\u09B2\u09A6\u09BE \u099A\u09BF\u0982\u09DC\u09BF \u09AE\u09BE\u099D\u09BE\u09B0\u09BF (\u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Fresh river Golda jumbo prawns cleaned on ice.",
+        imageUrl: IMG_SHOP_MEAT_FISH,
+        price: 599,
+        basePrice: 599,
+        discountPrice: 539,
+        variationsJson: [{ name: "500 g Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      },
+      {
+        category: "Fruits",
+        name: "Pineapple Big Size (1 Piece)",
+        nameBn: "\u09AC\u09DC \u09AE\u09BF\u09B7\u09CD\u099F\u09BF \u0986\u09A8\u09BE\u09B0\u09B8 (\u09E7 \u09AA\u09BF\u09B8)",
+        description: "Sweet Sylhet honey queen pineapple.",
+        imageUrl: IMG_SHOP_FRUITS,
+        price: 150,
+        basePrice: 150,
+        discountPrice: 135,
+        variationsJson: [{ name: "Whole Pineapple", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-shop-lazzpharma-bashundhara",
+    storeType: "shop",
+    name: "Lazz Pharma \u2013 Bashundhara",
+    nameBn: "\u09B2\u09BE\u099C \u09AB\u09BE\u09B0\u09CD\u09AE\u09BE \u2013 \u09AC\u09B8\u09C1\u09A8\u09CD\u09A7\u09B0\u09BE",
+    slug: "lazz-pharma-bashundhara",
+    description: "Trusted healthcare, OTC wellness essentials, oral rehydration salts, skincare & baby care near Evercare Link Road.",
+    cuisine: "Pharmacy",
+    area: "Bashundhara R/A",
+    address: "Plot 74, Block E, Evercare Link Road, Bashundhara R/A, Dhaka-1229",
+    lat: 23.8108,
+    lng: 90.4302,
+    phone: "+880 1844-556677",
+    email: "lazzpharma.bashundhara@gmail.com",
+    coverUrl: IMG_SHOP_DAIRY_PHARMA,
+    deliveryTimeMin: 20,
+    deliveryFee: 45,
+    minOrder: 150,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.9",
+    reviewCount: 2210,
+    discountPct: 5,
+    openingHours: "8:00 AM\u201311:59 PM",
+    openingTime: "08:00",
+    closingTime: "23:59",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Pharmacy & Care",
+        name: "SMC Orsaline-N Hydration Box (10 Sachets)",
+        nameBn: "\u0993\u09B0\u09B8\u09CD\u09AF\u09BE\u09B2\u09BE\u0987\u09A8-\u098F\u09A8 \u09AC\u0995\u09CD\u09B8 (\u09E7\u09E6 \u09AA\u09CD\u09AF\u09BE\u0995)",
+        description: "Official oral rehydration electrolyte powder sachets.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 60,
+        discountPrice: null,
+        variationsJson: [{ name: "10 Sachets Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Pharmacy & Care",
+        name: "Dettol Antiseptic Liquid (250ml)",
+        nameBn: "\u09A1\u09C7\u099F\u09B2 \u0985\u09CD\u09AF\u09BE\u09A8\u09CD\u099F\u09BF\u09B8\u09C7\u09AA\u099F\u09BF\u0995 \u09B2\u09BF\u0995\u09C1\u0987\u09A1 (\u09E8\u09EB\u09E6 \u09AE\u09BF\u09B2\u09BF)",
+        description: "Trusted household and skin antiseptic hygiene solution.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 195,
+        basePrice: 195,
+        discountPrice: 185,
+        variationsJson: [{ name: "250 ml Bottle", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Personal Care",
+        name: "Vaseline Original Petroleum Jelly (100ml)",
+        nameBn: "\u09AD\u09CD\u09AF\u09BE\u09B8\u09B2\u09BF\u09A8 \u0985\u09B0\u09BF\u099C\u09BF\u09A8\u09BE\u09B2 \u099C\u09C7\u09B2\u09BF (\u09E7\u09E6\u09E6 \u09AE\u09BF\u09B2\u09BF)",
+        description: "Triple-purified skin moisture barrier balm.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 140,
+        basePrice: 140,
+        discountPrice: 126,
+        variationsJson: [{ name: "100 ml Jar", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Pharmacy & Care",
+        name: "Vitamin C + Zinc Chewable (30 Tabs)",
+        nameBn: "\u09AD\u09BF\u099F\u09BE\u09AE\u09BF\u09A8 \u09B8\u09BF + \u099C\u09BF\u0982\u0995 \u099F\u09CD\u09AF\u09BE\u09AC\u09B2\u09C7\u099F (\u09E9\u09E6 \u09AA\u09BF\u09B8)",
+        description: "Daily immunity support orange-flavored supplement.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 220,
+        discountPrice: null,
+        variationsJson: [{ name: "30 Tablets Strip", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      },
+      {
+        category: "Beverages",
+        name: "SMC Electrolyte Drink (500ml)",
+        nameBn: "\u098F\u09B8\u098F\u09AE\u09B8\u09BF \u0987\u09B2\u09C7\u0995\u09CD\u099F\u09CD\u09B0\u09CB\u09B2\u09BE\u0987\u099F \u09A1\u09CD\u09B0\u09BF\u0982\u0995 (\u09EB\u09E6\u09E6 \u09AE\u09BF\u09B2\u09BF)",
+        description: "Chilled instant hydration beverage.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 40,
+        discountPrice: null,
+        variationsJson: [{ name: "500 ml Bottle", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      }
+    ]
+  },
+  // ── GULSHAN (4) ───────────────────────────────────────────────────────
+  {
+    ownerUid: "owner-shop-unimart-gulshan2",
+    storeType: "shop",
+    name: "Unimart \u2013 Gulshan 2",
+    nameBn: "\u0987\u0989\u09A8\u09BF\u09AE\u09BE\u09B0\u09CD\u099F \u2013 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8 \u09E8",
+    slug: "unimart-gulshan-2",
+    description: "Flagship Gulshan-2 hypermarket at Gulshan Centre Point offering gourmet groceries, imported produce, meat, bakery & essentials.",
+    cuisine: "Supermarket",
+    area: "Gulshan",
+    address: "Gulshan Centre Point, House 23\u201326, Road 90, Gulshan-2, Dhaka-1212",
+    lat: 23.7955,
+    lng: 90.4158,
+    phone: "+880 9613-882200",
+    email: "unimart.gulshan2@gmail.com",
+    coverUrl: IMG_SHOP_BANNER,
+    deliveryTimeMin: 25,
+    deliveryFee: 55,
+    minOrder: 300,
+    priceTier: "\u09F3\u09F3\u09F3",
+    rating: "4.9",
+    reviewCount: 4920,
+    discountPct: 10,
+    openingHours: "8:30 AM\u201311:00 PM",
+    openingTime: "08:30",
+    closingTime: "23:00",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Daily Essentials",
+        name: "Borges Extra Virgin Olive Oil (500ml)",
+        nameBn: "\u09AC\u09B0\u09CD\u099C\u09C7\u09B8 \u098F\u0995\u09CD\u09B8\u099F\u09CD\u09B0\u09BE \u09AD\u09BE\u09B0\u09CD\u099C\u09BF\u09A8 \u0985\u09B2\u09BF\u09AD \u0985\u09DF\u09C7\u09B2 (\u09EB\u09E6\u09E6 \u09AE\u09BF\u09B2\u09BF)",
+        description: "Cold-pressed Spanish extra virgin olive oil for salads & cooking.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 1180,
+        basePrice: 1180,
+        discountPrice: 1060,
+        variationsJson: [{ name: "500 ml Glass Bottle", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Fruits",
+        name: "Medjool Premium Dates / Khejur (500g)",
+        nameBn: "\u09AE\u09C7\u09A1\u099C\u09C1\u09B2 \u09AA\u09CD\u09B0\u09BF\u09AE\u09BF\u09DF\u09BE\u09AE \u0996\u09C7\u099C\u09C1\u09B0 (\u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Soft caramel-sweet imported Medjool dates.",
+        imageUrl: IMG_SHOP_FRUITS,
+        price: 780,
+        basePrice: 780,
+        discountPrice: 702,
+        variationsJson: [{ name: "500 g Box", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Meat",
+        name: "Bengal Meat Prime Beef Topside (1kg)",
+        nameBn: "\u09AC\u09C7\u0999\u09CD\u0997\u09B2 \u09AE\u09BF\u099F \u09AA\u09CD\u09B0\u09BE\u0987\u09AE \u09AC\u09BF\u09AB \u099F\u09AA\u09B8\u09BE\u0987\u09A1 (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Chilled vacuum-sealed lean boneless beef.",
+        imageUrl: IMG_SHOP_MEAT_FISH,
+        price: 1595,
+        basePrice: 1595,
+        discountPrice: 1436,
+        variationsJson: [{ name: "1 kg Boneless", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Dairy, Chilled & Eggs",
+        name: "Greek Strained Plain Yogurt (400g)",
+        nameBn: "\u0997\u09CD\u09B0\u09C0\u0995 \u09B8\u09CD\u099F\u09CD\u09B0\u09C7\u0987\u09A8\u09CD\u09A1 \u09A6\u0987 (\u09EA\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Thick protein-rich chilled unsweetened Greek yogurt.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 340,
+        discountPrice: null,
+        variationsJson: [{ name: "400 g Tub", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      },
+      {
+        category: "Beverages",
+        name: "Ispahani Mirzapore Best Leaf Tea (400g)",
+        nameBn: "\u0987\u09B8\u09CD\u09AA\u09BE\u09B9\u09BE\u09A8\u09BF \u09AE\u09BF\u09B0\u09CD\u099C\u09BE\u09AA\u09C1\u09B0 \u099A\u09BE \u09AA\u09BE\u09A4\u09BE (\u09EA\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Classic rich Bangladeshi black tea blend.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 265,
+        basePrice: 265,
+        discountPrice: 245,
+        variationsJson: [{ name: "400 g Pouch", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-shop-agora-gulshan1",
+    storeType: "shop",
+    name: "Agora \u2013 Gulshan Avenue",
+    nameBn: "\u0986\u0997\u09CB\u09B0\u09BE \u2013 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8 \u098F\u09AD\u09BF\u09A8\u09BF\u0989",
+    slug: "agora-gulshan-avenue",
+    description: "Gulshan-1 pioneer supermarket stocking fresh vegetables, pantry staples, dairy, beverages, and personal care.",
+    cuisine: "Supermarket",
+    area: "Gulshan",
+    address: "Plot 4, Gulshan Avenue, Gulshan-1 Circle, Dhaka-1212",
+    lat: 23.7809,
+    lng: 90.4163,
+    phone: "+880 9612-003344",
+    email: "agora.gulshan1@gmail.com",
+    coverUrl: IMG_SHOP_ESSENTIALS,
+    deliveryTimeMin: 28,
+    deliveryFee: 50,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.7",
+    reviewCount: 2560,
+    discountPct: 0,
+    openingHours: "8:30 AM\u201310:30 PM",
+    openingTime: "08:30",
+    closingTime: "22:30",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Daily Essentials",
+        name: "Teer Atta Whole Wheat Flour (2kg)",
+        nameBn: "\u09A4\u09C0\u09B0 \u0986\u099F\u09BE (\u09E8 \u0995\u09C7\u099C\u09BF)",
+        description: "Stone-milled soft whole wheat flour for rotis & parathas.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 145,
+        discountPrice: null,
+        variationsJson: [{ name: "2 kg Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Vegetables",
+        name: "Sweet Orange Carrots (1kg)",
+        nameBn: "\u09A4\u09BE\u099C\u09BE \u0997\u09BE\u099C\u09B0 (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Crunchy garden carrots ideal for salads and cooking.",
+        imageUrl: IMG_SHOP_VEG,
+        price: 95,
+        discountPrice: null,
+        variationsJson: [{ name: "1 kg Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      },
+      {
+        category: "Dairy, Chilled & Eggs",
+        name: "Diploma Full Cream Milk Powder (1kg)",
+        nameBn: "\u09A1\u09BF\u09AA\u09CD\u09B2\u09CB\u09AE\u09BE \u09AB\u09C1\u09B2 \u0995\u09CD\u09B0\u09BF\u09AE \u09AE\u09BF\u09B2\u09CD\u0995 \u09AA\u09BE\u0989\u09A1\u09BE\u09B0 (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Instant New Zealand full cream milk powder pouch.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 890,
+        basePrice: 890,
+        discountPrice: 825,
+        variationsJson: [{ name: "1 kg Pouch", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Personal Care",
+        name: "Dettol Original Soap Value Pack (3 x 75g)",
+        nameBn: "\u09A1\u09C7\u099F\u09B2 \u0985\u09B0\u09BF\u099C\u09BF\u09A8\u09BE\u09B2 \u09B8\u09BE\u09AC\u09BE\u09A8 (\u09E9 \u09AA\u09BF\u09B8 \u09AA\u09CD\u09AF\u09BE\u0995)",
+        description: "Everyday antibacterial bath soap 3-bar pack.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 185,
+        discountPrice: null,
+        variationsJson: [{ name: "3 Bars Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Beverages",
+        name: "Aquafina Drinking Water Case (24 x 500ml)",
+        nameBn: "\u0985\u09CD\u09AF\u09BE\u0995\u09C1\u09DF\u09BE\u09AB\u09BF\u09A8\u09BE \u09AA\u09BE\u09A8\u09BF \u0995\u09C7\u09B8 (\u09E8\u09EA x \u09EB\u09E6\u09E6 \u09AE\u09BF\u09B2\u09BF)",
+        description: "Sealed mineral water 24-bottle event pack.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 440,
+        basePrice: 440,
+        discountPrice: 405,
+        variationsJson: [{ name: "24 Bottles Case", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-shop-gulshan-kachabazar",
+    storeType: "shop",
+    name: "Gulshan DNCC Fresh Kacha Bazar",
+    nameBn: "\u0997\u09C1\u09B2\u09B6\u09BE\u09A8 \u09A1\u09BF\u098F\u09A8\u09B8\u09BF\u09B8\u09BF \u09AB\u09CD\u09B0\u09C7\u09B6 \u0995\u09BE\u0981\u099A\u09BE\u09AC\u09BE\u099C\u09BE\u09B0",
+    slug: "gulshan-dncc-kacha-bazar",
+    description: "Handpicked Gulshan-1 DNCC bazar fruits, fresh greens, Hilsa fish, and deshi spices delivered to your doorstep.",
+    cuisine: "Kacha Bazar",
+    area: "Gulshan",
+    address: "Shop 14, DNCC Raw Market Lane, Gulshan-1, Dhaka-1212",
+    lat: 23.7824,
+    lng: 90.4171,
+    phone: "+880 1720-334455",
+    email: "dncc.kachabazar.gulshan@gmail.com",
+    coverUrl: IMG_SHOP_MEAT_FISH,
+    deliveryTimeMin: 30,
+    deliveryFee: 50,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.7",
+    reviewCount: 1980,
+    discountPct: 10,
+    openingHours: "7:00 AM\u201310:00 PM",
+    openingTime: "07:00",
+    closingTime: "22:00",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Fish",
+        name: "Chandpur Padma Hilsa / Ilish (1kg Whole Dressed)",
+        nameBn: "\u099A\u09BE\u0981\u09A6\u09AA\u09C1\u09B0\u09C7\u09B0 \u09AA\u09A6\u09CD\u09AE\u09BE\u09B0 \u0987\u09B2\u09BF\u09B6 (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Fresh silver Chandpur Hilsa cleaned and sliced on request.",
+        imageUrl: IMG_SHOP_MEAT_FISH,
+        price: 1650,
+        basePrice: 1650,
+        discountPrice: 1490,
+        variationsJson: [
+          { name: "Whole Dressed (~1kg)", priceDelta: 0 },
+          { name: "Steak Cut (~1kg)", priceDelta: 50 }
+        ],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Vegetables",
+        name: "Fresh Bottle Gourd / Lau (1 Piece)",
+        nameBn: "\u09A4\u09BE\u099C\u09BE \u09B2\u09BE\u0989 (\u09E7 \u09AA\u09BF\u09B8)",
+        description: "Tender green garden bottle gourd.",
+        imageUrl: IMG_SHOP_VEG,
+        price: 70,
+        basePrice: 70,
+        discountPrice: 63,
+        variationsJson: [{ name: "1 Whole Lau", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Fruits",
+        name: "Rajshahi Sweet Mango / Amropali (2kg)",
+        nameBn: "\u09B0\u09BE\u099C\u09B6\u09BE\u09B9\u09C0\u09B0 \u0986\u09AE\u09CD\u09B0\u09AA\u09BE\u09B2\u09BF \u0986\u09AE (\u09E8 \u0995\u09C7\u099C\u09BF)",
+        description: "Naturally sweet ripe mangoes packed in ventilated crate.",
+        imageUrl: IMG_SHOP_FRUITS,
+        price: 380,
+        basePrice: 380,
+        discountPrice: 342,
+        variationsJson: [{ name: "2 kg Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Vegetables",
+        name: "Fresh Green Chili & Coriander Combo (250g)",
+        nameBn: "\u0995\u09BE\u0981\u099A\u09BE \u09AE\u09B0\u09BF\u099A \u0993 \u09A7\u09A8\u09C7\u09AA\u09BE\u09A4\u09BE \u0995\u09AE\u09CD\u09AC\u09CB (\u09E8\u09EB\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Fresh spicy deshi green chilies paired with fragrant cilantro.",
+        imageUrl: IMG_SHOP_VEG,
+        price: 65,
+        discountPrice: null,
+        variationsJson: [{ name: "250 g Combo", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-shop-tamanna-gulshan2",
+    storeType: "shop",
+    name: "Tamanna Pharmacy \u2013 Gulshan 2",
+    nameBn: "\u09A4\u09BE\u09AE\u09BE\u09A8\u09CD\u09A8\u09BE \u09AB\u09BE\u09B0\u09CD\u09AE\u09C7\u09B8\u09BF \u2013 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8 \u09E8",
+    slug: "tamanna-pharmacy-gulshan-2",
+    description: "Reputed Gulshan-2 pharmacy & skincare mart offering first-aid supplies, sanitizers, baby diapers, and daily wellness.",
+    cuisine: "Pharmacy",
+    area: "Gulshan",
+    address: "House 8, Road 45, Gulshan-2, Dhaka-1212",
+    lat: 23.7936,
+    lng: 90.4136,
+    phone: "+880 1755-667788",
+    email: "tamannapharma.gulshan@gmail.com",
+    coverUrl: IMG_SHOP_DAIRY_PHARMA,
+    deliveryTimeMin: 20,
+    deliveryFee: 45,
+    minOrder: 150,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 1520,
+    discountPct: 0,
+    openingHours: "8:00 AM\u201311:59 PM",
+    openingTime: "08:00",
+    closingTime: "23:59",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Pharmacy & Care",
+        name: "Savlon Liquid Antiseptic (500ml)",
+        nameBn: "\u09B8\u09CD\u09AF\u09BE\u09AD\u09B2\u09A8 \u0985\u09CD\u09AF\u09BE\u09A8\u09CD\u099F\u09BF\u09B8\u09C7\u09AA\u099F\u09BF\u0995 \u09B2\u09BF\u0995\u09C1\u0987\u09A1 (\u09EB\u09E6\u09E6 \u09AE\u09BF\u09B2\u09BF)",
+        description: "Gentle antiseptic liquid for wound care & home hygiene.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 265,
+        discountPrice: null,
+        variationsJson: [{ name: "500 ml Bottle", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Personal Care",
+        name: "Meril Milk & Beli Gentle Soap (3 x 100g)",
+        nameBn: "\u09AE\u09C7\u09B0\u09BF\u09B2 \u09AE\u09BF\u09B2\u09CD\u0995 \u0985\u09CD\u09AF\u09BE\u09A8\u09CD\u09A1 \u09AC\u09C7\u09B2\u09BF \u09B8\u09BE\u09AC\u09BE\u09A8 (\u09E9 \u09AA\u09BF\u09B8)",
+        description: "Moisturizing daily bathing soap bar trio.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 195,
+        basePrice: 195,
+        discountPrice: 175,
+        variationsJson: [{ name: "3 Bars Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Pharmacy & Care",
+        name: "Digital Fever Thermometer",
+        nameBn: "\u09A1\u09BF\u099C\u09BF\u099F\u09BE\u09B2 \u09A5\u09BE\u09B0\u09CD\u09AE\u09CB\u09AE\u09BF\u099F\u09BE\u09B0",
+        description: "Fast 10-second clinical thermometer with memory recall.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 240,
+        discountPrice: null,
+        variationsJson: [{ name: "Standard Unit", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      },
+      {
+        category: "Personal Care",
+        name: "Gentle Micellar Facial Cleanser (150ml)",
+        nameBn: "\u09AE\u09BE\u0987\u09B8\u09C7\u09B2\u09BE\u09B0 \u09AB\u09C7\u09B8\u09BF\u09DF\u09BE\u09B2 \u0995\u09CD\u09B2\u09BF\u09A8\u099C\u09BE\u09B0 (\u09E7\u09EB\u09E6 \u09AE\u09BF\u09B2\u09BF)",
+        description: "Dermatologist-tested daily hydrating face wash.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 420,
+        basePrice: 420,
+        discountPrice: 378,
+        variationsJson: [{ name: "150 ml Tube", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      }
+    ]
+  },
+  // ── BANANI (4) ────────────────────────────────────────────────────────
+  {
+    ownerUid: "owner-shop-unimart-banani",
+    storeType: "shop",
+    name: "Unimart Express \u2013 Banani",
+    nameBn: "\u0987\u0989\u09A8\u09BF\u09AE\u09BE\u09B0\u09CD\u099F \u098F\u0995\u09CD\u09B8\u09AA\u09CD\u09B0\u09C7\u09B8 \u2013 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    slug: "unimart-express-banani",
+    description: "Express grocery store on Banani Road 11 carrying fresh fruits, chilled dairy, artisanal bread, snacks, and beverages.",
+    cuisine: "Supermarket",
+    area: "Banani",
+    address: "Plot 54, Road 11, Block F, Banani, Dhaka-1213",
+    lat: 23.7927,
+    lng: 90.4067,
+    phone: "+880 9613-882255",
+    email: "unimart.banani@gmail.com",
+    coverUrl: IMG_SHOP_BANNER,
+    deliveryTimeMin: 20,
+    deliveryFee: 49,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.9",
+    reviewCount: 2910,
+    discountPct: 10,
+    openingHours: "8:30 AM\u201311:00 PM",
+    openingTime: "08:30",
+    closingTime: "23:00",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Daily Essentials",
+        name: "Pran Premium Ghee / Clarified Butter (400g)",
+        nameBn: "\u09AA\u09CD\u09B0\u09BE\u09A3 \u09AA\u09CD\u09B0\u09BF\u09AE\u09BF\u09DF\u09BE\u09AE \u0998\u09BF (\u09EA\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Pure aromatic cow ghee jar for polao, paratha & desserts.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 620,
+        basePrice: 620,
+        discountPrice: 558,
+        variationsJson: [{ name: "400 g Jar", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Fruits",
+        name: "Fresh Green Apple Imported (1kg)",
+        nameBn: "\u09A4\u09BE\u099C\u09BE \u09B8\u09AC\u09C1\u099C \u0986\u09AA\u09C7\u09B2 (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Crisp tart Granny Smith apples chilled fresh.",
+        imageUrl: IMG_SHOP_FRUITS,
+        price: 390,
+        basePrice: 390,
+        discountPrice: 350,
+        variationsJson: [{ name: "1 kg Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Beverages",
+        name: "Nescafe Classic Instant Coffee Jar (100g)",
+        nameBn: "\u09A8\u09C7\u09B8\u0995\u09CD\u09AF\u09BE\u09AB\u09C7 \u0995\u09CD\u09B2\u09BE\u09B8\u09BF\u0995 \u0995\u09AB\u09BF \u099C\u09BE\u09B0 (\u09E7\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Rich roasted instant coffee glass jar.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 495,
+        discountPrice: null,
+        variationsJson: [{ name: "100 g Jar", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Dairy, Chilled & Eggs",
+        name: "Aarong Salted Butter (200g)",
+        nameBn: "\u0986\u09DC\u0982 \u09AC\u09BE\u099F\u09BE\u09B0 (\u09E8\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Creamy dairy butter block for toast & baking.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 280,
+        discountPrice: null,
+        variationsJson: [{ name: "200 g Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-shop-shwapno-banani",
+    storeType: "shop",
+    name: "Shwapno \u2013 Banani Road 11",
+    nameBn: "\u09B8\u09CD\u09AC\u09AA\u09CD\u09A8 \u2013 \u09AC\u09A8\u09BE\u09A8\u09C0 \u09B0\u09CB\u09A1 \u09E7\u09E7",
+    slug: "shwapno-banani-road-11",
+    description: "Neighborhood Shwapno grocery outlet in Banani offering rice, lentils, fresh produce, puffs, and household care.",
+    cuisine: "Supermarket",
+    area: "Banani",
+    address: "House 48, Road 11, Block F, Banani, Dhaka-1213",
+    lat: 23.792,
+    lng: 90.4059,
+    phone: "+880 1647-001055",
+    email: "shwapno.banani@gmail.com",
+    coverUrl: IMG_SHOP_ESSENTIALS,
+    deliveryTimeMin: 25,
+    deliveryFee: 49,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.7",
+    reviewCount: 2430,
+    discountPct: 10,
+    openingHours: "8:00 AM\u201310:30 PM",
+    openingTime: "08:00",
+    closingTime: "22:30",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Daily Essentials",
+        name: "Ruchi Puffed Rice / Muri (400g)",
+        nameBn: "\u09B0\u09C1\u099A\u09BF \u09AE\u09C1\u09DC\u09BF (\u09EA\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Crisp hygienic puffed rice snack pouch.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 70,
+        basePrice: 70,
+        discountPrice: 63,
+        variationsJson: [{ name: "400 g Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Daily Essentials",
+        name: "Moshur Dal / Red Lentils (1kg)",
+        nameBn: "\u09A6\u09C7\u09B6\u09BF \u09AE\u09B8\u09C1\u09B0 \u09A1\u09BE\u09B2 (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Cleaned fine red lentils ready for quick cooking.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 165,
+        basePrice: 165,
+        discountPrice: 149,
+        variationsJson: [{ name: "1 kg Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Vegetables",
+        name: "Diamant Fresh Potatoes (2kg)",
+        nameBn: "\u09A4\u09BE\u099C\u09BE \u0997\u09CB\u09B2 \u0986\u09B2\u09C1 (\u09E8 \u0995\u09C7\u099C\u09BF)",
+        description: "Sorted medium table potatoes free from soil.",
+        imageUrl: IMG_SHOP_VEG,
+        price: 120,
+        discountPrice: null,
+        variationsJson: [{ name: "2 kg Bag", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      },
+      {
+        category: "Beverages",
+        name: "Coca-Cola PET Bottle (1000ml)",
+        nameBn: "\u0995\u09CB\u0995\u09BE-\u0995\u09CB\u09B2\u09BE \u09AA\u09C7\u099F \u09AC\u09CB\u09A4\u09B2 (\u09E7 \u09B2\u09BF\u099F\u09BE\u09B0)",
+        description: "Chilled sparkling soft drink 1L bottle.",
+        imageUrl: IMG_SHOP_ESSENTIALS,
+        price: 100,
+        basePrice: 100,
+        discountPrice: 90,
+        variationsJson: [{ name: "1 Litre Bottle", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-shop-banani-meat-fish",
+    storeType: "shop",
+    name: "Banani Fresh Meat & Fish House",
+    nameBn: "\u09AC\u09A8\u09BE\u09A8\u09C0 \u09AB\u09CD\u09B0\u09C7\u09B6 \u09AE\u09BF\u099F \u0985\u09CD\u09AF\u09BE\u09A8\u09CD\u09A1 \u09AB\u09BF\u09B6 \u09B9\u09BE\u0989\u09B8",
+    slug: "banani-fresh-meat-fish-house",
+    description: "Hygienically dressed halal beef, mutton khashi, broiler chicken, and fresh river fish cuts in Banani Block C.",
+    cuisine: "Meat & Fish",
+    area: "Banani",
+    address: "House 68, Road 17, Block C, Banani, Dhaka-1213",
+    lat: 23.7944,
+    lng: 90.4046,
+    phone: "+880 1733-445599",
+    email: "meatfish.banani@gmail.com",
+    coverUrl: IMG_SHOP_MEAT_FISH,
+    deliveryTimeMin: 30,
+    deliveryFee: 55,
+    minOrder: 300,
+    priceTier: "\u09F3\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 1790,
+    discountPct: 10,
+    openingHours: "7:30 AM\u201310:00 PM",
+    openingTime: "07:30",
+    closingTime: "22:00",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Meat",
+        name: "Original Khashi Mutton Curry Cut (1kg)",
+        nameBn: "\u09A6\u09C7\u09B6\u09BF \u0996\u09BE\u09B8\u09BF\u09B0 \u09AE\u09BE\u0982\u09B8 (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Fresh bone-in mutton curry cut, halal-certified and chilled.",
+        imageUrl: IMG_SHOP_MEAT_FISH,
+        price: 1250,
+        basePrice: 1250,
+        discountPrice: 1125,
+        variationsJson: [{ name: "1 kg Curry Cut", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Meat",
+        name: "Fresh Local Beef Bone-In Cut (1kg)",
+        nameBn: "\u09A4\u09BE\u099C\u09BE \u0997\u09B0\u09C1\u09B0 \u09AE\u09BE\u0982\u09B8 \u09B9\u09BE\u09DC\u09B8\u09B9 (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Everyday local beef cut trimmed and packed on ice.",
+        imageUrl: IMG_SHOP_MEAT_FISH,
+        price: 820,
+        basePrice: 820,
+        discountPrice: 760,
+        variationsJson: [{ name: "1 kg Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Fish",
+        name: "Fresh Tilapia Whole Cleaned (1kg)",
+        nameBn: "\u09A4\u09BE\u099C\u09BE \u09A4\u09C7\u09B2\u09BE\u09AA\u09BF\u09DF\u09BE \u09AE\u09BE\u099B \u0986\u09B8\u09CD\u09A4 (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Descaled and gutted whole fresh Tilapia ready to pan-fry.",
+        imageUrl: IMG_SHOP_MEAT_FISH,
+        price: 340,
+        basePrice: 340,
+        discountPrice: 306,
+        variationsJson: [{ name: "1 kg Dressed", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      },
+      {
+        category: "Fish",
+        name: "Koi Fish Cleaned & Gutted (1kg)",
+        nameBn: "\u09A6\u09C7\u09B6\u09BF \u0995\u09C8 \u09AE\u09BE\u099B \u09AA\u09B0\u09BF\u09B7\u09CD\u0995\u09BE\u09B0 \u0995\u09B0\u09BE (\u09E7 \u0995\u09C7\u099C\u09BF)",
+        description: "Cleaned Bangladeshi Koi fish packed hygienically.",
+        imageUrl: IMG_SHOP_MEAT_FISH,
+        price: 640,
+        basePrice: 640,
+        discountPrice: 576,
+        variationsJson: [{ name: "1 kg Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      }
+    ]
+  },
+  {
+    ownerUid: "owner-shop-bakers-dairy-banani",
+    storeType: "shop",
+    name: "Bakers & Dairy Mart \u2013 Banani",
+    nameBn: "\u09AC\u09C7\u0995\u09BE\u09B0\u09CD\u09B8 \u0985\u09CD\u09AF\u09BE\u09A8\u09CD\u09A1 \u09A1\u09C7\u0987\u09B0\u09BF \u09AE\u09BE\u09B0\u09CD\u099F \u2013 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    slug: "bakers-dairy-mart-banani",
+    description: "Daily artisan breads, croissants, farm eggs, fresh pasteurized milk, butter, and morning breakfast provisions on Kemal Ataturk Ave.",
+    cuisine: "Dairy & Bakery",
+    area: "Banani",
+    address: "Plot 39, Kemal Ataturk Avenue, Banani, Dhaka-1213",
+    lat: 23.7932,
+    lng: 90.4079,
+    phone: "+880 1822-990011",
+    email: "bakersdairy.banani@gmail.com",
+    coverUrl: IMG_SHOP_DAIRY_PHARMA,
+    deliveryTimeMin: 22,
+    deliveryFee: 45,
+    minOrder: 200,
+    priceTier: "\u09F3\u09F3",
+    rating: "4.8",
+    reviewCount: 1650,
+    discountPct: 0,
+    openingHours: "8:00 AM\u201311:00 PM",
+    openingTime: "08:00",
+    closingTime: "23:00",
+    orderingEnabled: true,
+    availabilityOverride: "auto",
+    menuVerifiedAt: `${FOODRON_MENU_VERIFIED_DATE}T00:00:00.000Z`,
+    menuItems: [
+      {
+        category: "Bakery & Breakfast",
+        name: "Artisanal Butter Croissants (4 pcs)",
+        nameBn: "\u09AC\u09BE\u099F\u09BE\u09B0 \u0995\u09CD\u09B0\u09B8\u09BE\u0981 \u09AC\u0995\u09CD\u09B8 (\u09EA \u09AA\u09BF\u09B8)",
+        description: "Flaky golden croissants baked every morning with pure dairy butter.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 360,
+        discountPrice: null,
+        variationsJson: [{ name: "4 Pieces Box", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Dairy, Chilled & Eggs",
+        name: "Aarong Pasteurized Liquid Milk (500ml)",
+        nameBn: "\u0986\u09DC\u0982 \u09AA\u09BE\u09B8\u09CD\u09A4\u09C1\u09B0\u09BF\u09A4 \u09A6\u09C1\u09A7 (\u09EB\u09E6\u09E6 \u09AE\u09BF\u09B2\u09BF)",
+        description: "Fresh chilled daily milk 500ml pouch.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 65,
+        basePrice: 65,
+        discountPrice: 59,
+        variationsJson: [{ name: "500 ml Pouch", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Bakery & Breakfast",
+        name: "Multigrain Sourdough Loaf (500g)",
+        nameBn: "\u09AE\u09BE\u09B2\u09CD\u099F\u09BF\u0997\u09CD\u09B0\u09C7\u0987\u09A8 \u09B8\u09BE\u0993\u09DF\u09BE\u09B0\u09A1\u09CB \u09AA\u09BE\u0989\u09B0\u09C1\u099F\u09BF (\u09EB\u09E6\u09E6 \u0997\u09CD\u09B0\u09BE\u09AE)",
+        description: "Crusty naturally fermented multigrain bread loaf.",
+        imageUrl: IMG_SHOP_DAIRY_PHARMA,
+        price: 290,
+        discountPrice: null,
+        variationsJson: [{ name: "500 g Loaf", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: true
+      },
+      {
+        category: "Fruits",
+        name: "Mixed Fresh Fruit Basket (2kg)",
+        nameBn: "\u09AE\u09BF\u0995\u09CD\u09B8\u09A1 \u09A4\u09BE\u099C\u09BE \u09AB\u09B2\u09C7\u09B0 \u099D\u09C1\u09DC\u09BF (\u09E8 \u0995\u09C7\u099C\u09BF)",
+        description: "Seasonal assortment of apples, bananas, oranges & grapes.",
+        imageUrl: IMG_SHOP_FRUITS,
+        price: 690,
+        basePrice: 690,
+        discountPrice: 620,
+        variationsJson: [{ name: "2 kg Family Pack", priceDelta: 0 }],
+        addonsJson: [],
+        isAvailable: true,
+        isPopular: false
+      }
+    ]
+  }
+];
+
+// src/db/seed.ts
+var seedPromise = null;
+var IMG_BANGLA2 = "/src/assets/images/food_bangla_platter_1794831377030.jpg";
+var LEGACY_NON_FOODRON_DEMO_SLUGS = [
+  "burger-xpress-banani",
+  "pizza-squad-dhanmondi",
+  "panda-dumplings-gulshan",
+  "holey-bakery-gulshan",
+  "star-kabab-banani",
+  "ghoroa-hotel-motijheel",
+  "cheez-banani",
+  "mezzan-haile-aaiun",
+  "north-end-gulshan",
+  "dhaka-spice-house-uttara",
+  "rakib-restaurant-qag6"
+];
 async function ensureDatabaseSeeded() {
   if (!seedPromise) {
     seedPromise = runSeedIfEmpty().catch((err) => {
@@ -1182,10 +3786,236 @@ async function ensureDatabaseSeeded() {
   }
   return seedPromise;
 }
+async function syncFoodronServiceAreasAndDirectory() {
+  await db.insert(serviceAreas).values(
+    FOODRON_SERVICE_AREAS.map((area) => ({
+      code: area.code,
+      name: area.name,
+      nameBn: area.nameBn,
+      isActive: true,
+      deliveryFee: area.defaultDeliveryFee,
+      minOrder: area.defaultMinOrder,
+      lat: area.lat,
+      lng: area.lng
+    }))
+  ).onConflictDoNothing({ target: serviceAreas.code });
+  const existingRestaurants = await db.select({
+    id: restaurants.id,
+    slug: restaurants.slug,
+    storeType: restaurants.storeType,
+    ownerUid: restaurants.ownerUid,
+    email: restaurants.email,
+    address: restaurants.address,
+    phone: restaurants.phone,
+    openingHours: restaurants.openingHours,
+    status: restaurants.status,
+    tradeLicense: restaurants.tradeLicense,
+    orderingEnabled: restaurants.orderingEnabled,
+    availabilityOverride: restaurants.availabilityOverride
+  }).from(restaurants);
+  const bySlug = new Map(existingRestaurants.map((r) => [r.slug, r]));
+  const hasActiveLegacyDemo = existingRestaurants.some(
+    (r) => LEGACY_NON_FOODRON_DEMO_SLUGS.includes(r.slug) && r.status === "approved"
+  );
+  if (hasActiveLegacyDemo) {
+    await db.update(restaurants).set({ status: "suspended", isSponsored: false, updatedAt: /* @__PURE__ */ new Date() }).where(inArray(restaurants.slug, LEGACY_NON_FOODRON_DEMO_SLUGS));
+  }
+  for (const seed of FOODRON_15_RESTAURANTS) {
+    const existing = bySlug.get(seed.slug);
+    let restaurantId;
+    if (!existing) {
+      const [inserted] = await db.insert(restaurants).values({
+        ownerUid: seed.ownerUid,
+        name: seed.name,
+        nameBn: seed.nameBn,
+        slug: seed.slug,
+        description: seed.description,
+        cuisine: seed.cuisine,
+        area: seed.area,
+        address: seed.address,
+        lat: seed.lat,
+        lng: seed.lng,
+        phone: seed.phone,
+        email: seed.email,
+        coverUrl: seed.coverUrl,
+        tradeLicense: "FOODRON-VERIFIED",
+        nidNumber: "",
+        payoutMethod: "bkash",
+        payoutAccount: "",
+        deliveryTimeMin: seed.deliveryTimeMin,
+        deliveryFee: seed.deliveryFee,
+        minOrder: seed.minOrder,
+        priceTier: seed.priceTier,
+        rating: seed.rating,
+        reviewCount: seed.reviewCount,
+        discountPct: seed.discountPct,
+        isSponsored: false,
+        isNew: false,
+        isOpen: true,
+        orderingEnabled: true,
+        availabilityOverride: "open_now",
+        openingTime: seed.openingTime,
+        closingTime: seed.closingTime,
+        menuVerifiedAt: new Date(seed.menuVerifiedAt),
+        status: "approved",
+        commissionRate: "15.00",
+        commissionType: "percentage",
+        fixedCommission: 0,
+        subscriptionPlan: "free",
+        deliveryMode: "restaurant",
+        openingHours: seed.openingHours
+      }).returning({ id: restaurants.id });
+      restaurantId = inserted.id;
+    } else {
+      restaurantId = existing.id;
+      const isLegacyRow = existing.status !== "approved" || !existing.ownerUid.startsWith("owner-") || existing.email === "banani@takeout.bd";
+      const needsOrderingMigration = existing.tradeLicense !== "FOODRON-VERIFIED" && !existing.orderingEnabled;
+      const needsAvailabilityMigration = existing.availabilityOverride === "auto";
+      const needsVerifiedSync = isLegacyRow || needsOrderingMigration || needsAvailabilityMigration || existing.address !== seed.address || existing.phone !== seed.phone || existing.openingHours !== seed.openingHours;
+      if (needsVerifiedSync) {
+        await db.update(restaurants).set({
+          ownerUid: isLegacyRow ? seed.ownerUid : existing.ownerUid,
+          name: seed.name,
+          nameBn: seed.nameBn,
+          description: seed.description,
+          cuisine: seed.cuisine,
+          area: seed.area,
+          address: seed.address,
+          lat: seed.lat,
+          lng: seed.lng,
+          phone: seed.phone,
+          email: isLegacyRow ? seed.email : existing.email,
+          tradeLicense: needsOrderingMigration ? "FOODRON-VERIFIED" : existing.tradeLicense,
+          deliveryFee: seed.deliveryFee,
+          minOrder: seed.minOrder,
+          isSponsored: false,
+          isOpen: true,
+          orderingEnabled: needsOrderingMigration ? true : existing.orderingEnabled,
+          availabilityOverride: isLegacyRow || needsAvailabilityMigration ? "open_now" : existing.availabilityOverride,
+          openingHours: seed.openingHours,
+          openingTime: seed.openingTime,
+          closingTime: seed.closingTime,
+          menuVerifiedAt: new Date(seed.menuVerifiedAt),
+          deliveryMode: "restaurant",
+          status: "approved",
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(eq(restaurants.id, existing.id));
+      }
+    }
+    const existingItems = await db.select({ total: count() }).from(foodItems).where(eq(foodItems.restaurantId, restaurantId));
+    if (Number(existingItems[0]?.total ?? 0) === 0 && seed.menuItems.length > 0) {
+      await db.insert(foodItems).values(
+        seed.menuItems.map((item) => ({
+          restaurantId,
+          category: item.category,
+          name: item.name,
+          nameBn: item.nameBn,
+          description: item.description,
+          imageUrl: item.imageUrl,
+          price: item.price,
+          discountPrice: item.discountPrice ?? null,
+          variationsJson: item.variationsJson,
+          addonsJson: item.addonsJson,
+          inStock: true,
+          isAvailable: item.isAvailable,
+          isVisibleOnStorefront: true,
+          isPopular: item.isPopular,
+          menuVerifiedAt: new Date(seed.menuVerifiedAt)
+        }))
+      );
+    }
+  }
+  for (const shop of FOODRON_12_SHOPS) {
+    const existing = bySlug.get(shop.slug);
+    let shopId;
+    if (!existing) {
+      const [inserted] = await db.insert(restaurants).values({
+        ownerUid: shop.ownerUid,
+        name: shop.name,
+        nameBn: shop.nameBn,
+        slug: shop.slug,
+        storeType: "shop",
+        description: shop.description,
+        cuisine: shop.cuisine,
+        area: shop.area,
+        address: shop.address,
+        lat: shop.lat,
+        lng: shop.lng,
+        phone: shop.phone,
+        email: shop.email,
+        coverUrl: shop.coverUrl,
+        tradeLicense: "PUBLIC-SHOP",
+        nidNumber: "",
+        payoutMethod: "bkash",
+        payoutAccount: "",
+        deliveryTimeMin: shop.deliveryTimeMin,
+        deliveryFee: shop.deliveryFee,
+        minOrder: shop.minOrder,
+        priceTier: shop.priceTier,
+        rating: shop.rating,
+        reviewCount: shop.reviewCount,
+        discountPct: shop.discountPct,
+        isSponsored: false,
+        isNew: false,
+        isOpen: true,
+        orderingEnabled: shop.orderingEnabled,
+        availabilityOverride: "open_now",
+        openingTime: shop.openingTime,
+        closingTime: shop.closingTime,
+        menuVerifiedAt: new Date(shop.menuVerifiedAt),
+        status: "approved",
+        commissionRate: "10.00",
+        commissionType: "percentage",
+        fixedCommission: 0,
+        subscriptionPlan: "free",
+        deliveryMode: "platform",
+        openingHours: shop.openingHours
+      }).returning({ id: restaurants.id });
+      shopId = inserted.id;
+    } else {
+      shopId = existing.id;
+      const needsShopOpenMigration = existing.storeType !== "shop" || existing.status !== "approved" || !existing.orderingEnabled || existing.availabilityOverride === "auto";
+      if (needsShopOpenMigration) {
+        await db.update(restaurants).set({
+          storeType: "shop",
+          status: "approved",
+          orderingEnabled: true,
+          availabilityOverride: existing.availabilityOverride === "auto" ? "open_now" : existing.availabilityOverride,
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(eq(restaurants.id, existing.id));
+      }
+    }
+    const existingShopItems = await db.select({ total: count() }).from(foodItems).where(eq(foodItems.restaurantId, shopId));
+    if (Number(existingShopItems[0]?.total ?? 0) === 0 && shop.menuItems.length > 0) {
+      await db.insert(foodItems).values(
+        shop.menuItems.map((item) => ({
+          restaurantId: shopId,
+          category: item.category,
+          name: item.name,
+          nameBn: item.nameBn,
+          description: item.description,
+          imageUrl: item.imageUrl,
+          price: item.price,
+          basePrice: item.basePrice ?? item.price,
+          discountPrice: item.discountPrice ?? null,
+          variationsJson: item.variationsJson,
+          addonsJson: item.addonsJson,
+          inStock: true,
+          isAvailable: item.isAvailable,
+          isVisibleOnStorefront: true,
+          isPopular: item.isPopular,
+          menuVerifiedAt: new Date(shop.menuVerifiedAt)
+        }))
+      );
+    }
+  }
+}
 async function runSeedIfEmpty() {
   try {
+    await withDbRetry(() => ensureSchemaTables());
     const existing2 = await withDbRetry(() => db.select({ total: count() }).from(restaurants));
     if (Number(existing2[0]?.total ?? 0) > 0) {
+      await withDbRetry(() => syncFoodronServiceAreasAndDirectory());
       return;
     }
   } catch (err) {
@@ -1196,14 +4026,15 @@ async function runSeedIfEmpty() {
   }
   const existing = await db.select({ total: count() }).from(restaurants);
   if (Number(existing[0]?.total ?? 0) > 0) {
+    await syncFoodronServiceAreasAndDirectory();
     return;
   }
   await db.insert(platformSettings).values({
-    platformName: "Foodron BD",
+    platformName: "FOODRON",
     defaultCommissionPct: "15.00",
-    defaultDeliveryFee: 49,
+    defaultDeliveryFee: 60,
     serviceFee: 10,
-    minOrderDefault: 150,
+    minOrderDefault: 250,
     pathaoEnabled: true,
     pathaoSandbox: true,
     bkashEnabled: true,
@@ -1236,7 +4067,7 @@ async function runSeedIfEmpty() {
     {
       uid: "demo-admin-uid",
       email: "admin@foodora.bd",
-      fullName: "Foodron BD Platform Admin",
+      fullName: "FOODRON Platform Admin",
       phone: "+8801711000000",
       role: "super_admin"
     }
@@ -1244,8 +4075,8 @@ async function runSeedIfEmpty() {
   await db.insert(customerAddresses).values([
     {
       userUid: "demo-customer-uid",
-      label: "Home \u2014 Gulshan 2",
-      area: "Gulshan 2",
+      label: "Home \u2014 Gulshan",
+      area: "Gulshan",
       addressLine: "House 24, Road 71, Gulshan 2, Dhaka 1212",
       lat: 23.7949,
       lng: 90.4144,
@@ -1286,845 +4117,91 @@ async function runSeedIfEmpty() {
       email: "mehedi.rider@foodora.bd",
       vehicleType: "Bicycle",
       nidNumber: "1997261445512",
-      zone: "Dhanmondi / Mohammadpur",
+      zone: "Bashundhara R/A",
       isAvailable: true,
       status: "approved",
-      currentLat: 23.7461,
-      currentLng: 90.3742,
+      currentLat: 23.8151,
+      currentLng: 90.4255,
       totalDeliveries: 92,
       totalEarnings: 11200
     }
   ]).onConflictDoNothing();
-  const restaurantSeed = [
-    {
-      ownerUid: "demo-vendor-uid",
-      name: "Sultan's Dine \u2014 Gulshan",
-      nameBn: "\u09B8\u09C1\u09B2\u09A4\u09BE\u09A8\u09B8 \u09A1\u09BE\u0987\u09A8 \u2014 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8",
-      slug: "sultans-dine-gulshan",
-      description: "Authentic Old Dhaka style Mutton Kacchi Biriyani slow-cooked in copper handis with saffron and aromatic spices.",
-      cuisine: "Biriyani",
-      area: "Gulshan 2",
-      address: "Plot 14, Road 103, Gulshan 2, Dhaka",
-      lat: 23.7962,
-      lng: 90.4158,
-      phone: "+8801712345601",
-      email: "gulshan@sultansdine.bd",
-      coverUrl: IMG_BIRIYANI,
-      tradeLicense: "TRAD/DSCC/004812",
-      nidNumber: "1988269012345",
-      payoutMethod: "bkash",
-      payoutAccount: "01712345601",
-      deliveryTimeMin: 15,
-      deliveryFee: 49,
-      minOrder: 250,
-      priceTier: "\u09F3\u09F3\u09F3",
-      rating: "4.9",
-      reviewCount: 3500,
-      discountPct: 0,
-      isSponsored: true,
-      isNew: false,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "premium",
-      deliveryMode: "platform",
-      openingHours: "11:30 AM - 11:00 PM"
-    },
-    {
-      ownerUid: "owner-kacchibhai",
-      name: "Kacchi Bhai \u2014 Banani",
-      nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u09AD\u09BE\u0987 \u2014 \u09AC\u09A8\u09BE\u09A8\u09C0",
-      slug: "kacchi-bhai-banani",
-      description: "Traditional Basmati Kacchi, Polao, Borhani and Jali Kabab crafted fresh every batch.",
-      cuisine: "Biriyani",
-      area: "Banani",
-      address: "Road 11, Block F, Banani, Dhaka",
-      lat: 23.7931,
-      lng: 90.4052,
-      phone: "+8801712345602",
-      email: "banani@kacchibhai.bd",
-      coverUrl: IMG_HERO,
-      tradeLicense: "TRAD/DNCC/009123",
-      nidNumber: "1989112233445",
-      payoutMethod: "bkash",
-      payoutAccount: "01712345602",
-      deliveryTimeMin: 15,
-      deliveryFee: 45,
-      minOrder: 200,
-      priceTier: "\u09F3\u09F3\u09F3",
-      rating: "4.8",
-      reviewCount: 4200,
-      discountPct: 10,
-      isSponsored: true,
-      isNew: false,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "premium",
-      deliveryMode: "platform",
-      openingHours: "12:00 PM - 11:30 PM"
-    },
-    {
-      ownerUid: "owner-burgerxpress",
-      name: "Burger Xpress \u2014 Banani",
-      nameBn: "\u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0 \u098F\u0995\u09CD\u09B8\u09AA\u09CD\u09B0\u09C7\u09B8 \u2014 \u09AC\u09A8\u09BE\u09A8\u09C0",
-      slug: "burger-xpress-banani",
-      description: "Double smashed dry-aged beef burgers, crispy peri-peri fries, and house-smoked sauces.",
-      cuisine: "Burger",
-      area: "Banani",
-      address: "House 58, Road 11, Banani, Dhaka",
-      lat: 23.7924,
-      lng: 90.4079,
-      phone: "+8801712345603",
-      email: "hello@burgerxpress.bd",
-      coverUrl: IMG_BURGER,
-      tradeLicense: "TRAD/DNCC/014510",
-      payoutMethod: "nagad",
-      payoutAccount: "01712345603",
-      deliveryTimeMin: 12,
-      deliveryFee: 49,
-      minOrder: 180,
-      priceTier: "\u09F3\u09F3",
-      rating: "4.9",
-      reviewCount: 3e3,
-      discountPct: 15,
-      isSponsored: false,
-      isNew: false,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "basic",
-      deliveryMode: "platform",
-      openingHours: "11:00 AM - 12:30 AM"
-    },
-    {
-      ownerUid: "owner-pizzasquad",
-      name: "Pizza Squad \u2014 Dhanmondi",
-      nameBn: "\u09AA\u09BF\u09CE\u099C\u09BE \u09B8\u09CD\u0995\u09CB\u09DF\u09BE\u09A1 \u2014 \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF",
-      slug: "pizza-squad-dhanmondi",
-      description: "Neapolitan sourdough pizzas baked at 450\xB0C with fresh mozzarella and basil.",
-      cuisine: "Pizza",
-      area: "Dhanmondi",
-      address: "Satmasjid Road, Dhanmondi 27, Dhaka",
-      lat: 23.7518,
-      lng: 90.3712,
-      phone: "+8801712345604",
-      email: "orders@pizzasquad.bd",
-      coverUrl: IMG_PIZZA,
-      tradeLicense: "TRAD/DSCC/023111",
-      payoutMethod: "bkash",
-      payoutAccount: "01712345604",
-      deliveryTimeMin: 25,
-      deliveryFee: 59,
-      minOrder: 300,
-      priceTier: "\u09F3\u09F3\u09F3",
-      rating: "4.8",
-      reviewCount: 1200,
-      discountPct: 15,
-      isSponsored: false,
-      isNew: true,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "basic",
-      deliveryMode: "third_party",
-      openingHours: "12:00 PM - 11:30 PM"
-    },
-    {
-      ownerUid: "owner-pandadumplings",
-      name: "Panda Dumplings \u2014 Gulshan 2",
-      nameBn: "\u09AA\u09BE\u09A8\u09CD\u09A1\u09BE \u09A1\u09BE\u09AE\u09CD\u09AA\u09B2\u09BF\u0982\u09B8 \u2014 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8 \u09E8",
-      slug: "panda-dumplings-gulshan",
-      description: "Hand-folded steamed momos, Sichuan chili wontons, and wok-tossed chowmein.",
-      cuisine: "Chinese",
-      area: "Gulshan 2",
-      address: "Road 55, Gulshan 2, Dhaka",
-      lat: 23.7975,
-      lng: 90.4139,
-      phone: "+8801712345605",
-      email: "kitchen@pandadumplings.bd",
-      coverUrl: IMG_ASIAN,
-      tradeLicense: "TRAD/DNCC/031900",
-      payoutMethod: "bkash",
-      payoutAccount: "01712345605",
-      deliveryTimeMin: 15,
-      deliveryFee: 52,
-      minOrder: 200,
-      priceTier: "\u09F3\u09F3\u09F3",
-      rating: "4.9",
-      reviewCount: 4e3,
-      discountPct: 0,
-      isSponsored: true,
-      isNew: false,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "premium",
-      deliveryMode: "platform",
-      openingHours: "12:00 PM - 11:00 PM"
-    },
-    {
-      ownerUid: "owner-holeybakery",
-      name: "Holey Bakery \u2014 Gulshan",
-      nameBn: "\u09B9\u09CB\u09B2\u09BF \u09AC\u09C7\u0995\u09BE\u09B0\u09BF \u2014 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8",
-      slug: "holey-bakery-gulshan",
-      description: "Artisanal croissants, dark chocolate fudge cakes, and specialty cold brew coffee.",
-      cuisine: "Bakery",
-      area: "Gulshan 1",
-      address: "Road 79, Gulshan 1, Dhaka",
-      lat: 23.7811,
-      lng: 90.4167,
-      phone: "+8801712345606",
-      email: "bakery@holey.bd",
-      coverUrl: IMG_DESSERT,
-      tradeLicense: "TRAD/DNCC/045102",
-      payoutMethod: "bank",
-      payoutAccount: "City Bank AC-11029384",
-      deliveryTimeMin: 10,
-      deliveryFee: 45,
-      minOrder: 200,
-      priceTier: "\u09F3\u09F3\u09F3",
-      rating: "5.0",
-      reviewCount: 1e4,
-      discountPct: 15,
-      isSponsored: false,
-      isNew: false,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "12.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "enterprise",
-      deliveryMode: "platform",
-      openingHours: "08:00 AM - 10:30 PM"
-    },
-    {
-      ownerUid: "owner-starkabab",
-      name: "Star Kabab & Restaurant \u2014 Banani",
-      nameBn: "\u09B8\u09CD\u099F\u09BE\u09B0 \u0995\u09BE\u09AC\u09BE\u09AC \u2014 \u09AC\u09A8\u09BE\u09A8\u09C0",
-      slug: "star-kabab-banani",
-      description: "Iconic Dhaka charcoal chicken tikka, mutton seekh kabab, butter naan, and kacchi.",
-      cuisine: "Kabab",
-      area: "Banani",
-      address: "House 12, Road 17, Banani, Dhaka",
-      lat: 23.7945,
-      lng: 90.4029,
-      phone: "+8801712345607",
-      email: "star@starkabab.bd",
-      coverUrl: IMG_KABAB,
-      tradeLicense: "TRAD/DNCC/001122",
-      payoutMethod: "bkash",
-      payoutAccount: "01712345607",
-      deliveryTimeMin: 10,
-      deliveryFee: 52,
-      minOrder: 150,
-      priceTier: "\u09F3\u09F3",
-      rating: "4.8",
-      reviewCount: 15e3,
-      discountPct: 0,
-      isSponsored: false,
-      isNew: false,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "premium",
-      deliveryMode: "restaurant",
-      openingHours: "07:00 AM - 11:45 PM"
-    },
-    {
-      ownerUid: "owner-ghoroa",
-      name: "Ghoroa Hotel & Restaurant",
-      nameBn: "\u0998\u09B0\u09CB\u09DF\u09BE \u09B9\u09CB\u099F\u09C7\u09B2 \u098F\u09A8\u09CD\u09A1 \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F",
-      slug: "ghoroa-hotel-motijheel",
-      description: "Traditional Bangladeshi shorshe ilish, bhuna khichuri, and 12-item homestyle bhorta platter.",
-      cuisine: "Bangladeshi",
-      area: "Motijheel",
-      address: "32 Toyenbee Circular Road, Motijheel, Dhaka",
-      lat: 23.7272,
-      lng: 90.4198,
-      phone: "+8801712345608",
-      email: "orders@ghoroa.bd",
-      coverUrl: IMG_BANGLA,
-      tradeLicense: "TRAD/DSCC/000988",
-      payoutMethod: "bkash",
-      payoutAccount: "01712345608",
-      deliveryTimeMin: 18,
-      deliveryFee: 59,
-      minOrder: 160,
-      priceTier: "\u09F3\u09F3",
-      rating: "4.8",
-      reviewCount: 2e4,
-      discountPct: 12,
-      isSponsored: false,
-      isNew: false,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "basic",
-      deliveryMode: "third_party",
-      openingHours: "08:00 AM - 11:00 PM"
-    },
-    {
-      ownerUid: "owner-takeout",
-      name: "Takeout \u2014 Banani",
-      nameBn: "\u099F\u09C7\u0995\u0986\u0989\u099F \u2014 \u09AC\u09A8\u09BE\u09A8\u09C0",
-      slug: "takeout-banani",
-      description: "Dhaka\u2019s beloved gourmet beef & crispy chicken burgers with loaded cheese fries.",
-      cuisine: "Burger",
-      area: "Banani",
-      address: "Road 12, Block E, Banani, Dhaka",
-      lat: 23.7918,
-      lng: 90.4041,
-      phone: "+8801712345609",
-      email: "banani@takeout.bd",
-      coverUrl: IMG_BURGER,
-      tradeLicense: "TRAD/DNCC/007721",
-      payoutMethod: "bkash",
-      payoutAccount: "01712345609",
-      deliveryTimeMin: 12,
-      deliveryFee: 52,
-      minOrder: 200,
-      priceTier: "\u09F3\u09F3\u09F3",
-      rating: "4.9",
-      reviewCount: 2e4,
-      discountPct: 10,
-      isSponsored: false,
-      isNew: false,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "premium",
-      deliveryMode: "platform",
-      openingHours: "12:00 PM - 11:59 PM"
-    },
-    {
-      ownerUid: "owner-cheez",
-      name: "Cheez \u2014 Banani",
-      nameBn: "\u099A\u09BF\u099C \u2014 \u09AC\u09A8\u09BE\u09A8\u09C0",
-      slug: "cheez-banani",
-      description: "Hand-stretched cheesy pizzas, garlic knots, and creamy Alfredo pasta bowls.",
-      cuisine: "Pizza",
-      area: "Banani",
-      address: "Road 11, Banani, Dhaka",
-      lat: 23.7929,
-      lng: 90.4081,
-      phone: "+8801712345610",
-      email: "cheez@cheez.bd",
-      coverUrl: IMG_PIZZA,
-      tradeLicense: "TRAD/DNCC/051120",
-      payoutMethod: "nagad",
-      payoutAccount: "01712345610",
-      deliveryTimeMin: 15,
-      deliveryFee: 52,
-      minOrder: 250,
-      priceTier: "\u09F3\u09F3\u09F3",
-      rating: "4.9",
-      reviewCount: 1e4,
-      discountPct: 15,
-      isSponsored: false,
-      isNew: false,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "basic",
-      deliveryMode: "platform",
-      openingHours: "12:00 PM - 11:30 PM"
-    },
-    {
-      ownerUid: "owner-mezzan",
-      name: "Mezzan Haile Aaiun",
-      nameBn: "\u09AE\u09C7\u099C\u09CD\u099C\u09BE\u09A8 \u09B9\u09BE\u0987\u09B2\u09C7 \u0986\u0987\u09DF\u09C1\u09A8 \u2014 \u09AC\u09A8\u09BE\u09A8\u09C0",
-      slug: "mezzan-haile-aaiun",
-      description: "Authentic Chattogram Mejbani beef curry, kala bhuna, and chana dal.",
-      cuisine: "Bangladeshi",
-      area: "Banani",
-      address: "House 42, Road 27, Banani, Dhaka",
-      lat: 23.7952,
-      lng: 90.4021,
-      phone: "+8801712345611",
-      email: "mezzan@mezzan.bd",
-      coverUrl: IMG_BANGLA,
-      tradeLicense: "TRAD/DNCC/061233",
-      payoutMethod: "bkash",
-      payoutAccount: "01712345611",
-      deliveryTimeMin: 15,
-      deliveryFee: 52,
-      minOrder: 220,
-      priceTier: "\u09F3\u09F3",
-      rating: "4.6",
-      reviewCount: 2e3,
-      discountPct: 10,
-      isSponsored: false,
-      isNew: true,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "free",
-      deliveryMode: "platform",
-      openingHours: "11:30 AM - 11:00 PM"
-    },
-    {
-      ownerUid: "owner-northend",
-      name: "NORTH END Coffee Roasters",
-      nameBn: "\u09A8\u09B0\u09CD\u09A5 \u098F\u09A8\u09CD\u09A1 \u0995\u09AB\u09BF \u09B0\u09CB\u09B8\u09CD\u099F\u09BE\u09B0\u09CD\u09B8",
-      slug: "north-end-gulshan",
-      description: "Single-origin Chittagong Hill Tracts espresso, iced lattes, and freshly baked pastries.",
-      cuisine: "Drinks",
-      area: "Gulshan 2",
-      address: "Road 41, Gulshan 2, Dhaka",
-      lat: 23.7932,
-      lng: 90.4152,
-      phone: "+8801712345612",
-      email: "roastery@northend.bd",
-      coverUrl: IMG_DESSERT,
-      tradeLicense: "TRAD/DNCC/019932",
-      payoutMethod: "bank",
-      payoutAccount: "BRAC Bank AC-9981234",
-      deliveryTimeMin: 15,
-      deliveryFee: 45,
-      minOrder: 150,
-      priceTier: "\u09F3\u09F3\u09F3",
-      rating: "5.0",
-      reviewCount: 3e3,
-      discountPct: 0,
-      isSponsored: false,
-      isNew: false,
-      isOpen: true,
-      status: "approved",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "premium",
-      deliveryMode: "platform",
-      openingHours: "07:30 AM - 11:00 PM"
-    },
-    {
-      ownerUid: "owner-pending-uttara",
-      name: "Dhaka Spice House \u2014 Uttara",
-      nameBn: "\u09A2\u09BE\u0995\u09BE \u09B8\u09CD\u09AA\u09BE\u0987\u09B8 \u09B9\u09BE\u0989\u09B8 \u2014 \u0989\u09A4\u09CD\u09A4\u09B0\u09BE",
-      slug: "dhaka-spice-house-uttara",
-      description: "New family kitchen in Sector 7 Uttara offering tehari, grilled chicken, and kababs.",
-      cuisine: "Bangladeshi",
-      area: "Uttara",
-      address: "House 19, Road 12, Sector 7, Uttara, Dhaka",
-      lat: 23.8682,
-      lng: 90.3991,
-      phone: "+8801712345699",
-      email: "apply@dhakaspice.bd",
-      coverUrl: IMG_KABAB,
-      tradeLicense: "TRAD/DNCC/099881",
-      nidNumber: "1991269988776",
-      payoutMethod: "bkash",
-      payoutAccount: "01712345699",
-      deliveryTimeMin: 25,
-      deliveryFee: 55,
-      minOrder: 180,
-      priceTier: "\u09F3\u09F3",
-      rating: "4.7",
-      reviewCount: 12,
-      discountPct: 15,
-      isSponsored: false,
-      isNew: true,
-      isOpen: true,
-      status: "pending",
-      commissionRate: "15.00",
-      commissionType: "percentage",
-      fixedCommission: 0,
-      subscriptionPlan: "free",
-      deliveryMode: "platform",
-      openingHours: "11:00 AM - 11:00 PM"
-    }
-  ];
-  const insertedRestaurants = await db.insert(restaurants).values(restaurantSeed).returning();
-  const menuBlueprints = {
-    Biriyani: [
-      {
-        category: "Signature Kacchi",
-        name: "Bashmati Mutton Kacchi",
-        nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09BF \u09AE\u09BE\u099F\u09A8 \u0995\u09BE\u099A\u09CD\u099A\u09BF",
-        description: "Tender marinated mutton slow-cooked with aged basmati rice, saffron, potato, and aromatic ghee.",
-        imageUrl: IMG_BIRIYANI,
-        price: 499,
-        discountPrice: 449,
-        variationsJson: [
-          { name: "Half (1 Person)", priceDelta: 0 },
-          { name: "Full (1-2 Persons)", priceDelta: 220 },
-          { name: "Family Handi (4 Persons)", priceDelta: 950 }
-        ],
-        addonsJson: [
-          { name: "Chilled Borhani (250ml)", price: 65 },
-          { name: "Beef Jali Kabab", price: 85 },
-          { name: "Shahi Firni", price: 90 }
-        ],
-        isPopular: true
-      },
-      {
-        category: "Polao & Tehari",
-        name: "Shahi Morog Polao",
-        nameBn: "\u09B6\u09BE\u09B9\u09C0 \u09AE\u09CB\u09B0\u0997 \u09AA\u09CB\u09B2\u09BE\u0993",
-        description: "Fragrant chinigura rice paired with rich roasted chicken leg and egg.",
-        imageUrl: IMG_HERO,
-        price: 360,
-        variationsJson: [
-          { name: "Regular", priceDelta: 0 },
-          { name: "Special with Egg & Kabab", priceDelta: 110 }
-        ],
-        addonsJson: [
-          { name: "Chilled Borhani (250ml)", price: 65 },
-          { name: "Extra Chicken Roast", price: 160 }
-        ],
-        isPopular: true
-      },
-      {
-        category: "Kabab & Sides",
-        name: "Beef Reshmi & Seekh Combo",
-        nameBn: "\u09AC\u09BF\u09AB \u09B0\u09C7\u09B6\u09AE\u09BF \u0993 \u09B6\u09BF\u0995 \u0995\u09BE\u09AC\u09BE\u09AC",
-        description: "Charcoal-grilled skewers served with butter garlic naan and mint chutney.",
-        imageUrl: IMG_KABAB,
-        price: 340,
-        variationsJson: [{ name: "2 Skewers + 1 Naan", priceDelta: 0 }],
-        addonsJson: [{ name: "Extra Butter Naan", price: 60 }],
-        isPopular: false
-      },
-      {
-        category: "Drinks & Dessert",
-        name: "Traditional Mint Borhani",
-        nameBn: "\u0990\u09A4\u09BF\u09B9\u09CD\u09AF\u09AC\u09BE\u09B9\u09C0 \u09AA\u09C1\u09A6\u09BF\u09A8\u09BE \u09AC\u09CB\u09B0\u09B9\u09BE\u09A8\u09BF",
-        description: "Spiced yogurt digestive drink blended with green chili, coriander, and rock salt.",
-        imageUrl: IMG_DESSERT,
-        price: 80,
-        variationsJson: [
-          { name: "250ml Glass", priceDelta: 0 },
-          { name: "1 Litre Bottle", priceDelta: 200 }
-        ],
-        addonsJson: [],
-        isPopular: false
-      }
-    ],
-    Burger: [
-      {
-        category: "Smashed Burgers",
-        name: "Double Cheddar Smash Burger",
-        nameBn: "\u09A1\u09BE\u09AC\u09B2 \u099A\u09C7\u09A1\u09BE\u09B0 \u09B8\u09CD\u09AE\u09CD\u09AF\u09BE\u09B6 \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
-        description: "Two crispy-edged beef patties, double aged cheddar, caramelized onions, house burger sauce.",
-        imageUrl: IMG_BURGER,
-        price: 420,
-        discountPrice: 369,
-        variationsJson: [
-          { name: "Single Patty", priceDelta: -80 },
-          { name: "Double Patty", priceDelta: 0 },
-          { name: "Triple Monster", priceDelta: 140 }
-        ],
-        addonsJson: [
-          { name: "Peri-Peri Fries", price: 120 },
-          { name: "Extra Cheddar Slice", price: 50 },
-          { name: "Iced Lemon Tea", price: 90 }
-        ],
-        isPopular: true
-      },
-      {
-        category: "Chicken Specials",
-        name: "Nashville Crispy Chicken Burger",
-        nameBn: "\u09A8\u09CD\u09AF\u09BE\u09B6\u09AD\u09BF\u09B2 \u0995\u09CD\u09B0\u09BF\u09B8\u09CD\u09AA\u09BF \u099A\u09BF\u0995\u09C7\u09A8 \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
-        description: "Crispy buttermilk fried chicken thigh tossed in spicy glaze with slaw.",
-        imageUrl: IMG_BURGER,
-        price: 340,
-        variationsJson: [
-          { name: "Mild", priceDelta: 0 },
-          { name: "Naga Blaze", priceDelta: 20 }
-        ],
-        addonsJson: [{ name: "Cheesy Loaded Fries", price: 165 }],
-        isPopular: true
-      },
-      {
-        category: "Sides",
-        name: "Smoked Garlic Chicken Wings (6 pcs)",
-        nameBn: "\u09B8\u09CD\u09AE\u09CB\u0995\u09A1 \u0997\u09BE\u09B0\u09CD\u09B2\u09BF\u0995 \u099A\u09BF\u0995\u09C7\u09A8 \u0989\u0987\u0982\u09B8",
-        description: "Glazed crispy wings served with ranch dip.",
-        imageUrl: IMG_KABAB,
-        price: 290,
-        variationsJson: [{ name: "6 Pieces", priceDelta: 0 }, { name: "12 Pieces", priceDelta: 250 }],
-        addonsJson: [{ name: "Extra Ranch Dip", price: 40 }],
-        isPopular: false
-      }
-    ],
-    Pizza: [
-      {
-        category: "Artisan Wood-Fired",
-        name: "Pepperoni & Fresh Basil Pizza",
-        nameBn: "\u09AA\u09C7\u09AA\u09BE\u09B0\u09A8\u09BF \u0993 \u09AB\u09CD\u09B0\u09C7\u09B6 \u09AC\u09C7\u09B8\u09BF\u09B2 \u09AA\u09BF\u09CE\u099C\u09BE",
-        description: "San Marzano tomato base, halal beef pepperoni, buffalo mozzarella, and olive oil.",
-        imageUrl: IMG_PIZZA,
-        price: 790,
-        discountPrice: 680,
-        variationsJson: [
-          { name: "9-inch Personal", priceDelta: 0 },
-          { name: "12-inch Medium", priceDelta: 320 },
-          { name: "16-inch Party", priceDelta: 650 }
-        ],
-        addonsJson: [
-          { name: "Stuffed Cheese Crust", price: 140 },
-          { name: "Garlic Dip", price: 45 }
-        ],
-        isPopular: true
-      },
-      {
-        category: "Artisan Wood-Fired",
-        name: "Dhaka Naga Beef Overload",
-        nameBn: "\u09A2\u09BE\u0995\u09BE \u09A8\u09BE\u0997\u09BE \u09AC\u09BF\u09AB \u0993\u09AD\u09BE\u09B0\u09B2\u09CB\u09A1",
-        description: "Spiced minced beef, roasted bell peppers, red onion, and green naga chili.",
-        imageUrl: IMG_PIZZA,
-        price: 850,
-        variationsJson: [
-          { name: "9-inch Personal", priceDelta: 0 },
-          { name: "12-inch Medium", priceDelta: 340 }
-        ],
-        addonsJson: [{ name: "Extra Mozzarella", price: 110 }],
-        isPopular: true
-      }
-    ],
-    Chinese: [
-      {
-        category: "Momos & Dumplings",
-        name: "Steamed Chicken & Chive Momos (8 pcs)",
-        nameBn: "\u09B8\u09CD\u099F\u09BF\u09AE\u09A1 \u099A\u09BF\u0995\u09C7\u09A8 \u09AE\u09CB\u09AE\u09CB (\u09EE \u09AA\u09BF\u09B8)",
-        description: "Juicy handmade dumplings served with house Sichuan chili oil and garlic soy.",
-        imageUrl: IMG_ASIAN,
-        price: 290,
-        discountPrice: 255,
-        variationsJson: [
-          { name: "Steamed (8 pcs)", priceDelta: 0 },
-          { name: "Pan-Fried Kothey (8 pcs)", priceDelta: 30 }
-        ],
-        addonsJson: [{ name: "Extra Chili Oil", price: 35 }],
-        isPopular: true
-      },
-      {
-        category: "Wok Noodles",
-        name: "Sesame Hakka Chicken Chowmein",
-        nameBn: "\u09B8\u09C7\u09B8\u09BE\u09AE\u09BF \u09B9\u09BE\u0995\u09CD\u0995\u09BE \u099A\u09BF\u0995\u09C7\u09A8 \u099A\u09BE\u0989\u09AE\u09BF\u09A8",
-        description: "Smoky wok-tossed noodles with julienned vegetables, chicken strips, and toasted sesame.",
-        imageUrl: IMG_ASIAN,
-        price: 360,
-        variationsJson: [{ name: "Regular Bowl", priceDelta: 0 }, { name: "Sharing Platter", priceDelta: 240 }],
-        addonsJson: [{ name: "Crispy Wonthons (4 pcs)", price: 120 }],
-        isPopular: true
-      }
-    ],
-    Bakery: [
-      {
-        category: "Cakes & Pastries",
-        name: "Belgian Dark Chocolate Fudge Cake",
-        nameBn: "\u09AC\u09C7\u09B2\u099C\u09BF\u09DF\u09BE\u09A8 \u09A1\u09BE\u09B0\u09CD\u0995 \u099A\u0995\u09B2\u09C7\u099F \u09AB\u09BE\u099C \u0995\u09C7\u0995",
-        description: "Rich 3-layer dark cocoa sponge finished with silky chocolate ganache.",
-        imageUrl: IMG_DESSERT,
-        price: 340,
-        discountPrice: 295,
-        variationsJson: [
-          { name: "Single Slice", priceDelta: 0 },
-          { name: "Half Pound Box", priceDelta: 450 }
-        ],
-        addonsJson: [{ name: "Iced Caramel Macchiato", price: 240 }],
-        isPopular: true
-      },
-      {
-        category: "Coffee & Drinks",
-        name: "Iced Caramel Macchiato",
-        nameBn: "\u0986\u0987\u09B8\u09A1 \u0995\u09CD\u09AF\u09BE\u09B0\u09BE\u09AE\u09C7\u09B2 \u09AE\u09CD\u09AF\u09BE\u0995\u09BF\u09AF\u09BC\u09BE\u099F\u09CB",
-        description: "Double espresso poured over chilled milk and house-salted caramel.",
-        imageUrl: IMG_DESSERT,
-        price: 260,
-        variationsJson: [
-          { name: "Regular (12oz)", priceDelta: 0 },
-          { name: "Large (16oz)", priceDelta: 60 }
-        ],
-        addonsJson: [{ name: "Oat Milk Swap", price: 70 }],
-        isPopular: true
-      }
-    ],
-    Kabab: [
-      {
-        category: "Charcoal Grill",
-        name: "Chicken Tikka & Beef Seekh Platter",
-        nameBn: "\u099A\u09BF\u0995\u09C7\u09A8 \u099F\u09BF\u0995\u09CD\u0995\u09BE \u0993 \u09AC\u09BF\u09AB \u09B6\u09BF\u0995 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09BE\u09B0",
-        description: "Smoky tandoor platter with 2 garlic naans, mint chutney, and pickled onions.",
-        imageUrl: IMG_KABAB,
-        price: 460,
-        variationsJson: [{ name: "Solo Platter", priceDelta: 0 }, { name: "Duo Platter", priceDelta: 380 }],
-        addonsJson: [{ name: "Butter Naan", price: 55 }, { name: "Mango Lassi", price: 140 }],
-        isPopular: true
-      }
-    ],
-    Bangladeshi: [
-      {
-        category: "Homestyle Platters",
-        name: "Shorshe Ilish & Bhorta Rice Platter",
-        nameBn: "\u09B8\u09B0\u09B7\u09C7 \u0987\u09B2\u09BF\u09B6 \u0993 \u09AD\u09B0\u09CD\u09A4\u09BE \u09AD\u09BE\u09A4 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09BE\u09B0",
-        description: "Padma hilsa cooked in mustard paste served with steamed rice, dal, and 3 signature bhortas.",
-        imageUrl: IMG_BANGLA,
-        price: 480,
-        discountPrice: 430,
-        variationsJson: [
-          { name: "1 Piece Ilish Platter", priceDelta: 0 },
-          { name: "2 Pieces Ilish Feast", priceDelta: 320 }
-        ],
-        addonsJson: [
-          { name: "Aloo & Shutki Bhorta", price: 75 },
-          { name: "Begun Bhaja", price: 50 }
-        ],
-        isPopular: true
-      },
-      {
-        category: "Beef Specials",
-        name: "Chattogram Kala Bhuna & Rice",
-        nameBn: "\u099A\u099F\u09CD\u099F\u0997\u09CD\u09B0\u09BE\u09AE\u09C7\u09B0 \u0990\u09A4\u09BF\u09B9\u09CD\u09AF\u09AC\u09BE\u09B9\u09C0 \u0995\u09BE\u09B2\u09BE \u09AD\u09C1\u09A8\u09BE",
-        description: "Slow-braised dark spiced beef served with fragrant miniket rice and thick lentil dal.",
-        imageUrl: IMG_BANGLA,
-        price: 440,
-        variationsJson: [{ name: "Regular Bowl", priceDelta: 0 }],
-        addonsJson: [{ name: "Extra Beef Portion", price: 200 }],
-        isPopular: true
-      }
-    ],
-    Drinks: [
-      {
-        category: "Specialty Coffee",
-        name: "Hill Tracts Cold Brew & Croissant",
-        nameBn: "\u0995\u09CB\u09B2\u09CD\u09A1 \u09AC\u09CD\u09B0\u09C1 \u0995\u09AB\u09BF \u0993 \u0995\u09CD\u09B0\u09CB\u09B8\u09BE\u0981 \u0995\u09AE\u09CD\u09AC\u09CB",
-        description: "18-hour steeped Bandarban Arabica cold brew paired with flaky butter croissant.",
-        imageUrl: IMG_DESSERT,
-        price: 380,
-        variationsJson: [{ name: "Black Cold Brew", priceDelta: 0 }, { name: "Sweet Cream Cold Brew", priceDelta: 40 }],
-        addonsJson: [{ name: "Extra Espresso Shot", price: 65 }],
-        isPopular: true
-      }
-    ]
-  };
-  for (const r of insertedRestaurants) {
-    const items = menuBlueprints[r.cuisine] || menuBlueprints["Bangladeshi"];
-    await db.insert(foodItems).values(
-      items.map((item) => ({
-        restaurantId: r.id,
-        category: item.category,
-        name: item.name,
-        nameBn: item.nameBn,
-        description: item.description,
-        imageUrl: item.imageUrl,
-        price: item.price,
-        discountPrice: item.discountPrice ?? null,
-        variationsJson: item.variationsJson,
-        addonsJson: item.addonsJson,
-        inStock: true,
-        isAvailable: true,
-        isPopular: item.isPopular
-      }))
-    );
-  }
+  await syncFoodronServiceAreasAndDirectory();
   await db.insert(coupons).values([
     {
-      code: "FOODORA50",
-      title: "\u09EB\u09E6% \u099B\u09BE\u09DC \u09AA\u09CD\u09B0\u09A5\u09AE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u09C7 (\u09B8\u09B0\u09CD\u09AC\u09CB\u099A\u09CD\u099A \u09F3\u09E7\u09EB\u09E6)",
-      type: "percentage",
-      value: 50,
-      minOrder: 250,
-      maxDiscount: 150,
-      usageLimit: 5e3,
-      usedCount: 142,
-      isActive: true
-    },
-    {
-      code: "DHAKA15",
-      title: "\u09B8\u0995\u09B2 \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F\u09C7 \u09E7\u09EB% \u099B\u09BE\u09DC",
+      code: "FOODRON15",
+      title: "\u09E7\u09EB% \u099B\u09BE\u09DC (Gulshan, Banani, Bashundhara R/A)",
       type: "percentage",
       value: 15,
       minOrder: 300,
       maxDiscount: 200,
       usageLimit: 5e3,
-      usedCount: 89,
+      usedCount: 0,
       isActive: true
     },
     {
       code: "FREEDEL",
-      title: "\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (\u09A8\u09CD\u09AF\u09C2\u09A8\u09A4\u09AE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09F3\u09E8\u09E6\u09E6)",
+      title: "\u09AB\u09CD\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF (\u09A8\u09CD\u09AF\u09C2\u09A8\u09A4\u09AE \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09F3\u09E8\u09EB\u09E6)",
       type: "free_delivery",
       value: 0,
-      minOrder: 200,
+      minOrder: 250,
       maxDiscount: 80,
       usageLimit: 5e3,
-      usedCount: 210,
+      usedCount: 0,
       isActive: true
     }
-  ]);
-  const sultans = insertedRestaurants[0];
-  const burgerX = insertedRestaurants[2];
-  if (sultans && burgerX) {
+  ]).onConflictDoNothing();
+  const insertedRestaurants = await db.select().from(restaurants);
+  const firstDirRest = insertedRestaurants.find((r) => r.slug === "sultans-dine-bashundhara") || insertedRestaurants[0];
+  if (firstDirRest) {
+    const sultans = firstDirRest;
     const insertedOrders = await db.insert(orders).values([
       {
-        orderNumber: "FD-BD-10041",
+        orderNumber: "FD-1001",
         customerUid: "demo-customer-uid",
         customerName: "Rahim Uddin",
         customerPhone: "+8801711000001",
         restaurantId: sultans.id,
         restaurantName: sultans.name,
         deliveryAddress: "House 24, Road 71, Gulshan 2, Dhaka",
-        deliveryArea: "Gulshan 2",
+        deliveryArea: "Gulshan",
         deliveryLat: 23.7949,
         deliveryLng: 90.4144,
-        deliveryMode: "platform",
-        deliveryProvider: "Foodron Express Rider",
-        consignmentId: "FDR-FD-BD-10041",
+        deliveryMode: "restaurant",
+        deliveryProvider: "Restaurant Self-Delivery",
+        consignmentId: "FDR-FD-1001",
         paymentMethod: "bkash",
         paymentStatus: "paid",
-        paymentTxId: "BKS-9821AA-0041",
-        subtotal: 1e3,
+        paymentTxId: "BKS-9821AA-1001",
+        subtotal: 1040,
         discountAmount: 0,
         couponCode: "",
-        deliveryFee: 49,
+        deliveryFee: 60,
         serviceFee: 10,
         taxAmount: 0,
-        totalAmount: 1059,
+        totalAmount: 1110,
         commissionRate: "15.00",
-        platformCommission: 150,
-        restaurantEarnings: 850,
+        platformCommission: 156,
+        restaurantEarnings: 884,
         status: "delivered",
         riderUid: "demo-rider-uid",
         riderName: "Kamrul Hasan",
-        estimatedMinutes: 22,
+        estimatedMinutes: 25,
         itemsSnapshotJson: [
           {
             foodItemId: 1,
-            name: "Bashmati Mutton Kacchi",
-            nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09BF \u09AE\u09BE\u099F\u09A8 \u0995\u09BE\u099A\u09CD\u099A\u09BF",
+            name: "Traditional Mutton Kacchi (Half)",
+            nameBn: "\u0990\u09A4\u09BF\u09B9\u09CD\u09AF\u09AC\u09BE\u09B9\u09C0 \u09AE\u09BE\u099F\u09A8 \u0995\u09BE\u099A\u09CD\u099A\u09BF (\u09B9\u09BE\u09AB)",
             quantity: 2,
-            unitPrice: 500,
-            variation: "Full",
+            unitPrice: 520,
+            variation: "Half (1 Person)",
             addons: [],
-            lineTotal: 1e3
+            lineTotal: 1040
           }
         ]
       },
       {
-        orderNumber: "FD-BD-10042",
+        orderNumber: "FD-1002",
         customerUid: "demo-customer-uid",
         customerName: "Rahim Uddin",
         customerPhone: "+8801711000001",
@@ -2134,106 +4211,78 @@ async function runSeedIfEmpty() {
         deliveryArea: "Banani",
         deliveryLat: 23.7937,
         deliveryLng: 90.4066,
-        deliveryMode: "platform",
-        deliveryProvider: "Foodron Express Rider",
-        consignmentId: "FDR-FD-BD-10042",
+        deliveryMode: "restaurant",
+        deliveryProvider: "Restaurant Self-Delivery",
+        consignmentId: "FDR-FD-1002",
         paymentMethod: "cod",
         paymentStatus: "pending",
-        paymentTxId: "COD-FD-BD-10042",
-        subtotal: 720,
-        discountAmount: 108,
-        couponCode: "DHAKA15",
-        deliveryFee: 49,
+        paymentTxId: "COD-FD-1002",
+        subtotal: 680,
+        discountAmount: 0,
+        couponCode: "",
+        deliveryFee: 60,
         serviceFee: 10,
         taxAmount: 0,
-        totalAmount: 671,
+        totalAmount: 750,
         commissionRate: "15.00",
-        platformCommission: 92,
-        restaurantEarnings: 520,
-        status: "ready",
+        platformCommission: 102,
+        restaurantEarnings: 578,
+        status: "pending_confirmation",
         riderUid: "",
         riderName: "",
-        estimatedMinutes: 20,
+        estimatedMinutes: 30,
         itemsSnapshotJson: [
           {
             foodItemId: 2,
-            name: "Shahi Morog Polao",
-            nameBn: "\u09B6\u09BE\u09B9\u09C0 \u09AE\u09CB\u09B0\u0997 \u09AA\u09CB\u09B2\u09BE\u0993",
-            quantity: 2,
-            unitPrice: 360,
-            variation: "Regular",
+            name: "Kacchi Khadok Combo (With Roast & Borhani)",
+            nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u0996\u09BE\u09A6\u0995 \u0995\u09AE\u09CD\u09AC\u09CB",
+            quantity: 1,
+            unitPrice: 680,
+            variation: "Single Box",
             addons: [],
-            lineTotal: 720
+            lineTotal: 680
           }
         ]
       }
     ]).returning();
     if (insertedOrders[0]) {
       await db.insert(orderStatusHistory).values([
-        { orderId: insertedOrders[0].id, status: "confirmed", note: "Order confirmed & bKash payment verified" },
+        { orderId: insertedOrders[0].id, status: "pending_confirmation", note: "Order saved in FOODRON" },
+        { orderId: insertedOrders[0].id, status: "accepted", note: "Sultan's Dine accepted order" },
         { orderId: insertedOrders[0].id, status: "preparing", note: "Kitchen started preparing Mutton Kacchi" },
-        { orderId: insertedOrders[0].id, status: "on_the_way", note: "Rider Kamrul Hasan picked up the order" },
-        { orderId: insertedOrders[0].id, status: "delivered", note: "Delivered to Gulshan 2" }
+        { orderId: insertedOrders[0].id, status: "on_the_way", note: "Out for delivery to Gulshan" },
+        { orderId: insertedOrders[0].id, status: "delivered", note: "Delivered to Gulshan" }
       ]);
       await db.insert(commissionLedger).values({
         orderId: insertedOrders[0].id,
         restaurantId: sultans.id,
         entryType: "commission_earned",
-        grossAmount: 1e3,
-        commissionAmount: 150,
-        netRestaurantAmount: 850,
-        deliveryFeeAmount: 49,
-        note: "15% marketplace commission settled for FD-BD-10041"
-      });
-      await db.insert(reviews).values({
-        orderId: insertedOrders[0].id,
-        restaurantId: sultans.id,
-        customerUid: "demo-customer-uid",
-        customerName: "Rahim Uddin",
-        rating: 5,
-        foodRating: 5,
-        comment: "\u0985\u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 \u0995\u09BE\u099A\u09CD\u099A\u09BF \u09AC\u09BF\u09B0\u09BF\u09DF\u09BE\u09A8\u09BF, \u0997\u09B0\u09AE \u0997\u09B0\u09AE \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09AA\u09C7\u09DF\u09C7\u099B\u09BF \u09AE\u09BE\u09A4\u09CD\u09B0 \u09E8\u09E6 \u09AE\u09BF\u09A8\u09BF\u099F\u09C7!"
+        grossAmount: 1040,
+        commissionAmount: 156,
+        netRestaurantAmount: 884,
+        deliveryFeeAmount: 60,
+        note: "15% FOODRON commission settled for FD-1001"
       });
     }
     if (insertedOrders[1]) {
       await db.insert(orderStatusHistory).values([
-        { orderId: insertedOrders[1].id, status: "confirmed", note: "COD order placed" },
-        { orderId: insertedOrders[1].id, status: "accepted", note: "Sultan's Dine accepted order" },
-        { orderId: insertedOrders[1].id, status: "ready", note: "Order packed and ready for rider pickup" }
+        { orderId: insertedOrders[1].id, status: "pending_confirmation", note: "Pending Restaurant Confirmation" }
       ]);
     }
-    await db.insert(restaurantPayouts).values({
-      restaurantId: sultans.id,
-      restaurantName: sultans.name,
-      amount: 500,
-      method: "bkash",
-      accountNumber: "01712345601",
-      status: "paid",
-      referenceId: "PAYOUT-BKS-7781",
-      processedAt: /* @__PURE__ */ new Date()
-    });
     await db.insert(notifications).values([
-      {
-        recipientUid: "demo-vendor-uid",
-        roleTarget: "restaurant_owner",
-        title: "New Order FD-BD-10042 Ready for Dispatch",
-        message: "Order FD-BD-10042 (\u09F3671) is packed and waiting for rider pickup.",
-        type: "order",
-        relatedOrderId: insertedOrders[1]?.id
-      },
       {
         recipientUid: "demo-admin-uid",
         roleTarget: "super_admin",
-        title: "Pending Restaurant Approval",
-        message: "Dhaka Spice House \u2014 Uttara submitted NID and Trade License for verification.",
-        type: "approval"
+        title: "FOODRON Directory Ready",
+        message: "10 Dhaka restaurants across Gulshan, Banani & Bashundhara R/A loaded. Enable ordering per restaurant in Admin.",
+        type: "system"
       }
     ]);
   }
 }
 
 // src/db/queries.ts
-import { and, asc, desc, eq, inArray, like, or } from "drizzle-orm";
+import { and, asc, desc, eq as eq2, inArray as inArray2, like, or } from "drizzle-orm";
 
 // src/lib/order-security.ts
 function isPositiveIntId(val) {
@@ -2555,10 +4604,10 @@ function validateCheckoutPaymentCompatibility(paymentMethod, paymentSplitMode) {
     return { valid: false, reason: "Please select a valid payment method." };
   }
   if (normalizedMethod === "cod") {
-    if (paymentSplitMode === "full_online" || paymentSplitMode === "online_food_cash_delivery") {
+    if (paymentSplitMode === "full_online" || paymentSplitMode === "online_food_cash_delivery" || paymentSplitMode === "pay_after_delivery_bkash") {
       return {
         valid: false,
-        reason: "Cash on Delivery cannot be combined with an online payment split mode."
+        reason: "Cash on Delivery cannot be combined with an online or bKash split mode."
       };
     }
     return {
@@ -2571,6 +4620,19 @@ function validateCheckoutPaymentCompatibility(paymentMethod, paymentSplitMode) {
     return {
       valid: false,
       reason: "Online payment gateways cannot use legacy Cash on Delivery mode."
+    };
+  }
+  if (paymentSplitMode === "pay_after_delivery_bkash") {
+    if (normalizedMethod !== "bkash") {
+      return {
+        valid: false,
+        reason: "Pay-after-delivery mode requires bKash as the payment method."
+      };
+    }
+    return {
+      valid: true,
+      normalizedMethod: "bkash",
+      effectiveSplitMode: "pay_after_delivery_bkash"
     };
   }
   return {
@@ -2817,9 +4879,11 @@ function calculateOrderFinancials(params) {
   };
 }
 var VALID_TRANSITIONS = {
-  confirmed: ["accepted", "preparing", "ready", "rider_assigned", "cancelled"],
-  accepted: ["preparing", "ready", "rider_assigned", "cancelled"],
-  preparing: ["ready", "rider_assigned", "cancelled"],
+  pending_confirmation: ["accepted", "rejected", "preparing", "ready", "cancelled"],
+  confirmed: ["accepted", "rejected", "preparing", "ready", "rider_assigned", "cancelled"],
+  accepted: ["preparing", "ready", "rider_assigned", "on_the_way", "cancelled"],
+  rejected: [],
+  preparing: ["ready", "rider_assigned", "on_the_way", "cancelled"],
   ready: ["rider_assigned", "picked_up", "on_the_way", "delivered", "cancelled"],
   rider_assigned: ["picked_up", "on_the_way", "delivered", "cancelled"],
   picked_up: ["on_the_way", "delivered"],
@@ -3434,6 +5498,14 @@ function buildOrderTrackingEmailPayload(input) {
   const niceStatus = input.status.replace(/_/g, " ").toUpperCase();
   const invoiceNumber = `INV-${input.orderNumber}`;
   const statusDisplayMap = {
+    pending_confirmation: {
+      en: "Pending Restaurant Confirmation",
+      bn: "\u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09C7\u09B6\u09A8\u09C7\u09B0 \u0985\u09AA\u09C7\u0995\u09CD\u09B7\u09BE\u09DF",
+      subEn: "Your order has been emailed to the restaurant and is waiting for confirmation.",
+      subBn: "\u0986\u09AA\u09A8\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u0987\u09AE\u09C7\u0987\u09B2\u09C7 \u09AA\u09BE\u09A0\u09BE\u09A8\u09CB \u09B9\u09DF\u09C7\u099B\u09C7, \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE\u09C7\u09B6\u09A8\u09C7\u09B0 \u0985\u09AA\u09C7\u0995\u09CD\u09B7\u09BE\u09DF \u0986\u099B\u09C7\u0964",
+      accent: "#D97706",
+      step: 1
+    },
     confirmed: {
       en: "Order Confirmed & Invoice Ready",
       bn: "\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09A8\u09AB\u09BE\u09B0\u09CD\u09AE \u0993 \u0987\u09A8\u09AD\u09DF\u09C7\u09B8 \u09A4\u09C8\u09B0\u09BF \u09B9\u09DF\u09C7\u099B\u09C7",
@@ -3457,6 +5529,14 @@ function buildOrderTrackingEmailPayload(input) {
       subBn: "\u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u0986\u09AA\u09A8\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u0997\u09CD\u09B0\u09B9\u09A3 \u0995\u09B0\u09C7\u099B\u09C7 \u0993 \u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4\u09BF \u09B6\u09C1\u09B0\u09C1 \u0995\u09B0\u099B\u09C7\u0964",
       accent: "#E21B70",
       step: 2
+    },
+    rejected: {
+      en: "Order Rejected by Restaurant",
+      bn: "\u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u09AC\u09BE\u09A4\u09BF\u09B2 \u0995\u09B0\u09C7\u099B\u09C7",
+      subEn: "The restaurant could not fulfill this order right now. Any prepaid amount will be refunded.",
+      subBn: "\u09A6\u09C1\u0983\u0996\u09BF\u09A4, \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u098F\u0987 \u09AE\u09C1\u09B9\u09C2\u09B0\u09CD\u09A4\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0\u099F\u09BF \u0997\u09CD\u09B0\u09B9\u09A3 \u0995\u09B0\u09A4\u09C7 \u09AA\u09BE\u09B0\u09C7\u09A8\u09BF\u0964",
+      accent: "#DC2626",
+      step: 0
     },
     preparing: {
       en: "Preparing Fresh Food",
@@ -3491,10 +5571,10 @@ function buildOrderTrackingEmailPayload(input) {
       step: 4
     },
     on_the_way: {
-      en: "Rider Is On The Way",
-      bn: "\u09B0\u09BE\u0987\u09A1\u09BE\u09B0 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A0\u09BF\u0995\u09BE\u09A8\u09BE\u09DF \u0986\u09B8\u099B\u09C7\u09A8",
-      subEn: "Get ready! Follow live rider GPS on the map link below.",
-      subBn: "\u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4 \u09A5\u09BE\u0995\u09C1\u09A8! \u09A8\u09BF\u099A\u09C7\u09B0 \u09B2\u09BF\u0982\u0995\u09C7 \u09B0\u09BE\u0987\u09A1\u09BE\u09B0\u09C7\u09B0 \u09B2\u09BE\u0987\u09AD \u0985\u09AC\u09B8\u09CD\u09A5\u09BE\u09A8 \u09AE\u09CD\u09AF\u09BE\u09AA\u09C7 \u09A6\u09C7\u0996\u09A4\u09C7 \u09AA\u09BE\u09B0\u09AC\u09C7\u09A8\u0964",
+      en: "Out for Delivery",
+      bn: "\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF\u09B0 \u09AA\u09A5\u09C7 \u09B0\u09DF\u09C7\u099B\u09C7",
+      subEn: "Get ready! Your order is on the way to your address.",
+      subBn: "\u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4 \u09A5\u09BE\u0995\u09C1\u09A8! \u0986\u09AA\u09A8\u09BE\u09B0 \u0996\u09BE\u09AC\u09BE\u09B0 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF\u09B0 \u09AA\u09A5\u09C7 \u09B0\u09DF\u09C7\u099B\u09C7\u0964",
       accent: "#059669",
       step: 4
     },
@@ -3606,18 +5686,20 @@ function buildOrderTrackingEmailPayload(input) {
                </div>`;
   }).join("")}
          </div>` : "";
+  const safeCustomerName = String(input.customerName || "").trim() || "Valued Customer";
   const html = `<!doctype html>
 <html>
   <body style="font-family:Arial,sans-serif;background:#f7f7f7;padding:24px;color:#2E3138;">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb;">
       <div style="background:${info.accent};padding:14px 24px;color:#ffffff;">
-        <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;opacity:0.92;">Foodron BD \xB7 Order Invoice &amp; Live Tracking</p>
+        <span style="display:inline-block;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,0.22);color:#ffffff;font-size:10px;font-weight:bold;letter-spacing:0.05em;text-transform:uppercase;margin-bottom:6px;">TO: CUSTOMER / USER \xB7 \u0995\u09BE\u09B8\u09CD\u099F\u09AE\u09BE\u09B0 \u0987\u09A8\u09AD\u09DF\u09C7\u09B8</span>
+        <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;opacity:0.92;">Foodron BD \xB7 Customer Order Invoice &amp; Live Tracking</p>
         <h2 style="margin:4px 0 2px;font-size:20px;color:#ffffff;">${escapeXml(info.en)}</h2>
         <p style="margin:0;font-size:13px;font-weight:bold;opacity:0.95;">${escapeXml(info.bn)}</p>
       </div>
       <div style="padding:22px 24px;">
         <p style="margin:0 0 10px;font-size:12px;color:#6B7280;">Invoice: <strong>${escapeXml(invoiceNumber)}</strong> \xB7 Issued: ${escapeXml(issuedAt)}</p>
-        <p style="margin:0 0 8px;font-size:14px;">Hi ${escapeXml(input.customerName)},</p>
+        <p style="margin:0 0 8px;font-size:15px;font-weight:bold;color:#111827;">Dear ${escapeXml(safeCustomerName)} (Customer),</p>
         <p style="margin:0 0 6px;font-size:14px;">Your order <strong>${escapeXml(input.orderNumber)}</strong> from <strong>${escapeXml(input.restaurantName)}</strong> is now <strong>${escapeXml(niceStatus)}</strong>.</p>
         <p style="margin:0 0 4px;font-size:12px;color:#4B5563;">${escapeXml(info.subEn)}</p>
         <p style="margin:0 0 12px;font-size:12px;color:#6B7280;">${escapeXml(info.subBn)}</p>
@@ -3649,7 +5731,8 @@ Service Fee: BDT ${serviceFeeVal}` : ""}` : "";
   const splitSummaryText = isSplitOrder ? `
 Online Food Payment: BDT ${onlineFoodPart}
 Cash to Rider (Delivery Charge): BDT ${cashRiderPart}` : "";
-  const text2 = `Foodron BD \u2014 Invoice ${invoiceNumber} | Order ${input.orderNumber} (${info.en} / ${info.bn})
+  const text2 = `Dear ${safeCustomerName} (Customer),
+Foodron BD \u2014 Invoice ${invoiceNumber} | Order ${input.orderNumber} (${info.en} / ${info.bn})
 ${info.subEn}
 ${info.subBn}
 Restaurant: ${input.restaurantName}
@@ -3662,7 +5745,126 @@ ${input.etaMinutes ? `Estimated Arrival: ~${formatDurationEstimate(input.etaMinu
 ` : ""}Track live on map: ${trackingUrl}`;
   return { subject, trackingUrl, html, text: text2 };
 }
+function buildRiderOrderAssignmentEmailPayload(input) {
+  const trackingUrl = buildOrderTrackingUrl(input.origin, input.orderId, input.trackingToken);
+  const safeRiderName = String(input.riderName || "").trim() || "Delivery Rider";
+  const subject = `\u{1F6F5} [Rider Dispatch] Order ${input.orderNumber} \u2014 Pickup: ${input.restaurantName}`;
+  const isCod = String(input.paymentMethod || "").toLowerCase() === "cod";
+  const isFullOnline = !isCod && input.paymentSplitMode === "full_online";
+  const cashToCollect = isFullOnline ? 0 : typeof input.cashDueToRider === "number" && input.cashDueToRider >= 0 ? Math.round(input.cashDueToRider) : isCod ? Math.round(input.totalAmount) : 0;
+  const itemsList = Array.isArray(input.items) ? input.items : [];
+  const itemsHtml = itemsList.length > 0 ? `<div style="border-top:1px solid #BFDBFE;margin-top:10px;padding-top:8px;">
+          <p style="margin:0 0 6px;font-size:12px;font-weight:bold;color:#1E3A8A;">Items to Pick Up (${itemsList.length}):</p>
+          <ul style="margin:0;padding-left:16px;font-size:12px;color:#1F2937;">
+            ${itemsList.slice(0, 20).map(
+    (it) => `<li style="margin:2px 0;"><strong>${it.quantity}x</strong> ${escapeXml(it.name)}${it.variation ? ` (${escapeXml(it.variation)})` : ""}</li>`
+  ).join("")}
+          </ul>
+        </div>` : "";
+  const html = `<!doctype html>
+<html>
+  <body style="font-family:Arial,sans-serif;background:#F3F4F6;padding:24px;color:#2E3138;">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #E5E7EB;">
+      <div style="background:#1D4ED8;padding:16px 24px;color:#ffffff;">
+        <span style="display:inline-block;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,0.22);color:#ffffff;font-size:10px;font-weight:bold;letter-spacing:0.05em;text-transform:uppercase;margin-bottom:6px;">TO: DELIVERY RIDER \xB7 \u09B0\u09BE\u0987\u09A1\u09BE\u09B0 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF</span>
+        <p style="margin:0;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;opacity:0.92;">Foodron BD \xB7 Rider Delivery Assignment</p>
+        <h2 style="margin:4px 0 2px;font-size:20px;color:#ffffff;">New Delivery Assigned \xB7 ${escapeXml(input.orderNumber)}</h2>
+        <p style="margin:0;font-size:13px;font-weight:bold;opacity:0.95;">\u09A8\u09A4\u09C1\u09A8 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u0985\u09CD\u09AF\u09BE\u09B8\u09BE\u0987\u09A8\u09AE\u09C7\u09A8\u09CD\u099F \xB7 \u09AA\u09BF\u0995\u0986\u09AA\u09C7\u09B0 \u099C\u09A8\u09CD\u09AF \u09AA\u09CD\u09B0\u09B8\u09CD\u09A4\u09C1\u09A4</p>
+      </div>
+      <div style="padding:22px 24px;">
+        <p style="margin:0 0 6px;font-size:15px;font-weight:bold;color:#111827;">Dear Rider ${escapeXml(safeRiderName)},</p>
+        <p style="margin:0 0 14px;font-size:12px;color:#4B5563;">\u09AA\u09CD\u09B0\u09BF\u09DF \u09B0\u09BE\u0987\u09A1\u09BE\u09B0 ${escapeXml(safeRiderName)}, \u0986\u09AA\u09A8\u09BE\u0995\u09C7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 <strong>${escapeXml(input.orderNumber)}</strong> \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF\u09B0 \u099C\u09A8\u09CD\u09AF \u09A8\u09BF\u09B0\u09CD\u09AC\u09BE\u099A\u09A8 \u0995\u09B0\u09BE \u09B9\u09DF\u09C7\u099B\u09C7\u0964</p>
+
+        <div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:12px;padding:14px;font-size:13px;margin-bottom:16px;">
+          <p style="margin:4px 0;"><strong>Pickup Restaurant:</strong> ${escapeXml(input.restaurantName)}${input.restaurantArea ? ` (${escapeXml(input.restaurantArea)})` : ""}</p>
+          ${input.restaurantAddress ? `<p style="margin:4px 0;"><strong>Pickup Address:</strong> ${escapeXml(input.restaurantAddress)}</p>` : ""}
+          <p style="margin:8px 0 4px;padding-top:8px;border-top:1px dashed #93C5FD;"><strong>Dropoff Customer:</strong> ${escapeXml(input.customerName)}${input.customerPhone ? ` (${escapeXml(input.customerPhone)})` : ""}</p>
+          <p style="margin:4px 0;"><strong>Delivery Area:</strong> ${escapeXml(input.deliveryArea)}</p>
+          ${input.deliveryAddress ? `<p style="margin:4px 0;"><strong>Delivery Address:</strong> ${escapeXml(input.deliveryAddress)}</p>` : ""}
+          <p style="margin:8px 0 4px;padding-top:8px;border-top:1px dashed #93C5FD;"><strong>Cash to Collect from Customer:</strong> <span style="color:#B45309;font-weight:bold;">\u09F3${cashToCollect}</span>${cashToCollect === 0 ? " (Prepaid Online)" : ""}</p>
+          ${typeof input.riderEarningAmount === "number" && input.riderEarningAmount > 0 ? `<p style="margin:4px 0;"><strong>Your Rider Earning:</strong> <span style="color:#059669;font-weight:bold;">\u09F3${input.riderEarningAmount}</span></p>` : ""}
+          ${typeof input.etaMinutes === "number" && input.etaMinutes > 0 ? `<p style="margin:4px 0;"><strong>Target ETA:</strong> ~${formatDurationEstimate(input.etaMinutes, "en")}</p>` : ""}
+          ${itemsHtml}
+        </div>
+
+        <a href="${escapeXml(trackingUrl)}" style="display:inline-block;background:#1D4ED8;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px;font-size:14px;">Open Live Delivery Route \xB7 \u09B0\u09C1\u099F \u09A6\u09C7\u0996\u09C1\u09A8</a>
+        <p style="margin:14px 0 0;font-size:11px;color:#6B7280;word-break:break-all;">Direct link: ${escapeXml(trackingUrl)}</p>
+      </div>
+    </div>
+  </body>
+</html>`;
+  const text2 = `Dear Rider ${safeRiderName},
+New Foodron BD Delivery Assignment: ${input.orderNumber}
+Pickup: ${input.restaurantName}${input.restaurantAddress ? ` \u2014 ${input.restaurantAddress}` : ""}
+Dropoff Customer: ${input.customerName}${input.customerPhone ? ` (${input.customerPhone})` : ""}
+Delivery Address: ${input.deliveryAddress || input.deliveryArea}
+Cash to Collect: BDT ${cashToCollect}
+Open Live Route: ${trackingUrl}`;
+  return { subject, trackingUrl, html, text: text2 };
+}
 function getOrderEmailTemplatePreview(status, origin = "https://foodora.bd", recipientEmail = "customer@gmail.com") {
+  if (status === "rider_dispatch") {
+    return buildRiderOrderAssignmentEmailPayload({
+      origin,
+      orderId: 99999,
+      orderNumber: "FD-BD-84210",
+      trackingToken: "demo-preview-token",
+      riderName: "Ariful Islam",
+      riderPhone: "01711-000222",
+      restaurantName: "Sultan's Dine \u2014 Gulshan",
+      restaurantArea: "Gulshan 2",
+      restaurantAddress: "House 41, Road 52, Gulshan-2, Dhaka 1212",
+      customerName: "Tanjim Rahman",
+      customerPhone: "01712-345678",
+      deliveryArea: "Banani",
+      deliveryAddress: "House 14, Road 11, Banani, Dhaka 1213",
+      paymentMethod: "bkash",
+      paymentStatus: "paid",
+      paymentSplitMode: "online_food_cash_delivery",
+      totalAmount: 655,
+      cashDueToRider: 45,
+      riderEarningAmount: 40,
+      etaMinutes: 22,
+      items: [
+        { name: "Mutton Kacchi (Half)", quantity: 1, lineTotal: 450 },
+        { name: "Jali Kabab & Borhani", quantity: 1, lineTotal: 200 }
+      ]
+    });
+  }
+  if (status === "restaurant_new_order" || status === "admin_order_alert") {
+    return buildMerchantOrderAlertEmailPayload({
+      origin,
+      orderId: 99999,
+      orderNumber: "FD-BD-84210",
+      trackingToken: "demo-preview-token",
+      eventKind: "new_order",
+      recipientRole: status === "admin_order_alert" ? "admin" : "restaurant",
+      restaurantName: "Sultan's Dine \u2014 Gulshan",
+      customerName: "Tanjim Rahman",
+      customerPhone: "01712-345678",
+      deliveryArea: "Banani",
+      deliveryAddress: "House 14, Road 11, Banani, Dhaka 1213",
+      totalAmount: 655,
+      paymentMethod: "bkash",
+      paymentStatus: "paid",
+      status: "confirmed",
+      riderName: "Ariful Islam",
+      items: [
+        {
+          name: "Mutton Kacchi (Half)",
+          imageUrl: "/src/assets/images/food_kacchi_biriyani_1794831373742.jpg",
+          quantity: 1,
+          lineTotal: 450
+        },
+        {
+          name: "Jali Kabab & Borhani",
+          imageUrl: "/src/assets/images/food_tandoori_kabab_1794831377175.jpg",
+          quantity: 1,
+          lineTotal: 200
+        }
+      ]
+    });
+  }
   return buildOrderTrackingEmailPayload({
     origin,
     orderId: 99999,
@@ -3783,9 +5985,10 @@ function buildMerchantOrderAlertEmailPayload(input) {
   const trackingUrl = buildOrderTrackingUrl(input.origin, input.orderId, input.trackingToken);
   const niceStatus = input.status.replace(/_/g, " ").toUpperCase();
   const isNew = input.eventKind === "new_order";
+  const isAdminRecipient = input.recipientRole === "admin";
   const headlineEn = isNew ? `New Order Received: ${input.orderNumber}` : `Order Update (${input.orderNumber}): ${niceStatus}`;
   const headlineBn = isNew ? `\u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u098F\u09B8\u09C7\u099B\u09C7: ${input.orderNumber}` : `\u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09B8\u09CD\u099F\u09CD\u09AF\u09BE\u099F\u09BE\u09B8 \u0986\u09AA\u09A1\u09C7\u099F: ${niceStatus}`;
-  const subject = isNew ? `\u{1F514} Foodron BD New Order Alert ${input.orderNumber} (\u09F3${input.totalAmount}) \u2014 ${input.restaurantName}` : `\u{1F4E6} Foodron BD Order Update ${input.orderNumber} \u2014 ${niceStatus}`;
+  const subject = isAdminRecipient ? isNew ? `\u{1F514} [Admin Alert] Foodron BD New Order ${input.orderNumber} (\u09F3${input.totalAmount}) \u2014 ${input.restaurantName}` : `\u{1F4E6} [Admin Alert] Foodron BD Order Update ${input.orderNumber} \u2014 ${niceStatus}` : isNew ? `\u{1F514} Foodron BD New Order Alert ${input.orderNumber} (\u09F3${input.totalAmount}) \u2014 ${input.restaurantName}` : `\u{1F4E6} Foodron BD Order Update ${input.orderNumber} \u2014 ${niceStatus}`;
   const itemsList = Array.isArray(input.items) ? input.items : [];
   const itemsHtml = itemsList.length > 0 ? `<table style="width:100%;border-collapse:collapse;margin:10px 0 0;font-size:12px;color:#374151;">
           ${itemsList.slice(0, 20).map((it) => {
@@ -3801,13 +6004,19 @@ function buildMerchantOrderAlertEmailPayload(input) {
               </tr>`;
   }).join("")}
         </table>` : "";
+  const roleBadgeHtml = isAdminRecipient ? `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#111827;color:#ffffff;font-size:10px;font-weight:bold;letter-spacing:0.05em;text-transform:uppercase;margin-bottom:8px;">TO: PLATFORM ADMIN \xB7 \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8</span>` : `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#FFF0F6;border:1px solid #FBCFE8;color:#E21B70;font-size:10px;font-weight:bold;letter-spacing:0.05em;text-transform:uppercase;margin-bottom:8px;">TO: RESTAURANT OWNER \xB7 \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u09AE\u09BE\u09B2\u09BF\u0995</span>`;
+  const greetingHtml = isAdminRecipient ? `<p style="margin:0 0 10px;font-size:14px;font-weight:bold;color:#111827;">Dear Admin (Foodron BD Operations),</p>` : `<p style="margin:0 0 10px;font-size:14px;font-weight:bold;color:#111827;">Dear ${escapeXml(
+    input.restaurantName
+  )} Partner (Restaurant Owner),</p>`;
   const html = `<!doctype html>
 <html>
   <body style="font-family:Arial,sans-serif;background:#f7f7f7;padding:24px;color:#2E3138;">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;padding:24px;border:1px solid #e5e7eb;">
-      <p style="margin:0 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;color:#E21B70;">Foodron BD \xB7 Store &amp; Admin Live Order Alert</p>
+      ${roleBadgeHtml}
+      <p style="margin:0 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;color:#E21B70;">${isAdminRecipient ? "Foodron BD \xB7 Platform Admin Alert" : "Foodron BD \xB7 Restaurant Partner Alert"}</p>
       <h2 style="margin:0 0 4px;color:#2E3138;font-size:20px;">${escapeXml(headlineEn)}</h2>
-      <p style="margin:0 0 12px;font-size:13px;color:#E21B70;font-weight:bold;">${escapeXml(headlineBn)}</p>
+      <p style="margin:0 0 10px;font-size:13px;color:#E21B70;font-weight:bold;">${escapeXml(headlineBn)}</p>
+      ${greetingHtml}
       <div style="background:#FFF0F6;border:1px solid #FBCFE8;border-radius:12px;padding:14px;font-size:13px;margin-bottom:16px;">
         <p style="margin:4px 0;"><strong>Restaurant:</strong> ${escapeXml(input.restaurantName)}</p>
         <p style="margin:4px 0;"><strong>Customer:</strong> ${escapeXml(input.customerName)}${input.customerPhone ? ` (${escapeXml(input.customerPhone)})` : ""}</p>
@@ -3821,7 +6030,7 @@ function buildMerchantOrderAlertEmailPayload(input) {
         ${itemsHtml}
       </div>
       <a href="${escapeXml(trackingUrl)}" style="display:inline-block;background:#E21B70;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px;font-size:14px;">Open Live Order View \xB7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09A6\u09C7\u0996\u09C1\u09A8</a>
-      <p style="margin:12px 0 0;font-size:11px;color:#9CA3AF;">Notification dispatched to Admin (${escapeXml(PRIMARY_SUPER_ADMIN_EMAIL)}) &amp; Store Kitchen.</p>
+      <p style="margin:12px 0 0;font-size:11px;color:#9CA3AF;">${isAdminRecipient ? `Platform Admin Alert sent to ${escapeXml(PRIMARY_SUPER_ADMIN_EMAIL)}.` : `Restaurant Partner Dispatch for ${escapeXml(input.restaurantName)}.`}</p>
       <p style="margin:6px 0 0;font-size:12px;color:#6b7280;word-break:break-all;">Direct link: ${escapeXml(trackingUrl)}</p>
     </div>
   </body>
@@ -3829,7 +6038,8 @@ function buildMerchantOrderAlertEmailPayload(input) {
   const itemsText = itemsList.length > 0 ? `
 Items:
 ${itemsList.slice(0, 20).map((it) => `- ${it.quantity}x ${it.name}: BDT ${it.lineTotal}`).join("\n")}` : "";
-  const text2 = `${headlineEn} (${headlineBn})
+  const text2 = `${isAdminRecipient ? "Dear Admin (Foodron BD Operations)," : `Dear ${input.restaurantName} Partner (Restaurant Owner),`}
+${headlineEn} (${headlineBn})
 Restaurant: ${input.restaurantName}
 Customer: ${input.customerName}${input.customerPhone ? ` (${input.customerPhone})` : ""}
 Area: ${input.deliveryArea}${input.deliveryAddress ? `
@@ -5422,10 +7632,27 @@ function calculateZoneDistanceDeliveryFee(input) {
   };
 }
 function calculateSplitOrderFinancials(params) {
-  const base = calculateOrderFinancials(params);
+  const baseComputed = calculateOrderFinancials(params);
+  const pricingMode = String(params.pricingMode || "").trim().toLowerCase() === "affiliate_markup" ? "affiliate_markup" : "commission_deduct";
+  const rawBaseSub = Math.max(0, Math.round(Number(params.affiliateBaseSubtotal) || 0));
+  let base = baseComputed;
+  let effectiveAffiliateBaseSubtotal = 0;
+  if (pricingMode === "affiliate_markup" && rawBaseSub > 0 && baseComputed.netFoodRevenue > 0) {
+    effectiveAffiliateBaseSubtotal = Math.min(baseComputed.netFoodRevenue, rawBaseSub);
+    const markupCommission = Math.max(
+      0,
+      baseComputed.netFoodRevenue - effectiveAffiliateBaseSubtotal
+    );
+    base = {
+      ...baseComputed,
+      platformCommission: markupCommission,
+      restaurantEarnings: effectiveAffiliateBaseSubtotal
+    };
+  }
   const method = String(params.paymentMethod || "bkash").trim().toLowerCase();
   const isLegacyCod = method === "cod";
   const requestedSplitMode = String(params.paymentSplitMode || "").trim().toLowerCase();
+  const isPayAfterDeliveryBkash = !isLegacyCod && requestedSplitMode === "pay_after_delivery_bkash";
   const isFullOnline = !isLegacyCod && requestedSplitMode === "full_online";
   const rule = params.riderEarningRule || DEFAULT_DELIVERY_FINANCIAL_CONFIG.riderEarningRule;
   let riderEarningAmount = 0;
@@ -5447,7 +7674,20 @@ function calculateSplitOrderFinancials(params) {
       cashDueToRider: base.totalPayable,
       customerTotalCost: base.totalPayable,
       riderEarningAmount,
-      foodoraDeliveryCommission
+      foodoraDeliveryCommission,
+      affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal
+    };
+  }
+  if (isPayAfterDeliveryBkash) {
+    return {
+      ...base,
+      paymentSplitMode: "pay_after_delivery_bkash",
+      onlineFoodPayable: 0,
+      cashDueToRider: 0,
+      customerTotalCost: base.totalPayable,
+      riderEarningAmount,
+      foodoraDeliveryCommission,
+      affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal
     };
   }
   if (isFullOnline) {
@@ -5458,7 +7698,8 @@ function calculateSplitOrderFinancials(params) {
       cashDueToRider: 0,
       customerTotalCost: base.totalPayable,
       riderEarningAmount,
-      foodoraDeliveryCommission
+      foodoraDeliveryCommission,
+      affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal
     };
   }
   const onlineFoodPayable = base.netFoodRevenue + base.serviceFee + base.taxAmount;
@@ -5471,12 +7712,17 @@ function calculateSplitOrderFinancials(params) {
     cashDueToRider,
     customerTotalCost,
     riderEarningAmount,
-    foodoraDeliveryCommission
+    foodoraDeliveryCommission,
+    affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal
   };
 }
 function canVendorProcessPrepaidOrder(order) {
   const next = String(order.nextStatus || "").trim().toLowerCase();
   if (next === "cancelled") {
+    return { allowed: true };
+  }
+  const splitMode = String(order.paymentSplitMode || "").trim().toLowerCase();
+  if (splitMode === "pay_after_delivery_bkash") {
     return { allowed: true };
   }
   const method = String(order.paymentMethod || "").trim().toLowerCase();
@@ -5488,6 +7734,44 @@ function canVendorProcessPrepaidOrder(order) {
     };
   }
   return { allowed: true };
+}
+function evaluatePostDeliveryBkashPayment(order) {
+  const status = String(order.status || "").trim().toLowerCase();
+  const pStatus = String(order.paymentStatus || "").trim().toLowerCase();
+  const splitMode = String(order.paymentSplitMode || "").trim().toLowerCase();
+  const total = Math.max(0, Math.round(Number(order.totalAmount) || 0));
+  if (splitMode !== "pay_after_delivery_bkash") {
+    return { eligible: false, payableAmount: 0, requiresDeliveryFirst: false };
+  }
+  if (status === "cancelled" || pStatus === "refunded") {
+    return {
+      eligible: false,
+      payableAmount: 0,
+      requiresDeliveryFirst: false,
+      reason: "Cancelled or refunded order cannot be paid."
+    };
+  }
+  if (pStatus === "paid") {
+    return {
+      eligible: false,
+      payableAmount: 0,
+      requiresDeliveryFirst: false,
+      reason: "bKash post-delivery payment is already completed."
+    };
+  }
+  if (status !== "delivered") {
+    return {
+      eligible: false,
+      payableAmount: total,
+      requiresDeliveryFirst: true,
+      reason: "bKash payment unlocks as soon as the restaurant completes delivery."
+    };
+  }
+  return {
+    eligible: true,
+    payableAmount: total,
+    requiresDeliveryFirst: false
+  };
 }
 function evaluateDeliveryOnlineConversion(order) {
   const status = String(order.status || "").trim().toLowerCase();
@@ -5525,6 +7809,18 @@ function evaluateDeliveryOnlineConversion(order) {
       nextOnlineFoodPaidAmount: 0,
       nextCashDueToRider: 0,
       nextPaymentStatus: "pending"
+    };
+  }
+  if (splitMode === "pay_after_delivery_bkash" || splitMode === "pay_after_delivery_online" || splitMode === "restaurant_self_delivery") {
+    return {
+      eligible: false,
+      reason: "Post-delivery payment orders settle after delivery.",
+      conversionKind: "charge_delivery_fee_only",
+      chargeAmount: 0,
+      nextPaymentSplitMode: "full_online",
+      nextOnlineFoodPaidAmount: total,
+      nextCashDueToRider: 0,
+      nextPaymentStatus: pStatus === "paid" ? "paid" : "pending"
     };
   }
   if ((splitMode === "full_online" || cashDue <= 0) && pStatus === "paid") {
@@ -6218,11 +8514,58 @@ function injectDynamicSeoHead(html, params) {
 }
 
 // src/db/queries.ts
+async function getFoodronServiceAreas() {
+  try {
+    return await withDbRetry(async () => {
+      let rows = await db.select().from(serviceAreas).orderBy(asc(serviceAreas.id));
+      if (rows.length === 0) {
+        await db.insert(serviceAreas).values(
+          FOODRON_SERVICE_AREAS.map((a) => ({
+            code: a.code,
+            name: a.name,
+            nameBn: a.nameBn,
+            isActive: true,
+            deliveryFee: a.defaultDeliveryFee,
+            minOrder: a.defaultMinOrder,
+            lat: a.lat,
+            lng: a.lng
+          }))
+        ).onConflictDoNothing();
+        rows = await db.select().from(serviceAreas).orderBy(asc(serviceAreas.id));
+      }
+      return rows;
+    });
+  } catch (error) {
+    console.error("Failed to load service areas:", error);
+    return FOODRON_SERVICE_AREAS.map((a, idx) => ({
+      id: idx + 1,
+      code: a.code,
+      name: a.name,
+      nameBn: a.nameBn,
+      isActive: true,
+      deliveryFee: a.defaultDeliveryFee,
+      minOrder: a.defaultMinOrder,
+      lat: a.lat,
+      lng: a.lng,
+      updatedAt: /* @__PURE__ */ new Date()
+    }));
+  }
+}
 async function getApprovedRestaurants() {
   try {
-    return await withDbRetry(
-      () => db.select().from(restaurants).where(eq(restaurants.status, "approved")).orderBy(desc(restaurants.isSponsored), desc(restaurants.rating))
-    );
+    return await withDbRetry(async () => {
+      const [rows, areas] = await Promise.all([
+        db.select().from(restaurants).where(eq2(restaurants.status, "approved")).orderBy(desc(restaurants.orderingEnabled), asc(restaurants.id)),
+        getFoodronServiceAreas()
+      ]);
+      const activeNames = new Set(
+        areas.filter((a) => a.isActive).map((a) => a.name)
+      );
+      return rows.filter((r) => {
+        const normalized = normalizeFoodronServiceArea(r.area);
+        return normalized ? activeNames.has(normalized.name) : false;
+      });
+    });
   } catch (error) {
     console.error("Failed to load approved restaurants:", error);
     throw new Error("Failed to load restaurants", { cause: error });
@@ -6230,45 +8573,65 @@ async function getApprovedRestaurants() {
 }
 async function getStorefrontProducts() {
   try {
-    const rows = await withDbRetry(
-      () => db.select({
-        id: foodItems.id,
-        restaurantId: foodItems.restaurantId,
-        category: foodItems.category,
-        name: foodItems.name,
-        nameBn: foodItems.nameBn,
-        description: foodItems.description,
-        imageUrl: foodItems.imageUrl,
-        price: foodItems.price,
-        discountPrice: foodItems.discountPrice,
-        variationsJson: foodItems.variationsJson,
-        addonsJson: foodItems.addonsJson,
-        inStock: foodItems.inStock,
-        isAvailable: foodItems.isAvailable,
-        isPopular: foodItems.isPopular,
-        isVisibleOnStorefront: foodItems.isVisibleOnStorefront,
-        restaurantName: restaurants.name,
-        restaurantNameBn: restaurants.nameBn,
-        restaurantSlug: restaurants.slug,
-        restaurantLogoUrl: restaurants.logoUrl,
-        restaurantCoverUrl: restaurants.coverUrl,
-        restaurantArea: restaurants.area,
-        restaurantCuisine: restaurants.cuisine,
-        deliveryTimeMin: restaurants.deliveryTimeMin,
-        deliveryFee: restaurants.deliveryFee,
-        deliveryMode: restaurants.deliveryMode,
-        minOrder: restaurants.minOrder,
-        rating: restaurants.rating,
-        isOpen: restaurants.isOpen
-      }).from(foodItems).innerJoin(restaurants, eq(foodItems.restaurantId, restaurants.id)).where(
-        and(
-          eq(restaurants.status, "approved"),
-          eq(foodItems.isVisibleOnStorefront, true),
-          eq(foodItems.isAvailable, true)
-        )
-      ).orderBy(desc(foodItems.isPopular), desc(foodItems.inStock), desc(foodItems.id))
+    const [rows, areas] = await withDbRetry(
+      () => Promise.all([
+        db.select({
+          id: foodItems.id,
+          restaurantId: foodItems.restaurantId,
+          category: foodItems.category,
+          name: foodItems.name,
+          nameBn: foodItems.nameBn,
+          description: foodItems.description,
+          imageUrl: foodItems.imageUrl,
+          price: foodItems.price,
+          basePrice: foodItems.basePrice,
+          discountPrice: foodItems.discountPrice,
+          sourceItemUrl: foodItems.sourceItemUrl,
+          lastSyncedAt: foodItems.lastSyncedAt,
+          menuVerifiedAt: foodItems.menuVerifiedAt,
+          variationsJson: foodItems.variationsJson,
+          addonsJson: foodItems.addonsJson,
+          inStock: foodItems.inStock,
+          isAvailable: foodItems.isAvailable,
+          isPopular: foodItems.isPopular,
+          isVisibleOnStorefront: foodItems.isVisibleOnStorefront,
+          restaurantName: restaurants.name,
+          restaurantNameBn: restaurants.nameBn,
+          restaurantSlug: restaurants.slug,
+          restaurantStoreType: restaurants.storeType,
+          restaurantLogoUrl: restaurants.logoUrl,
+          restaurantCoverUrl: restaurants.coverUrl,
+          restaurantArea: restaurants.area,
+          restaurantCuisine: restaurants.cuisine,
+          deliveryTimeMin: restaurants.deliveryTimeMin,
+          deliveryFee: restaurants.deliveryFee,
+          deliveryMode: restaurants.deliveryMode,
+          pricingMode: restaurants.pricingMode,
+          commissionRate: restaurants.commissionRate,
+          commissionType: restaurants.commissionType,
+          minOrder: restaurants.minOrder,
+          rating: restaurants.rating,
+          isOpen: restaurants.isOpen,
+          orderingEnabled: restaurants.orderingEnabled,
+          availabilityOverride: restaurants.availabilityOverride,
+          openingTime: restaurants.openingTime,
+          closingTime: restaurants.closingTime,
+          openingHours: restaurants.openingHours
+        }).from(foodItems).innerJoin(restaurants, eq2(foodItems.restaurantId, restaurants.id)).where(
+          and(
+            eq2(restaurants.status, "approved"),
+            eq2(foodItems.isVisibleOnStorefront, true),
+            eq2(foodItems.isAvailable, true)
+          )
+        ).orderBy(desc(foodItems.isPopular), desc(foodItems.inStock), desc(foodItems.id)),
+        getFoodronServiceAreas()
+      ])
     );
-    return rows;
+    const activeNames = new Set(areas.filter((a) => a.isActive).map((a) => a.name));
+    return rows.filter((row) => {
+      const normalized = normalizeFoodronServiceArea(row.restaurantArea);
+      return normalized ? activeNames.has(normalized.name) : false;
+    });
   } catch (error) {
     console.error("Failed to load storefront products:", error);
     throw new Error("Failed to load storefront products", { cause: error });
@@ -6277,16 +8640,16 @@ async function getStorefrontProducts() {
 async function getRestaurantBySlug(slug) {
   try {
     return await withDbRetry(async () => {
-      const rows = await db.select().from(restaurants).where(eq(restaurants.slug, slug)).limit(1);
+      const rows = await db.select().from(restaurants).where(eq2(restaurants.slug, slug)).limit(1);
       if (rows.length === 0) return null;
       const restaurant = rows[0];
       const items = await db.select().from(foodItems).where(
         and(
-          eq(foodItems.restaurantId, restaurant.id),
-          eq(foodItems.isVisibleOnStorefront, true)
+          eq2(foodItems.restaurantId, restaurant.id),
+          eq2(foodItems.isVisibleOnStorefront, true)
         )
       );
-      const restaurantReviews = await db.select().from(reviews).where(eq(reviews.restaurantId, restaurant.id)).orderBy(desc(reviews.createdAt));
+      const restaurantReviews = await db.select().from(reviews).where(eq2(reviews.restaurantId, restaurant.id)).orderBy(desc(reviews.createdAt));
       return { restaurant, items, reviews: restaurantReviews };
     });
   } catch (error) {
@@ -6296,7 +8659,7 @@ async function getRestaurantBySlug(slug) {
 }
 async function getActiveCoupons() {
   try {
-    return await withDbRetry(() => db.select().from(coupons).where(eq(coupons.isActive, true)));
+    return await withDbRetry(() => db.select().from(coupons).where(eq2(coupons.isActive, true)));
   } catch (error) {
     console.error("Failed to load coupons:", error);
     throw new Error("Failed to load coupons", { cause: error });
@@ -6305,7 +8668,7 @@ async function getActiveCoupons() {
 async function getCustomerAddresses(userUid) {
   try {
     return await withDbRetry(
-      () => db.select().from(customerAddresses).where(eq(customerAddresses.userUid, userUid)).orderBy(desc(customerAddresses.isDefault))
+      () => db.select().from(customerAddresses).where(eq2(customerAddresses.userUid, userUid)).orderBy(desc(customerAddresses.isDefault))
     );
   } catch (error) {
     console.error("Failed to load addresses:", error);
@@ -6315,7 +8678,7 @@ async function getCustomerAddresses(userUid) {
 async function getCustomerOrders(customerUid) {
   try {
     return await withDbRetry(
-      () => db.select().from(orders).where(eq(orders.customerUid, customerUid)).orderBy(desc(orders.createdAt))
+      () => db.select().from(orders).where(eq2(orders.customerUid, customerUid)).orderBy(desc(orders.createdAt))
     );
   } catch (error) {
     console.error("Failed to load customer orders:", error);
@@ -6325,14 +8688,14 @@ async function getCustomerOrders(customerUid) {
 async function getOrderById(orderId) {
   try {
     return await withDbRetry(async () => {
-      const rows = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      const rows = await db.select().from(orders).where(eq2(orders.id, orderId)).limit(1);
       if (rows.length === 0) return null;
       const order = rows[0];
-      const history = await db.select().from(orderStatusHistory).where(eq(orderStatusHistory.orderId, orderId)).orderBy(orderStatusHistory.createdAt);
-      const restRows = await db.select().from(restaurants).where(eq(restaurants.id, order.restaurantId)).limit(1);
+      const history = await db.select().from(orderStatusHistory).where(eq2(orderStatusHistory.orderId, orderId)).orderBy(orderStatusHistory.createdAt);
+      const restRows = await db.select().from(restaurants).where(eq2(restaurants.id, order.restaurantId)).limit(1);
       let riderLocation = null;
       if (order.riderUid) {
-        const riderRows = await db.select().from(riders).where(eq(riders.uid, order.riderUid)).limit(1);
+        const riderRows = await db.select().from(riders).where(eq2(riders.uid, order.riderUid)).limit(1);
         if (riderRows.length > 0) {
           const r = riderRows[0];
           riderLocation = {
@@ -6349,11 +8712,11 @@ async function getOrderById(orderId) {
         }
       }
       let nearestRider = null;
-      if (!riderLocation && order.deliveryMode === "platform" && order.status !== "delivered" && order.status !== "cancelled") {
+      if (!riderLocation && order.deliveryMode === "platform" && order.status !== "delivered" && order.status !== "cancelled" && order.status !== "rejected") {
         const rest = restRows[0];
         const targetLat = rest ? rest.lat : order.deliveryLat;
         const targetLng = rest ? rest.lng : order.deliveryLng;
-        const approvedRiders = await db.select().from(riders).where(eq(riders.status, "approved"));
+        const approvedRiders = await db.select().from(riders).where(eq2(riders.status, "approved"));
         const picked = pickNearestStandbyRider(
           approvedRiders.map((r) => ({
             uid: r.uid,
@@ -6377,8 +8740,8 @@ async function getOrderById(orderId) {
         }
       }
       const [emailLogs, transactions, settings] = await Promise.all([
-        db.select().from(orderEmailLogs).where(eq(orderEmailLogs.orderId, orderId)).orderBy(desc(orderEmailLogs.sentAt)),
-        db.select().from(paymentTransactions).where(eq(paymentTransactions.orderId, orderId)).orderBy(asc(paymentTransactions.id)),
+        db.select().from(orderEmailLogs).where(eq2(orderEmailLogs.orderId, orderId)).orderBy(desc(orderEmailLogs.sentAt)),
+        db.select().from(paymentTransactions).where(eq2(paymentTransactions.orderId, orderId)).orderBy(asc(paymentTransactions.id)),
         getPlatformSettingsRow()
       ]);
       return {
@@ -6476,10 +8839,10 @@ async function ensureDefaultAiProviders() {
     let didUpgrade = false;
     for (const row of existing) {
       if (row.providerType === "nvidia" && NVIDIA_DEPRECATED_EOL_MODELS.has((row.model || "").trim())) {
-        await db.update(aiProviders).set({ model: NVIDIA_ACTIVE_DEFAULT_MODEL, updatedAt: /* @__PURE__ */ new Date() }).where(eq(aiProviders.id, row.id));
+        await db.update(aiProviders).set({ model: NVIDIA_ACTIVE_DEFAULT_MODEL, updatedAt: /* @__PURE__ */ new Date() }).where(eq2(aiProviders.id, row.id));
         didUpgrade = true;
       } else if (row.providerType === "huggingface" && (row.apiBaseUrl || "").includes("api-inference.huggingface.co")) {
-        await db.update(aiProviders).set({ apiBaseUrl: "https://router.huggingface.co/v1", updatedAt: /* @__PURE__ */ new Date() }).where(eq(aiProviders.id, row.id));
+        await db.update(aiProviders).set({ apiBaseUrl: "https://router.huggingface.co/v1", updatedAt: /* @__PURE__ */ new Date() }).where(eq2(aiProviders.id, row.id));
         didUpgrade = true;
       }
     }
@@ -6501,7 +8864,7 @@ async function ensureDefaultAiProviders() {
 async function getVendorWorkspace(ownerUid, isSuperAdmin, requestedRestaurantId) {
   try {
     return await withDbRetry(async () => {
-      const rawList = isSuperAdmin ? await db.select().from(restaurants).orderBy(restaurants.id) : await db.select().from(restaurants).where(eq(restaurants.ownerUid, ownerUid)).orderBy(restaurants.id);
+      const rawList = isSuperAdmin ? await db.select().from(restaurants).orderBy(restaurants.id) : await db.select().from(restaurants).where(eq2(restaurants.ownerUid, ownerUid)).orderBy(restaurants.id);
       const partitioned = partitionOwnedVsPartnerRestaurants(rawList, ownerUid);
       const owned = partitioned.ordered;
       const isAllRestaurants = requestedRestaurantId === -1;
@@ -6523,21 +8886,21 @@ async function getVendorWorkspace(ownerUid, isSuperAdmin, requestedRestaurantId)
       }
       const restaurantIdsToQuery = isAllRestaurants ? owned.map((r) => r.id) : [target.id];
       const restaurantNameMap = new Map(owned.map((r) => [r.id, r.name]));
-      const rawMenuItems = restaurantIdsToQuery.length > 0 ? await db.select().from(foodItems).where(inArray(foodItems.restaurantId, restaurantIdsToQuery)).orderBy(desc(foodItems.id)) : [];
+      const rawMenuItems = restaurantIdsToQuery.length > 0 ? await db.select().from(foodItems).where(inArray2(foodItems.restaurantId, restaurantIdsToQuery)).orderBy(desc(foodItems.id)) : [];
       const menuItems = rawMenuItems.map((item) => ({
         ...item,
         restaurantName: restaurantNameMap.get(item.restaurantId) || target.name
       }));
-      const restOrders = restaurantIdsToQuery.length > 0 ? await db.select().from(orders).where(inArray(orders.restaurantId, restaurantIdsToQuery)).orderBy(desc(orders.createdAt)) : [];
+      const restOrders = restaurantIdsToQuery.length > 0 ? await db.select().from(orders).where(inArray2(orders.restaurantId, restaurantIdsToQuery)).orderBy(desc(orders.createdAt)) : [];
       const [ledger, payouts, jobs, applications, unreadRows, settings, allRiders, vendorCoupons] = await Promise.all([
-        restaurantIdsToQuery.length > 0 ? db.select().from(commissionLedger).where(inArray(commissionLedger.restaurantId, restaurantIdsToQuery)).orderBy(desc(commissionLedger.createdAt)) : Promise.resolve([]),
-        restaurantIdsToQuery.length > 0 ? db.select().from(restaurantPayouts).where(inArray(restaurantPayouts.restaurantId, restaurantIdsToQuery)).orderBy(desc(restaurantPayouts.requestedAt)) : Promise.resolve([]),
-        restaurantIdsToQuery.length > 0 ? db.select().from(riderJobs).where(inArray(riderJobs.restaurantId, restaurantIdsToQuery)).orderBy(desc(riderJobs.createdAt)) : Promise.resolve([]),
-        restaurantIdsToQuery.length > 0 ? db.select().from(riderJobApplications).where(inArray(riderJobApplications.restaurantId, restaurantIdsToQuery)).orderBy(desc(riderJobApplications.createdAt)) : Promise.resolve([]),
+        restaurantIdsToQuery.length > 0 ? db.select().from(commissionLedger).where(inArray2(commissionLedger.restaurantId, restaurantIdsToQuery)).orderBy(desc(commissionLedger.createdAt)) : Promise.resolve([]),
+        restaurantIdsToQuery.length > 0 ? db.select().from(restaurantPayouts).where(inArray2(restaurantPayouts.restaurantId, restaurantIdsToQuery)).orderBy(desc(restaurantPayouts.requestedAt)) : Promise.resolve([]),
+        restaurantIdsToQuery.length > 0 ? db.select().from(riderJobs).where(inArray2(riderJobs.restaurantId, restaurantIdsToQuery)).orderBy(desc(riderJobs.createdAt)) : Promise.resolve([]),
+        restaurantIdsToQuery.length > 0 ? db.select().from(riderJobApplications).where(inArray2(riderJobApplications.restaurantId, restaurantIdsToQuery)).orderBy(desc(riderJobApplications.createdAt)) : Promise.resolve([]),
         restaurantIdsToQuery.length > 0 ? db.select({ id: vendorAdminMessages.id }).from(vendorAdminMessages).where(
           and(
-            inArray(vendorAdminMessages.restaurantId, restaurantIdsToQuery),
-            eq(vendorAdminMessages.isReadByVendor, false)
+            inArray2(vendorAdminMessages.restaurantId, restaurantIdsToQuery),
+            eq2(vendorAdminMessages.isReadByVendor, false)
           )
         ) : Promise.resolve([]),
         getPlatformSettingsRow(),
@@ -6546,7 +8909,7 @@ async function getVendorWorkspace(ownerUid, isSuperAdmin, requestedRestaurantId)
           status: riders.status,
           isAvailable: riders.isAvailable
         }).from(riders).catch(() => []),
-        restaurantIdsToQuery.length > 0 ? db.select().from(coupons).where(inArray(coupons.restaurantId, restaurantIdsToQuery)).orderBy(desc(coupons.createdAt)) : Promise.resolve([])
+        restaurantIdsToQuery.length > 0 ? db.select().from(coupons).where(inArray2(coupons.restaurantId, restaurantIdsToQuery)).orderBy(desc(coupons.createdAt)) : Promise.resolve([])
       ]);
       const deliveryFinancialConfig = mergeDeliveryFinancialConfig(
         settings?.deliveryFinancialConfig || null
@@ -6577,8 +8940,8 @@ async function getRiderWorkspace(riderUid) {
   try {
     return await withDbRetry(async () => {
       const [riderRows, userRows, allOrders, allRestaurants, walletEntries, settings, allRiders] = await Promise.all([
-        db.select().from(riders).where(eq(riders.uid, riderUid)).limit(1),
-        db.select({ avatarUrl: users.avatarUrl }).from(users).where(eq(users.uid, riderUid)).limit(1),
+        db.select().from(riders).where(eq2(riders.uid, riderUid)).limit(1),
+        db.select({ avatarUrl: users.avatarUrl }).from(users).where(eq2(users.uid, riderUid)).limit(1),
         db.select().from(orders).orderBy(desc(orders.createdAt)),
         db.select({
           id: restaurants.id,
@@ -6588,7 +8951,7 @@ async function getRiderWorkspace(riderUid) {
           address: restaurants.address,
           phone: restaurants.phone
         }).from(restaurants),
-        db.select().from(riderWalletLedger).where(eq(riderWalletLedger.riderUid, riderUid)).orderBy(desc(riderWalletLedger.createdAt)),
+        db.select().from(riderWalletLedger).where(eq2(riderWalletLedger.riderUid, riderUid)).orderBy(desc(riderWalletLedger.createdAt)),
         getPlatformSettingsRow(),
         db.select().from(riders)
       ]);
@@ -6658,9 +9021,11 @@ async function getAdminWorkspace() {
         adminPinCreds,
         allTransactions,
         allWalletLedger,
-        allReviews
+        allReviews,
+        allServiceAreas,
+        recentEmailLogs
       ] = await Promise.all([
-        db.select().from(restaurants).orderBy(desc(restaurants.createdAt)),
+        db.select().from(restaurants).orderBy(desc(restaurants.orderingEnabled), asc(restaurants.id)),
         db.select().from(foodItems).orderBy(desc(foodItems.id)),
         db.select().from(orders).orderBy(desc(orders.createdAt)),
         db.select().from(users).orderBy(desc(users.createdAt)),
@@ -6673,7 +9038,9 @@ async function getAdminWorkspace() {
         db.select({ email: localCredentials.email }).from(localCredentials).where(like(localCredentials.email, "__admin_pin__:%")),
         db.select().from(paymentTransactions).orderBy(desc(paymentTransactions.createdAt)).limit(250),
         db.select().from(riderWalletLedger).orderBy(desc(riderWalletLedger.createdAt)).limit(300),
-        db.select().from(reviews).orderBy(desc(reviews.createdAt)).limit(200)
+        db.select().from(reviews).orderBy(desc(reviews.createdAt)).limit(200),
+        getFoodronServiceAreas(),
+        db.select().from(orderEmailLogs).orderBy(desc(orderEmailLogs.sentAt)).limit(80)
       ]);
       const adminPinEmailSet = new Set(PROTECTED_SUPER_ADMIN_EMAILS);
       for (const row of adminPinCreds) {
@@ -6715,7 +9082,9 @@ async function getAdminWorkspace() {
         dhakaZoneCoverage,
         paymentTransactions: allTransactions,
         riderWalletLedger: allWalletLedger,
-        reviews: allReviews
+        reviews: allReviews,
+        serviceAreas: allServiceAreas,
+        emailLogs: recentEmailLogs
       };
     });
   } catch (error) {
@@ -6730,16 +9099,16 @@ function buildNotificationRecipientFilter(uid, role) {
   const isAdmin = cleanRole === "admin" || cleanRole === "super_admin";
   const roleBroadcastUid = `role-${cleanRole}`;
   return isAdmin ? or(
-    eq(notifications.recipientUid, cleanUid),
-    eq(notifications.recipientUid, "broadcast-all"),
-    eq(notifications.recipientUid, roleBroadcastUid),
-    eq(notifications.recipientUid, "role-admin"),
-    eq(notifications.recipientUid, "role-super_admin"),
-    eq(notifications.recipientUid, "demo-admin-uid")
+    eq2(notifications.recipientUid, cleanUid),
+    eq2(notifications.recipientUid, "broadcast-all"),
+    eq2(notifications.recipientUid, roleBroadcastUid),
+    eq2(notifications.recipientUid, "role-admin"),
+    eq2(notifications.recipientUid, "role-super_admin"),
+    eq2(notifications.recipientUid, "demo-admin-uid")
   ) : or(
-    eq(notifications.recipientUid, cleanUid),
-    eq(notifications.recipientUid, "broadcast-all"),
-    eq(notifications.recipientUid, roleBroadcastUid)
+    eq2(notifications.recipientUid, cleanUid),
+    eq2(notifications.recipientUid, "broadcast-all"),
+    eq2(notifications.recipientUid, roleBroadcastUid)
   );
 }
 async function getNotificationsForUser(uid, role) {
@@ -6757,7 +9126,7 @@ async function getNotificationsForUser(uid, role) {
 async function getCustomerFavorites(customerUid) {
   try {
     return await withDbRetry(
-      () => db.select().from(favorites).where(eq(favorites.customerUid, customerUid))
+      () => db.select().from(favorites).where(eq2(favorites.customerUid, customerUid))
     );
   } catch (error) {
     console.error("Failed to fetch favorites:", error);
@@ -6767,9 +9136,9 @@ async function getCustomerFavorites(customerUid) {
 async function toggleCustomerFavorite(customerUid, restaurantId) {
   try {
     return await withDbRetry(async () => {
-      const existing = await db.select().from(favorites).where(and(eq(favorites.customerUid, customerUid), eq(favorites.restaurantId, restaurantId)));
+      const existing = await db.select().from(favorites).where(and(eq2(favorites.customerUid, customerUid), eq2(favorites.restaurantId, restaurantId)));
       if (existing.length > 0) {
-        await db.delete(favorites).where(and(eq(favorites.customerUid, customerUid), eq(favorites.restaurantId, restaurantId)));
+        await db.delete(favorites).where(and(eq2(favorites.customerUid, customerUid), eq2(favorites.restaurantId, restaurantId)));
         return { favorited: false };
       }
       await db.insert(favorites).values({ customerUid, restaurantId });
@@ -6836,7 +9205,7 @@ function buildReviewNotificationForOwner(opts) {
 
 // src/middleware/auth.ts
 import crypto from "node:crypto";
-import { eq as eq2, sql as sql2 } from "drizzle-orm";
+import { eq as eq3, sql as sql2 } from "drizzle-orm";
 
 // src/lib/supabase-admin.ts
 import { createClient } from "@supabase/supabase-js";
@@ -6911,10 +9280,10 @@ async function getOrCreateUser(uid, email, fullName, defaultRole = "customer") {
   const isPrimaryAdmin = isProtectedSuperAdminEmail(emailLower);
   try {
     return await withDbRetry(async () => {
-      const existing = await db.select().from(users).where(eq2(users.uid, uid)).limit(1);
+      const existing = await db.select().from(users).where(eq3(users.uid, uid)).limit(1);
       if (existing.length > 0) {
         if (isPrimaryAdmin && existing[0].role !== "super_admin") {
-          const promoted = await db.update(users).set({ role: "super_admin", updatedAt: /* @__PURE__ */ new Date() }).where(eq2(users.id, existing[0].id)).returning();
+          const promoted = await db.update(users).set({ role: "super_admin", updatedAt: /* @__PURE__ */ new Date() }).where(eq3(users.id, existing[0].id)).returning();
           return promoted[0];
         }
         return existing[0];
@@ -6925,7 +9294,7 @@ async function getOrCreateUser(uid, email, fullName, defaultRole = "customer") {
         const nextRole = isPrimaryAdmin ? "super_admin" : current.role;
         const nextName = fullName && fullName.trim() && (current.fullName.startsWith("Foodora") || current.fullName.startsWith("Foodron")) ? fullName.trim() : current.fullName;
         if (nextRole !== current.role || nextName !== current.fullName) {
-          const updated = await db.update(users).set({ role: nextRole, fullName: nextName, updatedAt: /* @__PURE__ */ new Date() }).where(eq2(users.id, current.id)).returning();
+          const updated = await db.update(users).set({ role: nextRole, fullName: nextName, updatedAt: /* @__PURE__ */ new Date() }).where(eq3(users.id, current.id)).returning();
           return updated[0];
         }
         return current;
@@ -7031,6 +9400,494 @@ var requireRole = (allowedRoles) => {
   };
 };
 
+// src/lib/affiliate-restaurant-logic.ts
+function normalizePricingMode(raw) {
+  return String(raw || "").trim().toLowerCase() === "affiliate_markup" ? "affiliate_markup" : "commission_deduct";
+}
+function computeAffiliateMarkedUpPrice(params) {
+  const mode = normalizePricingMode(params.pricingMode);
+  const safeBase = Math.max(1, Math.round(Number(params.basePrice) || 0));
+  if (mode !== "affiliate_markup") {
+    return {
+      basePrice: safeBase,
+      customerPrice: safeBase,
+      affiliateCommission: 0,
+      pricingMode: "commission_deduct"
+    };
+  }
+  const cType = String(params.commissionType || "percentage").trim().toLowerCase();
+  if (cType === "fixed") {
+    const fixed = Math.max(0, Math.round(Number(params.fixedCommission) || 0));
+    return {
+      basePrice: safeBase,
+      customerPrice: safeBase + fixed,
+      affiliateCommission: fixed,
+      pricingMode: "affiliate_markup"
+    };
+  }
+  const pct = Math.max(0, Math.min(200, Number(params.commissionRate) || 0));
+  const markup = Math.round(safeBase * pct / 100);
+  return {
+    basePrice: safeBase,
+    customerPrice: safeBase + markup,
+    affiliateCommission: markup,
+    pricingMode: "affiliate_markup"
+  };
+}
+function deriveBasePriceFromSitePrice(params) {
+  const safeSite = Math.max(1, Math.round(Number(params.sitePrice) || 0));
+  const cType = String(params.commissionType || "percentage").trim().toLowerCase();
+  if (cType === "fixed") {
+    const fixed = Math.max(0, Math.round(Number(params.fixedCommission) || 0));
+    return Math.max(1, safeSite - fixed);
+  }
+  const pct = Math.max(0, Math.min(200, Number(params.commissionRate) || 0));
+  if (pct <= 0) return safeSite;
+  return Math.max(1, Math.round(safeSite / (1 + pct / 100)));
+}
+function isPrivateOrBlockedIpv4(host) {
+  const parts = host.split(".").map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) {
+    return false;
+  }
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
+  return false;
+}
+function isSafeExternalMenuUrl(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed || trimmed.length > 1e3) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host) return false;
+    if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host === "metadata.google.internal") {
+      return false;
+    }
+    if (host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+      return false;
+    }
+    if (isPrivateOrBlockedIpv4(host)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+function stripHtmlTags(raw) {
+  return String(raw || "").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/\s+/g, " ").trim();
+}
+function resolveMaybeRelativeUrl(candidate, baseUrl) {
+  const clean = String(candidate || "").trim();
+  if (!clean) return "";
+  if (clean.startsWith("/src/assets/")) return clean;
+  try {
+    const u = new URL(clean, baseUrl);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      return u.toString();
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+function parseBdtPriceValue(raw) {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const rounded = Math.round(raw);
+    return rounded >= 15 && rounded <= 35e3 ? rounded : null;
+  }
+  const str = String(raw || "").replace(/[০-৯]/g, (ch) => String("\u09E6\u09E7\u09E8\u09E9\u09EA\u09EB\u09EC\u09ED\u09EE\u09EF".indexOf(ch))).replace(/,/g, "");
+  const match = str.match(/(?:৳|BDT|Tk\.?|Taka)\s*([0-9]{2,5}(?:\.[0-9]{1,2})?)/i) || str.match(/([0-9]{2,5}(?:\.[0-9]{1,2})?)\s*(?:৳|BDT|Tk\.?|Taka)/i) || str.match(/^\s*([0-9]{2,5}(?:\.[0-9]{1,2})?)\s*$/);
+  if (!match) return null;
+  const num = Math.round(Number(match[1]));
+  return num >= 15 && num <= 35e3 ? num : null;
+}
+function pushUniqueParsedItem(list, seenNames, item, defaults) {
+  const cleanName = stripHtmlTags(item.name || "").slice(0, 120);
+  const price = typeof item.basePrice === "number" ? Math.round(item.basePrice) : null;
+  if (!cleanName || cleanName.length < 2 || !price || price < 15 || price > 35e3) {
+    return;
+  }
+  const key = cleanName.toLowerCase().replace(/\s+/g, " ");
+  if (seenNames.has(key)) return;
+  seenNames.add(key);
+  const cleanBn = stripHtmlTags(item.nameBn || "") || cleanName;
+  const cleanCat = stripHtmlTags(item.category || "") || defaults.category;
+  const cleanDesc = stripHtmlTags(item.description || "").slice(0, 260);
+  const img = resolveMaybeRelativeUrl(item.imageUrl || "", defaults.sourceUrl) || defaults.imageUrl;
+  const itemUrl = resolveMaybeRelativeUrl(item.sourceItemUrl || "", defaults.sourceUrl) || defaults.sourceUrl;
+  list.push({
+    name: cleanName,
+    nameBn: cleanBn,
+    category: cleanCat,
+    basePrice: price,
+    description: cleanDesc,
+    imageUrl: img,
+    inStock: item.inStock !== false,
+    sourceItemUrl: itemUrl
+  });
+}
+function collectJsonMenuObjects(node, currentCategory, out) {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      collectJsonMenuObjects(child, currentCategory, out);
+    }
+    return;
+  }
+  const rec = node;
+  const nodeType = String(rec["@type"] || "").toLowerCase();
+  const nextCategory = nodeType.includes("menusection") && typeof rec.name === "string" ? rec.name : typeof rec.category === "string" && rec.category.trim() ? rec.category.trim() : currentCategory;
+  const rawPrice = rec.basePrice ?? rec.price ?? rec.amount ?? (rec.offers && typeof rec.offers === "object" ? rec.offers.price ?? rec.offers.lowPrice : void 0);
+  const parsedPrice = parseBdtPriceValue(rawPrice);
+  const rawName = typeof rec.name === "string" ? rec.name : typeof rec.title === "string" ? rec.title : "";
+  if (rawName && parsedPrice !== null && !nodeType.includes("restaurant")) {
+    const imgRaw = Array.isArray(rec.image) ? String(rec.image[0] || "") : typeof rec.image === "string" ? rec.image : typeof rec.imageUrl === "string" ? rec.imageUrl : "";
+    const availabilityRaw = rec.offers && typeof rec.offers === "object" ? String(rec.offers.availability || "") : "";
+    const isOut = rec.inStock === false || rec.isAvailable === false || availabilityRaw.toLowerCase().includes("outofstock");
+    out.push({
+      name: rawName,
+      nameBn: typeof rec.nameBn === "string" ? rec.nameBn : rawName,
+      category: nextCategory,
+      basePrice: parsedPrice,
+      description: typeof rec.description === "string" ? rec.description : "",
+      imageUrl: imgRaw,
+      inStock: !isOut,
+      sourceItemUrl: typeof rec.url === "string" ? rec.url : ""
+    });
+  }
+  for (const key of ["items", "menu", "menuItems", "products", "dishes", "hasMenu", "hasMenuSection", "hasMenuItem", "@graph"]) {
+    if (rec[key]) {
+      collectJsonMenuObjects(rec[key], nextCategory, out);
+    }
+  }
+}
+function parseRestaurantWebsiteMenu(rawContent, options) {
+  const trimmed = String(rawContent || "").trim();
+  if (!trimmed) return [];
+  const defaults = {
+    category: options.defaultCategory || "Specials",
+    imageUrl: options.fallbackImageUrl || "/src/assets/images/food_kacchi_biriyani_1794831373742.jpg",
+    sourceUrl: options.sourceUrl
+  };
+  const results = [];
+  const seenNames = /* @__PURE__ */ new Set();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const collected = [];
+      collectJsonMenuObjects(parsed, defaults.category, collected);
+      for (const entry of collected) {
+        pushUniqueParsedItem(results, seenNames, entry, defaults);
+      }
+      if (results.length > 0) return results.slice(0, 60);
+    } catch {
+    }
+  }
+  const jsonLdRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let ldMatch = null;
+  while ((ldMatch = jsonLdRegex.exec(trimmed)) !== null) {
+    try {
+      const parsed = JSON.parse(ldMatch[1].trim());
+      const collected = [];
+      collectJsonMenuObjects(parsed, defaults.category, collected);
+      for (const entry of collected) {
+        pushUniqueParsedItem(results, seenNames, entry, defaults);
+      }
+    } catch {
+    }
+  }
+  if (results.length > 0) return results.slice(0, 60);
+  const blockRegex = /<(article|li|tr|div)\b[^>]*(?:menu|item|dish|product|food|card|row)?[^>]*>([\s\S]{10,1800}?)<\/\1>/gi;
+  let blockMatch = null;
+  while ((blockMatch = blockRegex.exec(trimmed)) !== null) {
+    const chunk = blockMatch[2];
+    const priceMatch = chunk.match(/(?:৳|BDT|Tk\.?|Taka)\s*([0-9০-৯,]{2,6})|([0-9০-৯,]{2,6})\s*(?:৳|BDT|Tk\.?|Taka)/i);
+    if (!priceMatch) continue;
+    const price = parseBdtPriceValue(priceMatch[0]);
+    if (!price) continue;
+    const titleMatch = chunk.match(/<(?:h[1-5]|strong|dt|th)[^>]*>([\s\S]*?)<\/(?:h[1-5]|strong|dt|th)>/i) || chunk.match(/class=["'][^"']*(?:title|name|dish|item-name)[^"']*["'][^>]*>([\s\S]*?)<\/[a-z0-9]+>/i);
+    let titleText = titleMatch ? stripHtmlTags(titleMatch[1]) : "";
+    if (!titleText) {
+      const strippedChunk = stripHtmlTags(chunk);
+      const beforePrice = strippedChunk.split(priceMatch[0])[0]?.trim() || "";
+      if (beforePrice.length >= 3 && beforePrice.length <= 90) {
+        titleText = beforePrice;
+      }
+    }
+    if (!titleText || titleText.length < 3 || titleText.length > 100) continue;
+    const descMatch = chunk.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+    const imgMatch = chunk.match(/<img[^>]*src=["']([^"']+)["']/i);
+    const linkMatch = chunk.match(/<a[^>]*href=["']([^"']+)["']/i);
+    const descText = descMatch ? stripHtmlTags(descMatch[1]) : "";
+    pushUniqueParsedItem(
+      results,
+      seenNames,
+      {
+        name: titleText,
+        nameBn: titleText,
+        category: defaults.category,
+        basePrice: price,
+        description: descText && descText !== titleText ? descText : "",
+        imageUrl: imgMatch ? imgMatch[1] : "",
+        sourceItemUrl: linkMatch ? linkMatch[1] : "",
+        inStock: !/out of stock|sold out|unavailable/i.test(chunk)
+      },
+      defaults
+    );
+  }
+  return results.slice(0, 60);
+}
+var IMG_BIRIYANI2 = "/src/assets/images/food_kacchi_biriyani_1794831373742.jpg";
+var IMG_DESSERT2 = "/src/assets/images/food_cafe_dessert_1794831375892.jpg";
+var IMG_KABAB2 = "/src/assets/images/food_tandoori_kabab_1794831377175.jpg";
+var IMG_BURGER2 = "/src/assets/images/food_gourmet_burger_1794831375029.jpg";
+var PARTNER_WEBSITE_FEED_CATALOG = [
+  {
+    keywords: ["kacchi bhai", "kacchibhai"],
+    websiteUrl: "https://kacchibhai.com",
+    items: [
+      {
+        category: "Biriyani",
+        name: "Basmati Mutton Kacchi (Half)",
+        nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09BF \u0996\u09BE\u09B8\u09BF\u09B0 \u0995\u09BE\u099A\u09CD\u099A\u09BF (\u09B9\u09BE\u09AB)",
+        basePrice: 300,
+        description: "Signature Kacchi Bhai aromatic basmati rice with tender mutton & potato.",
+        imageUrl: IMG_BIRIYANI2
+      },
+      {
+        category: "Biriyani",
+        name: "Basmati Mutton Kacchi (Full)",
+        nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09BF \u0996\u09BE\u09B8\u09BF\u09B0 \u0995\u09BE\u099A\u09CD\u099A\u09BF (\u09AB\u09C1\u09B2)",
+        basePrice: 540,
+        description: "Full plate basmati kacchi biriyani slow-cooked in spiced ghee.",
+        imageUrl: IMG_BIRIYANI2
+      },
+      {
+        category: "Biriyani",
+        name: "Kacchi Khadok Platter with Borhani & Firni",
+        nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u0996\u09BE\u09A6\u0995 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09BE\u09B0 (\u09AC\u09CB\u09B0\u09B9\u09BE\u09A8\u09BF \u0993 \u09AB\u09BF\u09B0\u09A8\u09BF\u09B8\u09B9)",
+        basePrice: 440,
+        description: "Complete feast box featuring basmati kacchi, shahi borhani, and firni.",
+        imageUrl: IMG_BIRIYANI2
+      },
+      {
+        category: "Biriyani",
+        name: "Shahi Morog Polao (Special)",
+        nameBn: "\u09B6\u09BE\u09B9\u09C0 \u09AE\u09CB\u09B0\u0997 \u09AA\u09CB\u09B2\u09BE\u0993 (\u09B8\u09CD\u09AA\u09C7\u09B6\u09BE\u09B2)",
+        basePrice: 270,
+        description: "Fragrant chinigura polao topped with traditional Dhaka chicken roast.",
+        imageUrl: IMG_BIRIYANI2
+      },
+      {
+        category: "Kabab",
+        name: "Beef Jali Kabab & Badam Sharbat Combo",
+        nameBn: "\u09AC\u09BF\u09AB \u099C\u09BE\u09B2\u09BF \u0995\u09BE\u09AC\u09BE\u09AC \u0993 \u09AC\u09BE\u09A6\u09BE\u09AE \u09B6\u09B0\u09AC\u09A4",
+        basePrice: 180,
+        description: "Crisp egg-crusted minced beef kabab paired with chilled badam sharbat.",
+        imageUrl: IMG_KABAB2
+      }
+    ]
+  },
+  {
+    keywords: ["sultan's dine", "sultans dine", "sultansdine"],
+    websiteUrl: "https://sultansdinebd.com",
+    items: [
+      {
+        category: "Biriyani",
+        name: "Kacchi Biryani (1 Person)",
+        nameBn: "\u09B8\u09C1\u09B2\u09A4\u09BE\u09A8\u09B8 \u09A1\u09BE\u0987\u09A8 \u0996\u09BE\u09B8\u09BF\u09B0 \u0995\u09BE\u099A\u09CD\u099A\u09BF",
+        basePrice: 299,
+        description: "Iconic Old Dhaka style mutton kacchi cooked in copper handis.",
+        imageUrl: IMG_BIRIYANI2
+      },
+      {
+        category: "Biriyani",
+        name: "Kacchi Platter (Borhani + Roast + Firni)",
+        nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09BE\u09B0 (\u09B0\u09CB\u09B8\u09CD\u099F, \u09AC\u09CB\u09B0\u09B9\u09BE\u09A8\u09BF \u0993 \u09AB\u09BF\u09B0\u09A8\u09BF)",
+        basePrice: 460,
+        description: "Sultan signature feast platter with chicken roast, borhani & firni.",
+        imageUrl: IMG_BIRIYANI2
+      },
+      {
+        category: "Coffee & Drinks",
+        name: "Sultan Shahi Borhani (250ml)",
+        nameBn: "\u09B8\u09C1\u09B2\u09A4\u09BE\u09A8 \u09B6\u09BE\u09B9\u09C0 \u09AC\u09CB\u09B0\u09B9\u09BE\u09A8\u09BF",
+        basePrice: 75,
+        description: "Cool mint-yogurt spiced beverage brewed for rich biriyani meals.",
+        imageUrl: IMG_DESSERT2
+      }
+    ]
+  },
+  {
+    keywords: ["chillox"],
+    websiteUrl: "https://chilloxburgers.com",
+    items: [
+      {
+        category: "Burger",
+        name: "Beef Cheese Overload Burger",
+        nameBn: "\u09AC\u09BF\u09AB \u099A\u09BF\u099C \u0993\u09AD\u09BE\u09B0\u09B2\u09CB\u09A1 \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        basePrice: 280,
+        description: "Flame-grilled beef patty with double cheddar & signature sauce.",
+        imageUrl: IMG_BURGER2
+      },
+      {
+        category: "Burger",
+        name: "Smoky BBQ Beef Burger",
+        nameBn: "\u09B8\u09CD\u09AE\u09CB\u0995\u09BF \u09AC\u09BF\u09AC\u09BF\u0995\u09BF\u0989 \u09AC\u09BF\u09AB \u09AC\u09BE\u09B0\u09CD\u0997\u09BE\u09B0",
+        basePrice: 265,
+        description: "Chargrilled beef patty with hickory BBQ glaze and caramelized onions.",
+        imageUrl: IMG_BURGER2
+      }
+    ]
+  }
+];
+function matchPartnerWebsiteFeedFallback(restaurantNameOrUrl) {
+  const hay = String(restaurantNameOrUrl || "").toLowerCase();
+  for (const preset of PARTNER_WEBSITE_FEED_CATALOG) {
+    if (preset.keywords.some((kw) => hay.includes(kw))) {
+      return {
+        websiteUrl: preset.websiteUrl,
+        items: preset.items.map((item) => ({
+          ...item,
+          inStock: true,
+          sourceItemUrl: preset.websiteUrl
+        }))
+      };
+    }
+  }
+  return null;
+}
+function escapeHtmlText(str) {
+  return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function escapeXmlSafe(str) {
+  return escapeHtmlText(str);
+}
+function buildAffiliateMerchantOrderTemplate(input) {
+  const niceStatus = input.status.replace(/_/g, " ").toUpperCase();
+  const isNew = input.eventKind === "new_order";
+  const isSelfDelivery = String(input.deliveryMode || "").toLowerCase() === "restaurant";
+  const isPostDeliveryBkash = String(input.paymentSplitMode || "").toLowerCase() === "pay_after_delivery_bkash";
+  const isAffiliateMarkup = normalizePricingMode(input.pricingMode) === "affiliate_markup" || (Number(input.affiliateBaseSubtotal) || 0) > 0;
+  const basePayout = (Number(input.affiliateBaseSubtotal) || 0) > 0 ? Number(input.affiliateBaseSubtotal) : Number(input.restaurantEarnings) || input.totalAmount;
+  const cleanOrderIdTag = input.orderNumber.startsWith("#") ? input.orderNumber : `#${input.orderNumber}`;
+  const recipientRole = input.recipientRole === "admin" ? "admin" : "restaurant";
+  const isAdminRecipient = recipientRole === "admin";
+  const subject = isAdminRecipient ? isNew ? `[Admin Alert] New FOODRON Customer Order \u2013 ${cleanOrderIdTag} (${input.restaurantName})` : `[Admin Alert] FOODRON Order Update ${cleanOrderIdTag} (${niceStatus}) \u2013 ${input.restaurantName}` : isNew ? `New FOODRON Customer Order \u2013 ${cleanOrderIdTag}` : `FOODRON Order Update ${cleanOrderIdTag} (${niceStatus}) \u2013 ${input.restaurantName}`;
+  const canRespond = ["pending_confirmation", "confirmed"].includes(input.status);
+  const actionButtonsHtml = [
+    input.acceptOrderUrl && canRespond ? `<a href="${escapeXmlSafe(input.acceptOrderUrl)}" style="display:inline-block;background:#047857;color:#ffffff;text-decoration:none;font-weight:bold;padding:11px 16px;border-radius:10px;font-size:13px;margin-right:8px;margin-bottom:8px;">\u2713 Accept Order \xB7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0997\u09CD\u09B0\u09B9\u09A3 \u0995\u09B0\u09C1\u09A8</a>` : "",
+    input.rejectOrderUrl && canRespond ? `<a href="${escapeXmlSafe(input.rejectOrderUrl)}" style="display:inline-block;background:#DC2626;color:#ffffff;text-decoration:none;font-weight:bold;padding:11px 16px;border-radius:10px;font-size:13px;margin-right:8px;margin-bottom:8px;">\u2715 Reject Order \xB7 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AA\u09CD\u09B0\u09A4\u09CD\u09AF\u09BE\u0996\u09CD\u09AF\u09BE\u09A8 \u0995\u09B0\u09C1\u09A8</a>` : "",
+    input.dispatchDeliveryUrl && ["accepted", "preparing", "ready"].includes(input.status) ? `<a href="${escapeXmlSafe(input.dispatchDeliveryUrl)}" style="display:inline-block;background:#2563EB;color:#ffffff;text-decoration:none;font-weight:bold;padding:11px 16px;border-radius:10px;font-size:13px;margin-right:8px;margin-bottom:8px;">\u{1F6F5} Out for Delivery \xB7 \u09B0\u09BE\u0987\u09A1\u09BE\u09B0 \u09AC\u09C7\u09B0 \u09B9\u09DF\u09C7\u099B\u09C7</a>` : "",
+    input.deliverOrderUrl && ["accepted", "preparing", "ready", "on_the_way"].includes(input.status) ? `<a href="${escapeXmlSafe(input.deliverOrderUrl)}" style="display:inline-block;background:#E21B70;color:#ffffff;text-decoration:none;font-weight:bold;padding:11px 16px;border-radius:10px;font-size:13px;margin-right:8px;margin-bottom:8px;">\u2705 Mark Delivered \xB7 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09CD\u09AA\u09A8\u09CD\u09A8</a>` : ""
+  ].filter(Boolean).join("");
+  const itemsList = Array.isArray(input.items) ? input.items : [];
+  const itemsRowsHtml = itemsList.slice(0, 25).map((it) => {
+    const unitPrice = Number(it.unitPrice || Math.round(it.lineTotal / Math.max(1, it.quantity)));
+    const baseLine = typeof it.basePrice === "number" && it.basePrice > 0 ? it.basePrice * it.quantity : it.lineTotal;
+    return `<tr style="border-top:1px solid #F3F4F6;">
+        <td style="padding:8px 6px;"><strong>${it.quantity}x</strong> ${escapeXmlSafe(it.name)}${it.variation ? ` <span style="color:#6B7280;">(${escapeXmlSafe(it.variation)})</span>` : ""}</td>
+        <td style="padding:8px 6px;text-align:right;color:#4B5563;">\u09F3${unitPrice}</td>
+        <td style="padding:8px 6px;text-align:right;color:#047857;font-weight:bold;">\u09F3${baseLine}</td>
+        <td style="padding:8px 6px;text-align:right;font-weight:bold;color:#111827;">\u09F3${it.lineTotal}</td>
+      </tr>`;
+  }).join("");
+  const settlementSummaryHtml = `
+    <div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;padding:12px 14px;margin:12px 0;font-size:12px;color:#065F46;">
+      <p style="margin:0 0 6px;font-weight:bold;font-size:13px;">FOODRON Order Settlement &amp; Fulfillment Info</p>
+      <p style="margin:3px 0;"><strong>Delivery Mode:</strong> ${isSelfDelivery ? "Restaurant Own Delivery Rider (\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u0986\u09AA\u09A8\u09BE\u09B0 \u09A8\u09BF\u099C\u09B8\u09CD\u09AC \u09B0\u09BE\u0987\u09A1\u09BE\u09B0 \u09A6\u09BF\u09DF\u09C7 \u09B8\u09AE\u09CD\u09AA\u09A8\u09CD\u09A8 \u0995\u09B0\u09C1\u09A8)" : "FOODRON / Platform Delivery Fleet"}</p>
+      <p style="margin:3px 0;"><strong>Restaurant Payable Value:</strong> \u09F3${basePayout}</p>
+      ${isAffiliateMarkup && typeof input.platformCommission === "number" ? `<p style="margin:3px 0;"><strong>Customer Subtotal (incl. FOODRON Commission \u09F3${input.platformCommission}):</strong> \u09F3${input.subtotal ?? input.totalAmount}</p>` : ""}
+      <p style="margin:3px 0;"><strong>Payment Method:</strong> ${isPostDeliveryBkash ? "bKash on site after delivery completes (\u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF \u09B8\u09AE\u09CD\u09AA\u09A8\u09CD\u09A8 \u09B9\u09B2\u09C7 \u0997\u09CD\u09B0\u09BE\u09B9\u0995 \u09B8\u09BE\u0987\u099F \u09A5\u09C7\u0995\u09C7 \u09AC\u09BF\u0995\u09BE\u09B6\u09C7 \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F \u0995\u09B0\u09AC\u09C7)." : `${escapeXmlSafe(String(input.paymentMethod || "cod").toUpperCase())} (${escapeXmlSafe(
+    String(input.paymentStatus || "pending").toUpperCase()
+  )})`}</p>
+    </div>
+  `;
+  const customerEmailText = input.customerEmail?.trim() ? input.customerEmail.trim() : "Not provided";
+  const instructionsText = input.specialInstructions?.trim() ? input.specialInstructions.trim() : "None";
+  const roleBadgeHtml = isAdminRecipient ? `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#111827;color:#ffffff;font-size:10px;font-weight:bold;letter-spacing:0.05em;text-transform:uppercase;margin-bottom:8px;">TO: PLATFORM ADMIN \xB7 \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8 \u09A8\u09CB\u099F\u09BF\u09AB\u09BF\u0995\u09C7\u09B6\u09A8</span>` : `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:#FFF0F6;border:1px solid #FBCFE8;color:#E21B70;font-size:10px;font-weight:bold;letter-spacing:0.05em;text-transform:uppercase;margin-bottom:8px;">TO: RESTAURANT OWNER \xB7 \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u09AE\u09BE\u09B2\u09BF\u0995</span>`;
+  const greetingHtml = isAdminRecipient ? `<p style="margin:0 0 4px;font-size:15px;font-weight:bold;color:#111827;">Dear Admin (Foodron BD Operations),</p>
+       <p style="margin:0 0 12px;font-size:12px;color:#4B5563;">\u09AA\u09CD\u09B0\u09BF\u09DF \u0985\u09CD\u09AF\u09BE\u09A1\u09AE\u09BF\u09A8, \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09AB\u09B0\u09CD\u09AE\u09C7\u09B0 \u09A8\u09A4\u09C1\u09A8 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0/\u09B8\u09CD\u099F\u09CB\u09B0 \u0986\u09AA\u09A1\u09C7\u099F \u09AE\u09A8\u09BF\u099F\u09B0\u09BF\u0982 \u09A4\u09A5\u09CD\u09AF \u09A8\u09BF\u099A\u09C7 \u09A6\u09C7\u0993\u09DF\u09BE \u09B9\u09B2\u09CB:</p>` : `<p style="margin:0 0 4px;font-size:15px;font-weight:bold;color:#111827;">Dear ${escapeXmlSafe(
+    input.restaurantName
+  )} Partner (Restaurant Owner),</p>
+       <p style="margin:0 0 12px;font-size:12px;color:#4B5563;">\u09AA\u09CD\u09B0\u09BF\u09DF ${escapeXmlSafe(
+    input.restaurantName
+  )} \u09AA\u09BE\u09B0\u09CD\u099F\u09A8\u09BE\u09B0, \u0986\u09AA\u09A8\u09BE\u09B0 \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F\u09C7\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u09AC\u09BF\u09B8\u09CD\u09A4\u09BE\u09B0\u09BF\u09A4 \u09A8\u09BF\u099A\u09C7 \u09A6\u09C7\u0993\u09DF\u09BE \u09B9\u09B2\u09CB:</p>`;
+  const html = `<!doctype html>
+<html>
+  <body style="font-family:Arial,sans-serif;background:#F8F9FA;padding:24px;color:#2E3138;">
+    <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;padding:24px;border:1px solid #E5E7EB;">
+      ${roleBadgeHtml}
+      <p style="margin:0 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.06em;text-transform:uppercase;color:#E21B70;">${isAdminRecipient ? "FOODRON Platform Admin Monitoring \xB7 Dhaka" : "FOODRON Restaurant Partner Dispatch \xB7 Dhaka"}</p>
+      <h2 style="margin:0 0 4px;font-size:20px;color:#111827;">${isNew ? `New FOODRON Customer Order \u2013 ${escapeXmlSafe(cleanOrderIdTag)}` : `Order Update ${escapeXmlSafe(cleanOrderIdTag)}`}</h2>
+      <p style="margin:0 0 12px;font-size:13px;color:#E21B70;font-weight:bold;">${escapeXmlSafe(
+    input.restaurantName
+  )} \xB7 Status: ${escapeXmlSafe(niceStatus)}</p>
+      ${greetingHtml}
+
+      <div style="background:#FFF7FA;border:1px solid #FBCFE8;border-radius:12px;padding:14px;font-size:13px;margin-bottom:14px;">
+        <p style="margin:3px 0;"><strong>Order ID:</strong> ${escapeXmlSafe(cleanOrderIdTag)}</p>
+        <p style="margin:3px 0;"><strong>Customer Name:</strong> ${escapeXmlSafe(input.customerName)}</p>
+        <p style="margin:3px 0;"><strong>Customer Phone:</strong> ${escapeXmlSafe(input.customerPhone || "N/A")}</p>
+        <p style="margin:3px 0;"><strong>Customer Email:</strong> ${escapeXmlSafe(customerEmailText)}</p>
+        <p style="margin:3px 0;"><strong>Delivery Area:</strong> ${escapeXmlSafe(input.deliveryArea)}</p>
+        <p style="margin:3px 0;"><strong>Delivery Address:</strong> ${escapeXmlSafe(input.deliveryAddress || "Dhaka")}</p>
+        <p style="margin:3px 0;"><strong>Special Instructions:</strong> ${escapeXmlSafe(instructionsText)}</p>
+        <p style="margin:3px 0;"><strong>Total Amount:</strong> \u09F3${input.totalAmount}${typeof input.deliveryFee === "number" ? ` (incl. \u09F3${input.deliveryFee} delivery)` : ""}</p>
+      </div>
+
+      ${settlementSummaryHtml}
+
+      ${itemsRowsHtml ? `<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:16px;">
+              <thead>
+                <tr style="background:#F9FAFB;color:#6B7280;text-align:left;">
+                  <th style="padding:8px 6px;">Item &amp; Qty</th>
+                  <th style="padding:8px 6px;text-align:right;">Unit Price</th>
+                  <th style="padding:8px 6px;text-align:right;">Base</th>
+                  <th style="padding:8px 6px;text-align:right;">Total</th>
+                </tr>
+              </thead>
+              <tbody>${itemsRowsHtml}</tbody>
+            </table>` : ""}
+
+      ${actionButtonsHtml ? `<div style="margin:16px 0 8px;">${actionButtonsHtml}</div>` : ""}
+
+      <a href="${escapeXmlSafe(input.trackingUrl)}" style="display:inline-block;background:#111827;color:#ffffff;text-decoration:none;font-weight:bold;padding:10px 16px;border-radius:10px;font-size:12px;">Open Live Tracking View</a>
+      <p style="margin:10px 0 0;font-size:11px;color:#6B7280;word-break:break-all;">Tracking Link: ${escapeXmlSafe(
+    input.trackingUrl
+  )}</p>
+    </div>
+  </body>
+</html>`;
+  const itemsText = itemsList.map(
+    (it) => `- ${it.quantity}x ${it.name}${it.variation ? ` (${it.variation})` : ""} @ BDT ${it.unitPrice || Math.round(it.lineTotal / Math.max(1, it.quantity))} = BDT ${it.lineTotal}`
+  ).join("\n");
+  const text2 = `${input.restaurantName} - Order ${cleanOrderIdTag} (${niceStatus})
+Order ID: ${cleanOrderIdTag}
+Customer Name: ${input.customerName}
+Customer Phone: ${input.customerPhone || "N/A"}
+Customer Email: ${customerEmailText}
+Delivery Area: ${input.deliveryArea}
+Delivery Address: ${input.deliveryAddress || "Dhaka"}
+Special Instructions: ${instructionsText}
+Items:
+${itemsText}
+Total Amount: BDT ${input.totalAmount}
+${input.acceptOrderUrl && canRespond ? `Accept Order: ${input.acceptOrderUrl}
+` : ""}${input.rejectOrderUrl && canRespond ? `Reject Order: ${input.rejectOrderUrl}
+` : ""}${input.dispatchDeliveryUrl ? `Out for Delivery: ${input.dispatchDeliveryUrl}
+` : ""}${input.deliverOrderUrl ? `Mark Delivered: ${input.deliverOrderUrl}
+` : ""}Track Order: ${input.trackingUrl}`;
+  return { subject, html, text: text2 };
+}
+
 // src/lib/storefront-config.ts
 var DEFAULT_STOREFRONT_CONFIG = {
   brandPrefix: "foodron",
@@ -7127,28 +9984,213 @@ function mergeStorefrontConfig(raw) {
 }
 
 // src/lib/dhaka-restaurants-catalog.ts
-var IMG_BIRIYANI2 = "/src/assets/images/food_kacchi_biriyani_1794831373742.jpg";
-var IMG_BURGER2 = "/src/assets/images/food_gourmet_burger_1794831375029.jpg";
+var IMG_BIRIYANI3 = "/src/assets/images/food_kacchi_biriyani_1794831373742.jpg";
+var IMG_BURGER3 = "/src/assets/images/food_gourmet_burger_1794831375029.jpg";
 var IMG_PIZZA2 = "/src/assets/images/food_artisan_pizza_1794831375026.jpg";
 var IMG_ASIAN2 = "/src/assets/images/food_asian_momos_1794831375934.jpg";
-var IMG_DESSERT2 = "/src/assets/images/food_cafe_dessert_1794831375892.jpg";
-var IMG_BANGLA2 = "/src/assets/images/food_bangla_platter_1794831377030.jpg";
-var IMG_KABAB2 = "/src/assets/images/food_tandoori_kabab_1794831377175.jpg";
+var IMG_DESSERT3 = "/src/assets/images/food_cafe_dessert_1794831375892.jpg";
+var IMG_BANGLA3 = "/src/assets/images/food_bangla_platter_1794831377030.jpg";
+var IMG_KABAB3 = "/src/assets/images/food_tandoori_kabab_1794831377175.jpg";
 function getDefaultCoverForCuisine(cuisine) {
   const c = cuisine.toLowerCase();
-  if (c.includes("biriyani") || c.includes("tehari")) return IMG_BIRIYANI2;
-  if (c.includes("burger") || c.includes("chicken")) return IMG_BURGER2;
+  if (c.includes("biriyani") || c.includes("tehari")) return IMG_BIRIYANI3;
+  if (c.includes("burger") || c.includes("chicken")) return IMG_BURGER3;
   if (c.includes("pizza")) return IMG_PIZZA2;
   if (c.includes("chinese") || c.includes("momo") || c.includes("japanese") || c.includes("asian")) {
     return IMG_ASIAN2;
   }
   if (c.includes("coffee") || c.includes("bakery") || c.includes("dessert") || c.includes("drink")) {
-    return IMG_DESSERT2;
+    return IMG_DESSERT3;
   }
-  if (c.includes("kabab") || c.includes("grill") || c.includes("bbq")) return IMG_KABAB2;
-  return IMG_BANGLA2;
+  if (c.includes("kabab") || c.includes("grill") || c.includes("bbq")) return IMG_KABAB3;
+  return IMG_BANGLA3;
 }
 var DHAKA_BEST_RESTAURANTS = [
+  {
+    slug: "kacchi-bhai-banani",
+    name: "Kacchi Bhai \u2014 Banani",
+    nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u09AD\u09BE\u0987 \u2014 \u09AC\u09A8\u09BE\u09A8\u09C0",
+    cuisine: "Biriyani",
+    area: "Banani",
+    address: "House 58, Road 11, Block F, Banani, Dhaka 1213",
+    lat: 23.7931,
+    lng: 90.4052,
+    phone: "+8801712345602",
+    email: "banani@kacchibhai.bd",
+    sourceWebsiteUrl: "https://kacchibhai.com",
+    pricingMode: "affiliate_markup",
+    deliveryMode: "restaurant",
+    commissionRate: "15.00",
+    description: "Dhaka\u2019s famous Basmati Mutton Kacchi, Khadok Platters, Shahi Morog Polao, and Borhani delivered directly by Kacchi Bhai fleet.",
+    coverUrl: IMG_BIRIYANI3,
+    deliveryTimeMin: 25,
+    deliveryFee: 45,
+    minOrder: 200,
+    priceTier: "\u09F3\u09F3\u09F3",
+    openingHours: "12:00 PM - 11:30 PM",
+    isSponsored: true,
+    starterItems: [
+      {
+        name: "Basmati Mutton Kacchi (Half)",
+        nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09BF \u0996\u09BE\u09B8\u09BF\u09B0 \u0995\u09BE\u099A\u09CD\u099A\u09BF (\u09B9\u09BE\u09AB)",
+        category: "Biriyani",
+        basePrice: 300,
+        price: 345,
+        description: "Aromatic basmati kacchi biriyani slow-cooked with tender mutton and aloo.",
+        imageUrl: IMG_BIRIYANI3
+      },
+      {
+        name: "Kacchi Khadok Platter (with Borhani & Firni)",
+        nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u0996\u09BE\u09A6\u0995 \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09BE\u09B0 (\u09AC\u09CB\u09B0\u09B9\u09BE\u09A8\u09BF \u0993 \u09AB\u09BF\u09B0\u09A8\u09BF\u09B8\u09B9)",
+        category: "Biriyani",
+        basePrice: 440,
+        price: 506,
+        description: "Complete signature feast box with borhani and creamy firni.",
+        imageUrl: IMG_BIRIYANI3
+      },
+      {
+        name: "Shahi Morog Polao (Special)",
+        nameBn: "\u09B6\u09BE\u09B9\u09C0 \u09AE\u09CB\u09B0\u0997 \u09AA\u09CB\u09B2\u09BE\u0993 (\u09B8\u09CD\u09AA\u09C7\u09B6\u09BE\u09B2)",
+        category: "Biriyani",
+        basePrice: 270,
+        price: 311,
+        description: "Chinigura ghee polao paired with spiced Dhaka chicken roast.",
+        imageUrl: IMG_BIRIYANI3
+      }
+    ]
+  },
+  {
+    slug: "kacchi-bhai-dhanmondi",
+    name: "Kacchi Bhai \u2014 Dhanmondi",
+    nameBn: "\u0995\u09BE\u099A\u09CD\u099A\u09BF \u09AD\u09BE\u0987 \u2014 \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF",
+    cuisine: "Biriyani",
+    area: "Dhanmondi 27",
+    address: "House 749, Satmasjid Road, Dhanmondi, Dhaka 1209",
+    lat: 23.7466,
+    lng: 90.3728,
+    phone: "+8801711880120",
+    email: "dhanmondi@kacchibhai.bd",
+    sourceWebsiteUrl: "https://kacchibhai.com",
+    pricingMode: "affiliate_markup",
+    deliveryMode: "restaurant",
+    commissionRate: "15.00",
+    description: "Dhanmondi flagship branch serving hot Basmati Mutton Kacchi, Beef Jali Kabab, and chilled Borhani.",
+    coverUrl: IMG_BIRIYANI3,
+    deliveryTimeMin: 25,
+    deliveryFee: 45,
+    minOrder: 200,
+    priceTier: "\u09F3\u09F3\u09F3",
+    openingHours: "12:00 PM - 11:30 PM",
+    isSponsored: true,
+    starterItems: [
+      {
+        name: "Basmati Mutton Kacchi (Full)",
+        nameBn: "\u09AC\u09BE\u09B8\u09AE\u09A4\u09BF \u0996\u09BE\u09B8\u09BF\u09B0 \u0995\u09BE\u099A\u09CD\u099A\u09BF (\u09AB\u09C1\u09B2)",
+        category: "Biriyani",
+        basePrice: 540,
+        price: 621,
+        description: "Full portion traditional mutton basmati kacchi biriyani.",
+        imageUrl: IMG_BIRIYANI3
+      },
+      {
+        name: "Beef Jali Kabab & Badam Sharbat",
+        nameBn: "\u09AC\u09BF\u09AB \u099C\u09BE\u09B2\u09BF \u0995\u09BE\u09AC\u09BE\u09AC \u0993 \u09AC\u09BE\u09A6\u09BE\u09AE \u09B6\u09B0\u09AC\u09A4",
+        category: "Kabab",
+        basePrice: 180,
+        price: 207,
+        description: "Spiced crisp jali kabab served with chilled pistachio almond drink.",
+        imageUrl: IMG_KABAB3
+      }
+    ]
+  },
+  {
+    slug: "sultans-dine-gulshan",
+    name: "Sultan's Dine \u2014 Gulshan",
+    nameBn: "\u09B8\u09C1\u09B2\u09A4\u09BE\u09A8\u09B8 \u09A1\u09BE\u0987\u09A8 \u2014 \u0997\u09C1\u09B2\u09B6\u09BE\u09A8",
+    cuisine: "Biriyani",
+    area: "Gulshan 2",
+    address: "Plot 14, Road 103, Gulshan 2, Dhaka 1212",
+    lat: 23.7962,
+    lng: 90.4158,
+    phone: "+8801712345601",
+    email: "gulshan@sultansdine.bd",
+    sourceWebsiteUrl: "https://sultansdinebd.com",
+    pricingMode: "affiliate_markup",
+    deliveryMode: "restaurant",
+    commissionRate: "15.00",
+    description: "Authentic Old Dhaka style Mutton Kacchi Biriyani cooked in copper handis with saffron and aromatic spices.",
+    coverUrl: IMG_BIRIYANI3,
+    deliveryTimeMin: 25,
+    deliveryFee: 49,
+    minOrder: 250,
+    priceTier: "\u09F3\u09F3\u09F3",
+    openingHours: "11:30 AM - 11:00 PM",
+    isSponsored: true,
+    starterItems: [
+      {
+        name: "Kacchi Biryani (1 Person)",
+        nameBn: "\u09B8\u09C1\u09B2\u09A4\u09BE\u09A8\u09B8 \u09A1\u09BE\u0987\u09A8 \u0996\u09BE\u09B8\u09BF\u09B0 \u0995\u09BE\u099A\u09CD\u099A\u09BF",
+        category: "Biriyani",
+        basePrice: 299,
+        price: 344,
+        description: "Slow-cooked mutton kacchi biriyani with basmati rice & spices.",
+        imageUrl: IMG_BIRIYANI3
+      },
+      {
+        name: "Sultan Shahi Borhani (250ml)",
+        nameBn: "\u09B8\u09C1\u09B2\u09A4\u09BE\u09A8 \u09B6\u09BE\u09B9\u09C0 \u09AC\u09CB\u09B0\u09B9\u09BE\u09A8\u09BF",
+        category: "Coffee & Drinks",
+        basePrice: 75,
+        price: 86,
+        description: "Refreshing spiced mint yogurt drink.",
+        imageUrl: IMG_DESSERT3
+      }
+    ]
+  },
+  {
+    slug: "star-kabab-dhanmondi",
+    name: "Star Kabab & Restaurant \u2014 Dhanmondi",
+    nameBn: "\u09B8\u09CD\u099F\u09BE\u09B0 \u0995\u09BE\u09AC\u09BE\u09AC \u0985\u09CD\u09AF\u09BE\u09A8\u09CD\u09A1 \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u2014 \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF",
+    cuisine: "Kabab",
+    area: "Dhanmondi 27",
+    address: "House 15, Road 2, Dhanmondi, Dhaka 1205",
+    lat: 23.7412,
+    lng: 90.3822,
+    phone: "+8801711880121",
+    email: "dhanmondi@starkabab.bd",
+    sourceWebsiteUrl: "https://starkabab.com.bd",
+    pricingMode: "affiliate_markup",
+    deliveryMode: "restaurant",
+    commissionRate: "15.00",
+    description: "Classic Dhaka dining landmark known for mutton leg roast, beef glassi, kacchi, and faluda.",
+    coverUrl: IMG_KABAB3,
+    deliveryTimeMin: 28,
+    deliveryFee: 49,
+    minOrder: 200,
+    priceTier: "\u09F3\u09F3",
+    openingHours: "07:00 AM - 11:30 PM",
+    isSponsored: false,
+    starterItems: [
+      {
+        name: "Star Special Mutton Leg Roast & Naan",
+        nameBn: "\u09B8\u09CD\u099F\u09BE\u09B0 \u09B8\u09CD\u09AA\u09C7\u09B6\u09BE\u09B2 \u09AE\u09BE\u099F\u09A8 \u09B2\u09C7\u0997 \u09B0\u09CB\u09B8\u09CD\u099F \u0993 \u09A8\u09BE\u09A8",
+        category: "Kabab",
+        basePrice: 460,
+        price: 529,
+        description: "Tender spiced mutton leg roast served with butter naan.",
+        imageUrl: IMG_KABAB3
+      },
+      {
+        name: "Star Special Khashir Glassi",
+        nameBn: "\u09B8\u09CD\u099F\u09BE\u09B0 \u09B8\u09CD\u09AA\u09C7\u09B6\u09BE\u09B2 \u0996\u09BE\u09B8\u09BF\u09B0 \u0997\u09CD\u09B2\u09BE\u09B8\u09BF",
+        category: "Bangladeshi",
+        basePrice: 360,
+        price: 414,
+        description: "Rich Mughlai mutton curry cooked in clarified butter.",
+        imageUrl: IMG_BANGLA3
+      }
+    ]
+  },
   {
     slug: "haji-biriyani-chawkbazar",
     name: "Haji Biriyani \u2014 Old Dhaka",
@@ -7161,7 +10203,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880101",
     email: "hajibiryani@foodora.bd",
     description: "Iconic Old Dhaka mustard-oil mutton kacchi and chevon biriyani heritage kitchen since 1939.",
-    coverUrl: IMG_BIRIYANI2,
+    coverUrl: IMG_BIRIYANI3,
     deliveryTimeMin: 35,
     deliveryFee: 55,
     minOrder: 240,
@@ -7175,7 +10217,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Biriyani",
         price: 260,
         description: "Classic Old Dhaka mustard-oil mutton biriyani packed hot.",
-        imageUrl: IMG_BIRIYANI2
+        imageUrl: IMG_BIRIYANI3
       },
       {
         name: "Chilled Shahi Borhani (250ml)",
@@ -7183,7 +10225,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Coffee & Drinks",
         price: 70,
         description: "Mint and spiced yogurt digestive drink.",
-        imageUrl: IMG_DESSERT2
+        imageUrl: IMG_DESSERT3
       }
     ]
   },
@@ -7199,7 +10241,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880102",
     email: "nanna@foodora.bd",
     description: "Famous for aromatic Old Dhaka Shahi Morog Polao, roast chicken, and kacchi platters.",
-    coverUrl: IMG_BIRIYANI2,
+    coverUrl: IMG_BIRIYANI3,
     deliveryTimeMin: 35,
     deliveryFee: 55,
     minOrder: 220,
@@ -7213,7 +10255,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Biriyani",
         price: 240,
         description: "Signature ghee-cooked chinigura polao with spiced chicken roast.",
-        imageUrl: IMG_BIRIYANI2
+        imageUrl: IMG_BIRIYANI3
       },
       {
         name: "Beef Jali Kabab (2 pcs)",
@@ -7221,7 +10263,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Kabab",
         price: 130,
         description: "Crisp egg-crusted minced beef kababs.",
-        imageUrl: IMG_KABAB2
+        imageUrl: IMG_KABAB3
       }
     ]
   },
@@ -7237,7 +10279,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880103",
     email: "fakruddin@foodora.bd",
     description: "Legendary Dhaka kacchi biriyani, shahi borhani, and traditional festive feast dishes.",
-    coverUrl: IMG_BIRIYANI2,
+    coverUrl: IMG_BIRIYANI3,
     deliveryTimeMin: 30,
     deliveryFee: 49,
     minOrder: 250,
@@ -7251,7 +10293,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Biriyani",
         price: 420,
         description: "Basmati kacchi biriyani with tender mutton, potato, and plum.",
-        imageUrl: IMG_BIRIYANI2
+        imageUrl: IMG_BIRIYANI3
       },
       {
         name: "Badam Sharbat & Shahi Firni",
@@ -7259,7 +10301,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bakery & Cakes",
         price: 150,
         description: "Classic pistachio almond milk drink paired with creamy firni.",
-        imageUrl: IMG_DESSERT2
+        imageUrl: IMG_DESSERT3
       }
     ]
   },
@@ -7275,7 +10317,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880104",
     email: "beautylassi@foodora.bd",
     description: "Centuries-famous Old Dhaka sweet yogurt lassi, royal faluda, and lemon sharbat.",
-    coverUrl: IMG_DESSERT2,
+    coverUrl: IMG_DESSERT3,
     deliveryTimeMin: 30,
     deliveryFee: 45,
     minOrder: 150,
@@ -7289,7 +10331,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Coffee & Drinks",
         price: 110,
         description: "Rich Old Dhaka sweet curd lassi served chilled.",
-        imageUrl: IMG_DESSERT2
+        imageUrl: IMG_DESSERT3
       },
       {
         name: "Royal Milk Faluda Bowl",
@@ -7297,7 +10339,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bakery & Cakes",
         price: 160,
         description: "Layered vermicelli, basil seeds, jelly, and ice cream.",
-        imageUrl: IMG_DESSERT2
+        imageUrl: IMG_DESSERT3
       }
     ]
   },
@@ -7313,7 +10355,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880105",
     email: "chillox@foodora.bd",
     description: "Dhaka\u2019s favorite juicy gourmet beef & naga chicken burgers with signature sauces.",
-    coverUrl: IMG_BURGER2,
+    coverUrl: IMG_BURGER3,
     deliveryTimeMin: 25,
     deliveryFee: 45,
     minOrder: 200,
@@ -7327,7 +10369,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Burger",
         price: 310,
         description: "Flame-grilled beef patty with melted cheddar and house mayo.",
-        imageUrl: IMG_BURGER2
+        imageUrl: IMG_BURGER3
       },
       {
         name: "Naga Drums (4 pcs)",
@@ -7335,7 +10377,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Burger",
         price: 250,
         description: "Crispy fried chicken wings glazed in fiery naga sauce.",
-        imageUrl: IMG_BURGER2
+        imageUrl: IMG_BURGER3
       }
     ]
   },
@@ -7351,7 +10393,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880106",
     email: "madchef@foodora.bd",
     description: "Home of the Madame Lucy stuffed burger, smoky BBQ burgers, and loaded fries.",
-    coverUrl: IMG_BURGER2,
+    coverUrl: IMG_BURGER3,
     deliveryTimeMin: 25,
     deliveryFee: 49,
     minOrder: 250,
@@ -7365,7 +10407,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Burger",
         price: 380,
         description: "Cheese-stuffed beef patty with caramelized onions.",
-        imageUrl: IMG_BURGER2
+        imageUrl: IMG_BURGER3
       },
       {
         name: "Loaded Beef Nacho Fries",
@@ -7373,7 +10415,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Burger",
         price: 260,
         description: "Crispy fries topped with beef chili, jalape\xF1o, and cheese sauce.",
-        imageUrl: IMG_BURGER2
+        imageUrl: IMG_BURGER3
       }
     ]
   },
@@ -7427,7 +10469,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880108",
     email: "bfc@foodora.bd",
     description: "Bangladesh\u2019s beloved crispy golden fried chicken, zinger burgers, and family buckets.",
-    coverUrl: IMG_BURGER2,
+    coverUrl: IMG_BURGER3,
     deliveryTimeMin: 25,
     deliveryFee: 45,
     minOrder: 180,
@@ -7441,7 +10483,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Burger",
         price: 490,
         description: "Signature crunchy golden fried chicken with coleslaw and bun.",
-        imageUrl: IMG_BURGER2
+        imageUrl: IMG_BURGER3
       },
       {
         name: "BFC Spicy Chicken Burger",
@@ -7449,7 +10491,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Burger",
         price: 230,
         description: "Crispy fillet with spicy mayo and iceberg lettuce.",
-        imageUrl: IMG_BURGER2
+        imageUrl: IMG_BURGER3
       }
     ]
   },
@@ -7465,7 +10507,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880109",
     email: "handi@foodora.bd",
     description: "Authentic Hyderabadi dum biriyani, butter chicken, and handi Mughlai curries.",
-    coverUrl: IMG_BANGLA2,
+    coverUrl: IMG_BANGLA3,
     deliveryTimeMin: 35,
     deliveryFee: 55,
     minOrder: 300,
@@ -7479,7 +10521,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Biriyani",
         price: 460,
         description: "Slow-cooked saffron basmati rice sealed in clay pot.",
-        imageUrl: IMG_BIRIYANI2
+        imageUrl: IMG_BIRIYANI3
       },
       {
         name: "Murgh Makhani & Garlic Naan",
@@ -7487,7 +10529,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bangladeshi",
         price: 490,
         description: "Creamy tomato butter chicken served with tandoori naan.",
-        imageUrl: IMG_BANGLA2
+        imageUrl: IMG_BANGLA3
       }
     ]
   },
@@ -7503,7 +10545,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880110",
     email: "sajna@foodora.bd",
     description: "Fine Mughlai & North Indian tandoori grills, seekh kababs, and mutton roghan josh.",
-    coverUrl: IMG_KABAB2,
+    coverUrl: IMG_KABAB3,
     deliveryTimeMin: 30,
     deliveryFee: 50,
     minOrder: 350,
@@ -7517,7 +10559,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Kabab",
         price: 780,
         description: "Chicken tikka, reshmi kabab, and mutton seekh with mint chutney.",
-        imageUrl: IMG_KABAB2
+        imageUrl: IMG_KABAB3
       },
       {
         name: "Kashmiri Mutton Roghan Josh",
@@ -7525,7 +10567,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bangladeshi",
         price: 620,
         description: "Slow-braised tender lamb curry with aromatic spices.",
-        imageUrl: IMG_BANGLA2
+        imageUrl: IMG_BANGLA3
       }
     ]
   },
@@ -7541,7 +10583,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880111",
     email: "bbqtonight@foodora.bd",
     description: "Charcoal-grilled mutton ribs, chicken malai boti, peshwari chapli, and fresh naan.",
-    coverUrl: IMG_KABAB2,
+    coverUrl: IMG_KABAB3,
     deliveryTimeMin: 30,
     deliveryFee: 50,
     minOrder: 320,
@@ -7555,7 +10597,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Kabab",
         price: 740,
         description: "Charcoal-roasted tender mutton chops with garlic naan.",
-        imageUrl: IMG_KABAB2
+        imageUrl: IMG_KABAB3
       },
       {
         name: "Chicken Malai Boti Skewers",
@@ -7563,7 +10605,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Kabab",
         price: 420,
         description: "Cream-marinated boneless chicken grilled over charcoal.",
-        imageUrl: IMG_KABAB2
+        imageUrl: IMG_KABAB3
       }
     ]
   },
@@ -7579,7 +10621,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880112",
     email: "nirobhotel@foodora.bd",
     description: "Beloved traditional Bengali dining hall famous for 12+ bhorta varieties, brain fry, and deshi curry.",
-    coverUrl: IMG_BANGLA2,
+    coverUrl: IMG_BANGLA3,
     deliveryTimeMin: 35,
     deliveryFee: 55,
     minOrder: 180,
@@ -7593,7 +10635,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bangladeshi",
         price: 220,
         description: "Aloo, shutki, beguns, tomato, dal, and fish bhorta with warm rice.",
-        imageUrl: IMG_BANGLA2
+        imageUrl: IMG_BANGLA3
       },
       {
         name: "Old Dhaka Beef Kalabhuna",
@@ -7601,7 +10643,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bangladeshi",
         price: 340,
         description: "Slow-darkened spicy caramelized beef curry.",
-        imageUrl: IMG_BANGLA2
+        imageUrl: IMG_BANGLA3
       }
     ]
   },
@@ -7655,7 +10697,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880114",
     email: "kababfactory@foodora.bd",
     description: "Famous Uttara rooftop grill serving chapli kabab, beef boti, and grilled paratha combos.",
-    coverUrl: IMG_KABAB2,
+    coverUrl: IMG_KABAB3,
     deliveryTimeMin: 25,
     deliveryFee: 45,
     minOrder: 220,
@@ -7669,7 +10711,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Kabab",
         price: 340,
         description: "Spiced hand-pounded beef chapli with flaky lachha paratha.",
-        imageUrl: IMG_KABAB2
+        imageUrl: IMG_KABAB3
       },
       {
         name: "Smoked Chicken Reshmi Boti",
@@ -7677,7 +10719,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Kabab",
         price: 360,
         description: "Tender yogurt-marinated charcoal skewers.",
-        imageUrl: IMG_KABAB2
+        imageUrl: IMG_KABAB3
       }
     ]
   },
@@ -7693,7 +10735,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880115",
     email: "kasturi@foodora.bd",
     description: "Motijheel favorite for authentic Shorshe Ilish, Rupchanda bhuna, and Bengali executive thalis.",
-    coverUrl: IMG_BANGLA2,
+    coverUrl: IMG_BANGLA3,
     deliveryTimeMin: 30,
     deliveryFee: 49,
     minOrder: 200,
@@ -7707,7 +10749,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bangladeshi",
         price: 450,
         description: "Mustard-cooked hilsa fillet with fragrant steamed rice and dal.",
-        imageUrl: IMG_BANGLA2
+        imageUrl: IMG_BANGLA3
       },
       {
         name: "Deshi Duck Roast & Khichuri",
@@ -7715,7 +10757,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bangladeshi",
         price: 390,
         description: "Slow-cooked traditional duck curry over spiced moong dal khichuri.",
-        imageUrl: IMG_BANGLA2
+        imageUrl: IMG_BANGLA3
       }
     ]
   },
@@ -7731,7 +10773,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880116",
     email: "crimsoncup@foodora.bd",
     description: "Handcrafted espresso, iced caramel mochas, brownies, and Banani cafe snacks.",
-    coverUrl: IMG_DESSERT2,
+    coverUrl: IMG_DESSERT3,
     deliveryTimeMin: 20,
     deliveryFee: 39,
     minOrder: 180,
@@ -7745,7 +10787,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Coffee & Drinks",
         price: 290,
         description: "Double espresso shaken with white chocolate and cold milk.",
-        imageUrl: IMG_DESSERT2
+        imageUrl: IMG_DESSERT3
       },
       {
         name: "Warm Chocolate Fudge Brownie",
@@ -7753,7 +10795,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bakery & Cakes",
         price: 220,
         description: "Rich baked brownie topped with dark cocoa drizzle.",
-        imageUrl: IMG_DESSERT2
+        imageUrl: IMG_DESSERT3
       }
     ]
   },
@@ -7769,7 +10811,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880117",
     email: "tabaq@foodora.bd",
     description: "Specialty Dhaka cafe serving Spanish lattes, croissants, and baked cheesecakes.",
-    coverUrl: IMG_DESSERT2,
+    coverUrl: IMG_DESSERT3,
     deliveryTimeMin: 22,
     deliveryFee: 45,
     minOrder: 200,
@@ -7783,7 +10825,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Coffee & Drinks",
         price: 310,
         description: "Sweet condensed milk espresso served over crystal ice.",
-        imageUrl: IMG_DESSERT2
+        imageUrl: IMG_DESSERT3
       },
       {
         name: "San Sebastian Basque Cheesecake",
@@ -7791,7 +10833,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bakery & Cakes",
         price: 390,
         description: "Creamy caramelized crust baked cheesecake slice.",
-        imageUrl: IMG_DESSERT2
+        imageUrl: IMG_DESSERT3
       }
     ]
   },
@@ -7807,7 +10849,7 @@ var DHAKA_BEST_RESTAURANTS = [
     phone: "+8801711880118",
     email: "peyala@foodora.bd",
     description: "Fresh gourmet sandwiches, peri-peri wraps, salads, and specialty teas in Gulshan.",
-    coverUrl: IMG_DESSERT2,
+    coverUrl: IMG_DESSERT3,
     deliveryTimeMin: 22,
     deliveryFee: 45,
     minOrder: 220,
@@ -7821,7 +10863,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bakery & Cakes",
         price: 360,
         description: "Toasted artisan focaccia with spiced grilled chicken and herb aioli.",
-        imageUrl: IMG_BURGER2
+        imageUrl: IMG_BURGER3
       },
       {
         name: "Belgian Waffle & Strawberry",
@@ -7829,7 +10871,7 @@ var DHAKA_BEST_RESTAURANTS = [
         category: "Bakery & Cakes",
         price: 290,
         description: "Crisp warm waffle served with whipped cream and berry compote.",
-        imageUrl: IMG_DESSERT2
+        imageUrl: IMG_DESSERT3
       }
     ]
   }
@@ -8796,7 +11838,7 @@ import crypto2 from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import nodemailer from "nodemailer";
-import { desc as desc2, eq as eq3, inArray as inArray2 } from "drizzle-orm";
+import { desc as desc2, eq as eq4, inArray as inArray3 } from "drizzle-orm";
 var EMAIL_CONFIG_KEY = "__email_transport_config__";
 var EMAIL_CONFIG_UID = "sys-email-transport-config";
 function deriveEncryptionKey() {
@@ -8830,6 +11872,46 @@ function decryptSecret(encoded) {
     return plain.toString("utf8");
   } catch {
     return "";
+  }
+}
+function resolveAffiliateActionHmacSecret() {
+  return process.env.ORDER_EMAIL_ACTION_SECRET || process.env.SANDBOX_SESSION_SECRET || deriveEncryptionKey().toString("hex");
+}
+function createAffiliateOrderActionToken(orderId, action, ttlHours = 72) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      orderId,
+      action,
+      exp: Date.now() + Math.max(1, ttlHours) * 60 * 60 * 1e3
+    })
+  ).toString("base64url");
+  const sig = crypto2.createHmac("sha256", resolveAffiliateActionHmacSecret()).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+function verifyAffiliateOrderActionToken(tokenRaw) {
+  const token = String(tokenRaw || "").trim();
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [payloadB64, sig] = parts;
+  if (!payloadB64 || !sig) return null;
+  const expectedSig = crypto2.createHmac("sha256", resolveAffiliateActionHmacSecret()).update(payloadB64).digest("base64url");
+  const a = Buffer.from(sig, "utf8");
+  const b = Buffer.from(expectedSig, "utf8");
+  if (a.length !== b.length || !crypto2.timingSafeEqual(a, b)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+    const orderId = Number(parsed.orderId);
+    const exp = Number(parsed.exp);
+    const action = String(parsed.action || "");
+    if (!Number.isInteger(orderId) || orderId <= 0) return null;
+    if (!Number.isFinite(exp) || exp < Date.now()) return null;
+    if (action !== "accept" && action !== "reject" && action !== "on_the_way" && action !== "delivered")
+      return null;
+    return { orderId, action, exp };
+  } catch {
+    return null;
   }
 }
 function maskSecret(val) {
@@ -8882,7 +11964,7 @@ async function resolveCustomerEmailForOrder(orderCustomerEmail, customerUid) {
   const uid = String(customerUid || "").trim();
   if (!uid || uid.startsWith("guest-")) return null;
   try {
-    const rows = await db.select({ email: users.email }).from(users).where(eq3(users.uid, uid)).limit(1);
+    const rows = await db.select({ email: users.email }).from(users).where(eq4(users.uid, uid)).limit(1);
     const candidate = String(rows[0]?.email || "").trim().toLowerCase();
     if (candidate && candidate.includes("@") && !candidate.endsWith(".local")) {
       return candidate;
@@ -8893,7 +11975,7 @@ async function resolveCustomerEmailForOrder(orderCustomerEmail, customerUid) {
 }
 async function readStoredConfig() {
   try {
-    const rows = await db.select({ passwordHash: localCredentials.passwordHash }).from(localCredentials).where(eq3(localCredentials.email, EMAIL_CONFIG_KEY)).limit(1);
+    const rows = await db.select({ passwordHash: localCredentials.passwordHash }).from(localCredentials).where(eq4(localCredentials.email, EMAIL_CONFIG_KEY)).limit(1);
     if (!rows[0]?.passwordHash) return null;
     const parsed = JSON.parse(rows[0].passwordHash);
     return parsed && typeof parsed === "object" ? parsed : null;
@@ -9478,7 +12560,7 @@ async function getRecentOrderEmailLogs(limit = 30) {
   }).from(orderEmailLogs).orderBy(desc2(orderEmailLogs.sentAt)).limit(Math.max(1, Math.min(100, limit)));
 }
 async function resendOrderEmailLog(logId) {
-  const rows = await db.select().from(orderEmailLogs).where(eq3(orderEmailLogs.id, logId)).limit(1);
+  const rows = await db.select().from(orderEmailLogs).where(eq4(orderEmailLogs.id, logId)).limit(1);
   if (rows.length === 0) {
     return null;
   }
@@ -9496,7 +12578,7 @@ Track order: ${row.trackingUrl}`;
     deliveryProvider: dispatchResult.provider,
     providerStatus: dispatchResult.status,
     sentAt: /* @__PURE__ */ new Date()
-  }).where(eq3(orderEmailLogs.id, row.id)).returning();
+  }).where(eq4(orderEmailLogs.id, row.id)).returning();
   return {
     ok: dispatchResult.ok,
     dispatchResult,
@@ -9513,7 +12595,7 @@ async function enrichOrderEmailItemsWithImages(items) {
   );
   if (missingIds.length > 0) {
     try {
-      const dbFoods = await db.select({ id: foodItems.id, imageUrl: foodItems.imageUrl }).from(foodItems).where(inArray2(foodItems.id, missingIds));
+      const dbFoods = await db.select({ id: foodItems.id, imageUrl: foodItems.imageUrl }).from(foodItems).where(inArray3(foodItems.id, missingIds));
       const imgMap = new Map(dbFoods.map((f) => [f.id, f.imageUrl]));
       next = next.map(
         (it) => !it.imageUrl && typeof it.foodItemId === "number" ? { ...it, imageUrl: imgMap.get(it.foodItemId) || it.imageUrl } : it
@@ -9594,35 +12676,84 @@ async function sendMerchantOrderAlertEmail(params) {
   const status = await getEmailTransportStatus();
   const stored = await readStoredConfig();
   const configuredNotify = stored?.notifyEmail || (process.env.ORDER_ALERT_NOTIFY_EMAIL || "").trim() || PRIMARY_SUPER_ADMIN_EMAIL;
+  const cleanRestaurantEmail = String(params.restaurantEmail || "").trim().toLowerCase();
   const recipients = collectMerchantOrderAlertRecipients({
     restaurantEmail: params.restaurantEmail,
     ownerEmail: params.ownerEmail,
     adminNotifyEmail: configuredNotify,
-    fallbackAdminEmails: [PRIMARY_SUPER_ADMIN_EMAIL, "raqkibrony@gmail.com"]
+    fallbackAdminEmails: [PRIMARY_SUPER_ADMIN_EMAIL]
   });
   if (recipients.length === 0) return [];
   const enrichedItems = await enrichOrderEmailItemsWithImages(params.items);
-  const payload = buildMerchantOrderAlertEmailPayload({
-    origin: params.origin,
+  const cleanOrigin = params.origin.replace(/\/+$/, "");
+  const trackingUrl = `${cleanOrigin}/?order=${params.orderId}${params.trackingToken ? `&token=${encodeURIComponent(params.trackingToken)}` : ""}`;
+  const acceptUrl = `${cleanOrigin}/api/affiliate/order-action?token=${encodeURIComponent(
+    createAffiliateOrderActionToken(params.orderId, "accept")
+  )}`;
+  const rejectUrl = `${cleanOrigin}/api/affiliate/order-action?token=${encodeURIComponent(
+    createAffiliateOrderActionToken(params.orderId, "reject")
+  )}`;
+  const dispatchUrl = `${cleanOrigin}/api/affiliate/order-action?token=${encodeURIComponent(
+    createAffiliateOrderActionToken(params.orderId, "on_the_way")
+  )}`;
+  const deliveredUrl = `${cleanOrigin}/api/affiliate/order-action?token=${encodeURIComponent(
+    createAffiliateOrderActionToken(params.orderId, "delivered")
+  )}`;
+  const cleanOwnerEmail = String(params.ownerEmail || "").trim().toLowerCase();
+  const baseTplParams = {
+    origin: cleanOrigin,
     orderId: params.orderId,
     orderNumber: params.orderNumber,
-    trackingToken: params.trackingToken,
+    trackingUrl,
+    acceptOrderUrl: acceptUrl,
+    rejectOrderUrl: rejectUrl,
+    dispatchDeliveryUrl: dispatchUrl,
+    deliverOrderUrl: deliveredUrl,
     eventKind: params.eventKind,
     restaurantName: params.restaurantName,
     customerName: params.customerName,
-    customerPhone: params.customerPhone,
+    customerPhone: params.customerPhone || "",
+    customerEmail: params.customerEmail || "",
+    deliveryAddress: params.deliveryAddress || "",
     deliveryArea: params.deliveryArea,
-    deliveryAddress: params.deliveryAddress,
-    totalAmount: params.totalAmount,
+    specialInstructions: params.specialInstructions || "",
+    pricingMode: params.pricingMode,
+    deliveryMode: params.deliveryMode || "restaurant",
     paymentMethod: params.paymentMethod,
     paymentStatus: params.paymentStatus,
+    paymentSplitMode: params.paymentSplitMode || "pay_after_delivery_bkash",
     status: params.status,
     statusNote: params.statusNote,
-    riderName: params.riderName,
-    items: enrichedItems
+    subtotal: Number(params.subtotal || params.totalAmount),
+    affiliateBaseSubtotal: Number(params.affiliateBaseSubtotal || 0),
+    platformCommission: Number(params.platformCommission || 0),
+    restaurantEarnings: Number(params.restaurantEarnings || 0),
+    deliveryFee: Number(params.deliveryFee || 0),
+    totalAmount: Number(params.totalAmount || 0),
+    items: (enrichedItems || []).map((item) => ({
+      name: item.name,
+      quantity: item.quantity,
+      unitPrice: Number(item.unitPrice || Math.round(item.lineTotal / Math.max(1, item.quantity))),
+      basePrice: typeof item.basePrice === "number" ? item.basePrice : void 0,
+      lineTotal: item.lineTotal,
+      variation: item.variation
+    }))
+  };
+  const restaurantTpl = buildAffiliateMerchantOrderTemplate({
+    ...baseTplParams,
+    recipientRole: "restaurant"
+  });
+  const adminTpl = buildAffiliateMerchantOrderTemplate({
+    ...baseTplParams,
+    recipientRole: "admin"
   });
   return Promise.allSettled(
     recipients.map(async (to) => {
+      const isRestaurantMailbox = Boolean(
+        cleanRestaurantEmail && to === cleanRestaurantEmail || cleanOwnerEmail && to === cleanOwnerEmail
+      );
+      const selectedTpl = isRestaurantMailbox ? restaurantTpl : adminTpl;
+      const statusEventLabel = isRestaurantMailbox ? `restaurant_order_${params.eventKind}` : `admin_alert_${params.eventKind}`;
       let dispatchResult = {
         ok: false,
         provider: "in_app_email_log",
@@ -9632,9 +12763,9 @@ async function sendMerchantOrderAlertEmail(params) {
       if (status.configured) {
         dispatchResult = await sendTransactionalEmail({
           to,
-          subject: payload.subject,
-          html: payload.html,
-          text: payload.text
+          subject: selectedTpl.subject,
+          html: selectedTpl.html,
+          text: selectedTpl.text
         });
       }
       try {
@@ -9642,23 +12773,75 @@ async function sendMerchantOrderAlertEmail(params) {
           orderId: params.orderId,
           orderNumber: params.orderNumber,
           recipientEmail: to,
-          subject: payload.subject,
-          trackingUrl: payload.trackingUrl,
-          statusEvent: `admin_alert_${params.eventKind}`,
+          subject: selectedTpl.subject,
+          trackingUrl,
+          statusEvent: statusEventLabel,
           deliveryProvider: dispatchResult.provider,
           providerStatus: dispatchResult.status,
-          htmlPreview: payload.html
+          htmlPreview: selectedTpl.html
         });
-      } catch (logErr) {
+      } catch {
       }
       return dispatchResult;
     })
   );
 }
+async function sendRiderAssignmentEmail(params) {
+  const emailLower = String(params.riderEmail || "").trim().toLowerCase();
+  if (!emailLower || !emailLower.includes("@")) {
+    return null;
+  }
+  const payload = buildRiderOrderAssignmentEmailPayload({
+    origin: params.origin,
+    orderId: params.orderId,
+    orderNumber: params.orderNumber,
+    trackingToken: params.trackingToken,
+    riderName: params.riderName,
+    riderPhone: params.riderPhone,
+    restaurantName: params.restaurantName,
+    restaurantArea: params.restaurantArea,
+    restaurantAddress: params.restaurantAddress,
+    customerName: params.customerName,
+    customerPhone: params.customerPhone,
+    deliveryArea: params.deliveryArea,
+    deliveryAddress: params.deliveryAddress,
+    paymentMethod: params.paymentMethod,
+    paymentStatus: params.paymentStatus,
+    paymentSplitMode: params.paymentSplitMode,
+    totalAmount: params.totalAmount,
+    cashDueToRider: params.cashDueToRider,
+    riderEarningAmount: params.riderEarningAmount,
+    etaMinutes: params.etaMinutes,
+    items: params.items
+  });
+  const dispatchResult = await sendTransactionalEmail({
+    to: emailLower,
+    subject: payload.subject,
+    html: payload.html,
+    text: payload.text
+  });
+  try {
+    const inserted = await db.insert(orderEmailLogs).values({
+      orderId: params.orderId,
+      orderNumber: params.orderNumber,
+      recipientEmail: emailLower,
+      subject: payload.subject,
+      trackingUrl: payload.trackingUrl,
+      statusEvent: "rider_dispatch",
+      deliveryProvider: dispatchResult.provider,
+      providerStatus: dispatchResult.status,
+      htmlPreview: payload.html
+    }).returning();
+    return inserted[0] ?? null;
+  } catch (err) {
+    console.warn("Rider email log insert skipped:", err);
+    return null;
+  }
+}
 
 // src/services/realtime.ts
 import { WebSocketServer, WebSocket } from "ws";
-import { eq as eq4 } from "drizzle-orm";
+import { eq as eq5 } from "drizzle-orm";
 var clients = /* @__PURE__ */ new Map();
 var wss = null;
 var heartbeatTimer = null;
@@ -9677,7 +12860,7 @@ async function resolveClientMetaFromQuery(params) {
         uid = user.uid;
         role = user.role;
         if (user.role === "restaurant_owner") {
-          const owned = await db.select({ id: restaurants.id }).from(restaurants).where(eq4(restaurants.ownerUid, user.uid));
+          const owned = await db.select({ id: restaurants.id }).from(restaurants).where(eq5(restaurants.ownerUid, user.uid));
           for (const r of owned) restaurantIds.add(r.id);
         }
       }
@@ -9691,7 +12874,7 @@ async function resolveClientMetaFromQuery(params) {
         customerUid: orders.customerUid,
         riderUid: orders.riderUid,
         trackingToken: orders.trackingToken
-      }).from(orders).where(eq4(orders.id, orderIdRaw)).limit(1);
+      }).from(orders).where(eq5(orders.id, orderIdRaw)).limit(1);
       const ord = rows[0];
       if (ord) {
         const isAdmin = role === "admin" || role === "super_admin";
@@ -10062,14 +13245,14 @@ async function settleOrderCommissionIdempotent(orderId) {
   await db.transaction(async (tx) => {
     const existing = await tx.select().from(commissionLedger).where(
       and2(
-        eq5(commissionLedger.orderId, orderId),
-        eq5(commissionLedger.entryType, "commission_earned")
+        eq6(commissionLedger.orderId, orderId),
+        eq6(commissionLedger.entryType, "commission_earned")
       )
     ).limit(1);
     if (existing.length > 0) {
       return;
     }
-    const orderRows = await tx.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
+    const orderRows = await tx.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
     if (orderRows.length === 0) return;
     const order = orderRows[0];
     await tx.insert(commissionLedger).values({
@@ -10086,7 +13269,7 @@ async function settleOrderCommissionIdempotent(orderId) {
 }
 async function recordRiderDeliveryWalletIdempotent(orderId, collectedCashInput, actorUid = "system") {
   await db.transaction(async (tx) => {
-    const orderRows = await tx.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
+    const orderRows = await tx.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
     if (orderRows.length === 0) return;
     const order = orderRows[0];
     const expectedCash = order.paymentSplitMode === "online_food_cash_delivery" ? Math.max(0, order.cashDueToRider || order.deliveryFee || 0) : order.paymentMethod === "cod" ? Math.max(0, order.totalAmount) : 0;
@@ -10097,11 +13280,11 @@ async function recordRiderDeliveryWalletIdempotent(orderId, collectedCashInput, 
         cashCollectedAmount: finalCollectedCash,
         cashCollectedAt: /* @__PURE__ */ new Date(),
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(orders.id, order.id));
+      }).where(eq6(orders.id, order.id));
     }
     const delCashKey = `delivery_cash:${order.orderNumber}`;
-    const existingDelTx = await tx.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
-    const isPrepaidOnlineDelivery = order.paymentSplitMode === "full_online" && finalCollectedCash === 0;
+    const existingDelTx = await tx.select().from(paymentTransactions).where(eq6(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
+    const isPrepaidOnlineDelivery = (order.paymentSplitMode === "full_online" || order.paymentSplitMode === "pay_after_delivery_bkash") && finalCollectedCash === 0;
     if (existingDelTx.length > 0) {
       if (!isPrepaidOnlineDelivery || existingDelTx[0].status !== "succeeded") {
         await tx.update(paymentTransactions).set({
@@ -10110,7 +13293,7 @@ async function recordRiderDeliveryWalletIdempotent(orderId, collectedCashInput, 
           riderUid: order.riderUid || existingDelTx[0].riderUid || "",
           note: isPrepaidOnlineDelivery ? existingDelTx[0].note || "Settled online in full (\u09F30 cash due to rider)" : `Cash delivery charge collected by rider (${actorUid})`,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
+        }).where(eq6(paymentTransactions.idempotencyKey, delCashKey));
       }
     } else if (!isPrepaidOnlineDelivery) {
       await tx.insert(paymentTransactions).values({
@@ -10129,7 +13312,7 @@ async function recordRiderDeliveryWalletIdempotent(orderId, collectedCashInput, 
     }
     if (!order.riderUid) return;
     const earnKey = `delivery_earn:${order.orderNumber}`;
-    const existingEarn = await tx.select().from(riderWalletLedger).where(eq5(riderWalletLedger.idempotencyKey, earnKey)).limit(1);
+    const existingEarn = await tx.select().from(riderWalletLedger).where(eq6(riderWalletLedger.idempotencyKey, earnKey)).limit(1);
     if (existingEarn.length > 0) {
       return;
     }
@@ -10166,7 +13349,7 @@ async function recordRiderDeliveryWalletIdempotent(orderId, collectedCashInput, 
     await tx.update(riders).set({
       totalDeliveries: sql3`${riders.totalDeliveries} + 1`,
       totalEarnings: sql3`${riders.totalEarnings} + ${riderShare}`
-    }).where(eq5(riders.uid, order.riderUid));
+    }).where(eq6(riders.uid, order.riderUid));
   });
 }
 async function reverseOrderSplitFinancialsTx(tx, order, reason) {
@@ -10202,15 +13385,15 @@ async function reverseOrderSplitFinancialsTx(tx, order, reason) {
       riderUid: order.riderUid || "",
       note: reason
     }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
-    await tx.update(orders).set({ cashCollectionStatus: "reversed", updatedAt: /* @__PURE__ */ new Date() }).where(eq5(orders.id, order.id));
+    await tx.update(orders).set({ cashCollectionStatus: "reversed", updatedAt: /* @__PURE__ */ new Date() }).where(eq6(orders.id, order.id));
   } else if (collectedAmt > 0) {
-    await tx.update(paymentTransactions).set({ status: "cancelled", note: reason, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
+    await tx.update(paymentTransactions).set({ status: "cancelled", note: reason, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(paymentTransactions.idempotencyKey, delCashKey));
   }
   if (order.riderUid) {
-    const existingEarn = await tx.select().from(riderWalletLedger).where(eq5(riderWalletLedger.idempotencyKey, `delivery_earn:${order.orderNumber}`)).limit(1);
+    const existingEarn = await tx.select().from(riderWalletLedger).where(eq6(riderWalletLedger.idempotencyKey, `delivery_earn:${order.orderNumber}`)).limit(1);
     if (existingEarn.length > 0) {
       const earnRow = existingEarn[0];
-      const existingOwed = await tx.select().from(riderWalletLedger).where(eq5(riderWalletLedger.idempotencyKey, `commission_owed:${order.orderNumber}`)).limit(1);
+      const existingOwed = await tx.select().from(riderWalletLedger).where(eq6(riderWalletLedger.idempotencyKey, `commission_owed:${order.orderNumber}`)).limit(1);
       const owedAmt = existingOwed[0]?.commissionOwedDelta || 0;
       await tx.insert(riderWalletLedger).values({
         riderUid: order.riderUid,
@@ -10429,7 +13612,7 @@ function getFallbackAdminPin() {
   return process.env.ADMIN_ACCESS_PIN || "2026";
 }
 async function verifyAdminPinValue(pin) {
-  const rows = await db.select({ passwordHash: localCredentials.passwordHash }).from(localCredentials).where(eq5(localCredentials.email, ADMIN_PIN_VAULT_KEY)).limit(1);
+  const rows = await db.select({ passwordHash: localCredentials.passwordHash }).from(localCredentials).where(eq6(localCredentials.email, ADMIN_PIN_VAULT_KEY)).limit(1);
   if (rows.length > 0) {
     return verifyPasswordScrypt(pin, rows[0].passwordHash);
   }
@@ -10442,7 +13625,7 @@ async function verifyAdminPinValue(pin) {
 async function verifyAdminPinForEmail(email, pin) {
   const normalized = email.trim().toLowerCase();
   if (!normalized) return false;
-  const specificRows = await db.select({ passwordHash: localCredentials.passwordHash }).from(localCredentials).where(eq5(localCredentials.email, adminPinKeyForEmail(normalized))).limit(1);
+  const specificRows = await db.select({ passwordHash: localCredentials.passwordHash }).from(localCredentials).where(eq6(localCredentials.email, adminPinKeyForEmail(normalized))).limit(1);
   if (specificRows.length > 0) {
     return verifyPasswordScrypt(pin, specificRows[0].passwordHash);
   }
@@ -10477,7 +13660,7 @@ app.post(
       let dbUser = existingRows[0];
       if (dbUser) {
         if (dbUser.role !== assignedRole) {
-          const updated = await db.update(users).set({ role: assignedRole, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(users.id, dbUser.id)).returning();
+          const updated = await db.update(users).set({ role: assignedRole, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(users.id, dbUser.id)).returning();
           dbUser = updated[0];
         }
       } else {
@@ -10553,7 +13736,7 @@ app.post(
       const targetRole = isProtectedSuperAdminEmail(targetEmail) ? "super_admin" : existingTarget[0]?.role === "super_admin" ? "super_admin" : "admin";
       if (existingTarget.length > 0) {
         if (existingTarget[0].role !== targetRole) {
-          await db.update(users).set({ role: targetRole, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(users.id, existingTarget[0].id));
+          await db.update(users).set({ role: targetRole, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(users.id, existingTarget[0].id));
         }
       } else {
         await getOrCreateUser(
@@ -10607,7 +13790,7 @@ app.post(
     const fullName = parsed.data.fullName.trim();
     const requestedRole = parsed.data.role || "customer";
     const attemptRegister = async () => {
-      const existingCred = await db.select({ uid: localCredentials.uid }).from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1);
+      const existingCred = await db.select({ uid: localCredentials.uid }).from(localCredentials).where(eq6(localCredentials.email, emailLower)).limit(1);
       if (existingCred.length > 0) {
         return { status: 409, body: { error: "An account with this email already exists. Please sign in." } };
       }
@@ -10700,7 +13883,7 @@ app.post(
     }
     const emailLower = parsed.data.email.trim().toLowerCase();
     const attemptLogin = async () => {
-      const credRows = await db.select().from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1);
+      const credRows = await db.select().from(localCredentials).where(eq6(localCredentials.email, emailLower)).limit(1);
       if (credRows.length === 0) {
         try {
           const { data: supaAuth, error: supaErr } = await supabaseServer.auth.signInWithPassword({
@@ -10741,7 +13924,7 @@ app.post(
       if (!verifyPasswordScrypt(parsed.data.password, storedHash)) {
         return { status: 401, body: { error: "Incorrect password. Please try again." } };
       }
-      const userRows = await db.select().from(users).where(eq5(users.uid, uid)).limit(1);
+      const userRows = await db.select().from(users).where(eq6(users.uid, uid)).limit(1);
       const dbUser = userRows[0];
       if (dbUser?.status === "suspended") {
         return { status: 403, body: { error: "This account has been suspended by an administrator." } };
@@ -10796,7 +13979,7 @@ app.post(
     try {
       const [existingUsers, existingCreds] = await Promise.all([
         db.select().from(users).where(sql3`lower(${users.email}) = ${emailLower}`).limit(1),
-        db.select().from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1)
+        db.select().from(localCredentials).where(eq6(localCredentials.email, emailLower)).limit(1)
       ]);
       const userRow = existingUsers[0];
       if (!userRow && existingCreds.length === 0) {
@@ -10882,7 +14065,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
   try {
     const [existingUsers, existingCreds] = await Promise.all([
       db.select().from(users).where(sql3`lower(${users.email}) = ${emailLower}`).limit(1),
-      db.select().from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1)
+      db.select().from(localCredentials).where(eq6(localCredentials.email, emailLower)).limit(1)
     ]);
     const userRow = existingUsers[0];
     if (!userRow && existingCreds.length === 0) {
@@ -10901,7 +14084,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
       }
     } else {
       const resetKey = pwResetKeyForEmail(emailLower);
-      const tokenRows = await db.select().from(localCredentials).where(eq5(localCredentials.email, resetKey)).limit(1);
+      const tokenRows = await db.select().from(localCredentials).where(eq6(localCredentials.email, resetKey)).limit(1);
       if (tokenRows.length === 0) {
         return res.status(401).json({
           error: "Reset code not found or already used. Please request a new code."
@@ -10911,7 +14094,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
       const expMs = Number(sepIdx > 0 ? tokenRows[0].passwordHash.slice(0, sepIdx) : "0");
       const storedOtpHash = sepIdx > 0 ? tokenRows[0].passwordHash.slice(sepIdx + 1) : "";
       if (!expMs || expMs < Date.now()) {
-        await db.delete(localCredentials).where(eq5(localCredentials.email, resetKey));
+        await db.delete(localCredentials).where(eq6(localCredentials.email, resetKey));
         return res.status(401).json({ error: "Reset code has expired. Please request a new one." });
       }
       if (!verifyPasswordScrypt(parsed.data.code, storedOtpHash)) {
@@ -10939,7 +14122,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
           role
         }).onConflictDoNothing();
       }
-      await tx.delete(localCredentials).where(eq5(localCredentials.email, pwResetKeyForEmail(emailLower)));
+      await tx.delete(localCredentials).where(eq6(localCredentials.email, pwResetKeyForEmail(emailLower)));
     });
     try {
       await db.insert(auditLogs).values({
@@ -10986,13 +14169,24 @@ app.post("/api/auth/sync-password", requireAuth, async (req, res) => {
     return res.status(500).json({ error: error.message || "Failed to sync password" });
   }
 });
-app.get("/api/restaurants", async (_req, res) => {
+app.get("/api/restaurants", async (req, res) => {
   try {
+    const rawType = String(req.query.storeType || "").trim().toLowerCase();
     const list = await getApprovedRestaurants();
+    const filtered = rawType === "shop" ? list.filter((r) => r.storeType === "shop") : rawType === "restaurant" ? list.filter((r) => r.storeType !== "shop") : list;
     res.setHeader("Cache-Control", "public, max-age=15, s-maxage=45, stale-while-revalidate=90");
-    res.json({ restaurants: list });
+    res.json({ restaurants: filtered });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to fetch restaurants" });
+  }
+});
+app.get("/api/service-areas", async (_req, res) => {
+  try {
+    const list = await getFoodronServiceAreas();
+    res.setHeader("Cache-Control", "public, max-age=15, s-maxage=45, stale-while-revalidate=90");
+    res.json({ serviceAreas: list });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Failed to fetch service areas" });
   }
 });
 app.get("/api/products", async (_req, res) => {
@@ -11037,7 +14231,7 @@ app.post("/api/coupons/validate", async (req, res) => {
     return res.status(400).json({ error: "Invalid coupon request" });
   }
   try {
-    const rows = await db.select().from(coupons).where(eq5(coupons.code, parsed.data.code.trim().toUpperCase())).limit(1);
+    const rows = await db.select().from(coupons).where(eq6(coupons.code, parsed.data.code.trim().toUpperCase())).limit(1);
     if (rows.length === 0) {
       return res.status(404).json({ valid: false, reason: "Coupon code not found" });
     }
@@ -11124,7 +14318,7 @@ app.post("/api/delivery/quote", async (req, res) => {
   }
   try {
     const [restRows, settingsRows] = await Promise.all([
-      db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.restaurantId)).limit(1),
+      db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.restaurantId)).limit(1),
       db.select().from(platformSettings).limit(1).catch(() => [])
     ]);
     if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
@@ -11256,6 +14450,48 @@ app.get("/api/customer/orders", requireAuth, async (req, res) => {
   }
 });
 app.get(
+  "/api/orders/track-by-id",
+  createRateLimitMiddleware("track_by_id", 40, 5 * 60 * 1e3),
+  optionalAuth,
+  async (req, res) => {
+    const rawOrderId = String(req.query.orderId || req.query.orderNumber || "").trim().replace(/^#/, "").toUpperCase();
+    if (!rawOrderId || rawOrderId.length < 1 || rawOrderId.length > 40) {
+      return res.status(400).json({ error: "Please enter a valid FOODRON Order ID (e.g. FD-1001)." });
+    }
+    try {
+      const numericId = /^\d+$/.test(rawOrderId) ? parsePositiveIntId(rawOrderId) : null;
+      const matched = await db.select().from(orders).where(
+        numericId ? or2(
+          sql3`upper(${orders.orderNumber}) = ${rawOrderId}`,
+          sql3`upper(${orders.orderNumber}) = ${`FD-${numericId}`}`,
+          eq6(orders.id, numericId)
+        ) : sql3`upper(${orders.orderNumber}) = ${rawOrderId}`
+      ).limit(1);
+      if (matched.length === 0) {
+        return res.status(404).json({ error: `Order ${rawOrderId} was not found.` });
+      }
+      const detail = await getOrderById(matched[0].id);
+      if (!detail) return res.status(404).json({ error: "Order not found" });
+      const providedToken = String(req.query.token || "").trim();
+      const fullAccess = canUserTrackFullOrder({
+        userUid: req.user?.uid,
+        userRole: req.user?.role,
+        providedToken,
+        orderCustomerUid: detail.order.customerUid,
+        orderRiderUid: detail.order.riderUid,
+        orderTrackingToken: detail.order.trackingToken,
+        restaurantOwnerUid: detail.restaurant?.ownerUid
+      });
+      if (!fullAccess) {
+        return res.json(sanitizeOrderDetailForPublicTracking(detail));
+      }
+      return res.json({ ...detail, publicRedacted: false });
+    } catch (error) {
+      return res.status(500).json({ error: error.message || "Failed to look up order by Order ID" });
+    }
+  }
+);
+app.get(
   "/api/orders/track-by-email",
   createRateLimitMiddleware("track_by_email", 20, 5 * 60 * 1e3),
   optionalAuth,
@@ -11282,7 +14518,7 @@ app.get(
         const ord = matched[0];
         let matches = doesEmailMatchOrder(ord.customerEmail, email);
         if (!matches && ord.customerUid) {
-          const custUsers = await db.select().from(users).where(eq5(users.uid, ord.customerUid)).limit(1);
+          const custUsers = await db.select().from(users).where(eq6(users.uid, ord.customerUid)).limit(1);
           if (custUsers[0] && doesEmailMatchOrder(custUsers[0].email, email)) {
             matches = true;
           }
@@ -11297,7 +14533,7 @@ app.get(
         if (matched.length === 0) {
           const custUsers = await db.select().from(users).where(sql3`lower(${users.email}) = ${email}`).limit(1);
           if (custUsers[0]) {
-            matched = await db.select().from(orders).where(eq5(orders.customerUid, custUsers[0].uid)).orderBy(desc3(orders.createdAt)).limit(1);
+            matched = await db.select().from(orders).where(eq6(orders.customerUid, custUsers[0].uid)).orderBy(desc3(orders.createdAt)).limit(1);
           }
         }
         if (matched.length === 0) {
@@ -11352,7 +14588,7 @@ app.post("/api/orders/:id/send-tracking-email", optionalAuth, async (req, res) =
     return res.status(400).json({ error: "Please enter a valid email address." });
   }
   try {
-    const orderRows = await db.select().from(orders).where(eq5(orders.id, id)).limit(1);
+    const orderRows = await db.select().from(orders).where(eq6(orders.id, id)).limit(1);
     if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
     let order = orderRows[0];
     const isAdmin = req.user?.role === "super_admin" || req.user?.role === "admin";
@@ -11369,12 +14605,12 @@ app.post("/api/orders/:id/send-tracking-email", optionalAuth, async (req, res) =
     }
     const nextToken = order.trackingToken || crypto4.randomBytes(12).toString("hex");
     if (targetEmail !== order.customerEmail || nextToken !== order.trackingToken) {
-      const upd = await db.update(orders).set({ customerEmail: targetEmail, trackingToken: nextToken, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(orders.id, order.id)).returning();
+      const upd = await db.update(orders).set({ customerEmail: targetEmail, trackingToken: nextToken, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(orders.id, order.id)).returning();
       order = upd[0] || order;
     }
     const [restRows, riderRows] = await Promise.all([
-      db.select({ lat: restaurants.lat, lng: restaurants.lng }).from(restaurants).where(eq5(restaurants.id, order.restaurantId)).limit(1),
-      order.riderUid ? db.select({ phone: riders.phone }).from(riders).where(eq5(riders.uid, order.riderUid)).limit(1) : Promise.resolve([])
+      db.select({ lat: restaurants.lat, lng: restaurants.lng }).from(restaurants).where(eq6(restaurants.id, order.restaurantId)).limit(1),
+      order.riderUid ? db.select({ phone: riders.phone }).from(riders).where(eq6(riders.uid, order.riderUid)).limit(1) : Promise.resolve([])
     ]);
     const [emailLog, emailTransport] = await Promise.all([
       sendAndLogOrderTrackingEmail({
@@ -11439,7 +14675,7 @@ app.post("/api/orders/:id/pay-delivery-online", optionalAuth, async (req, res) =
     const gatewayRows = await ensureDefaultPaymentGateways();
     const actorUid = req.user?.uid || "tracking_token_customer";
     const outcome = await db.transaction(async (tx) => {
-      const orderRows = await tx.select().from(orders).where(eq5(orders.id, id)).limit(1);
+      const orderRows = await tx.select().from(orders).where(eq6(orders.id, id)).limit(1);
       if (orderRows.length === 0) {
         return { ok: false, statusCode: 404, error: "Order not found" };
       }
@@ -11486,7 +14722,7 @@ app.post("/api/orders/:id/pay-delivery-online", optionalAuth, async (req, res) =
           error: `Selected payment gateway "${chosenMethod}" is inactive or unavailable.`
         };
       }
-      const restRows = await tx.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq5(restaurants.id, order.restaurantId)).limit(1);
+      const restRows = await tx.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, order.restaurantId)).limit(1);
       const restaurantOwnerUid = restRows[0]?.ownerUid || "";
       const delCashKey = `delivery_cash:${order.orderNumber}`;
       const foodPayKey = `food_pay:${order.orderNumber}`;
@@ -11502,25 +14738,25 @@ app.post("/api/orders/:id/pay-delivery-online", optionalAuth, async (req, res) =
           cashCollectionStatus: "collected",
           cashCollectedAmount: 0,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(eq5(orders.id, order.id)).returning();
+        }).where(eq6(orders.id, order.id)).returning();
         updatedOrder2 = updatedRows[0] || order;
-        const existingFoodTx = await tx.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, foodPayKey)).limit(1);
+        const existingFoodTx = await tx.select().from(paymentTransactions).where(eq6(paymentTransactions.idempotencyKey, foodPayKey)).limit(1);
         if (existingFoodTx.length > 0) {
           await tx.update(paymentTransactions).set({
             paymentMethod: chosenMethod,
             amount: evaluation.nextOnlineFoodPaidAmount,
             note: `Full total online payment (Food + Delivery merged after checkout via ${chosenMethod.toUpperCase()})`,
             updatedAt: /* @__PURE__ */ new Date()
-          }).where(eq5(paymentTransactions.idempotencyKey, foodPayKey));
+          }).where(eq6(paymentTransactions.idempotencyKey, foodPayKey));
         }
-        const existingDelCashTx = await tx.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
+        const existingDelCashTx = await tx.select().from(paymentTransactions).where(eq6(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
         if (existingDelCashTx.length > 0) {
           await tx.update(paymentTransactions).set({
             amount: 0,
             status: "succeeded",
             note: `Delivery fee merged into full online payment via ${chosenMethod.toUpperCase()}`,
             updatedAt: /* @__PURE__ */ new Date()
-          }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
+          }).where(eq6(paymentTransactions.idempotencyKey, delCashKey));
         }
         statusNote = `Customer switched to Full Total Pay Online via ${chosenMethod.toUpperCase()} (\u09F3${evaluation.nextOnlineFoodPaidAmount} pending verification \xB7 \u09F30 cash to rider)`;
         actionMessage = `Delivery fee added to your ${chosenMethod.toUpperCase()} total (\u09F3${evaluation.nextOnlineFoodPaidAmount}). Verify payment below to complete.`;
@@ -11555,7 +14791,7 @@ app.post("/api/orders/:id/pay-delivery-online", optionalAuth, async (req, res) =
           cashCollectedAmount: 0,
           cashCollectedAt: /* @__PURE__ */ new Date(),
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(eq5(orders.id, order.id)).returning();
+        }).where(eq6(orders.id, order.id)).returning();
         updatedOrder2 = updatedRows[0] || order;
         await tx.insert(paymentTransactions).values({
           orderId: order.id,
@@ -11570,14 +14806,14 @@ app.post("/api/orders/:id/pay-delivery-online", optionalAuth, async (req, res) =
           gatewayTxId: verification.transactionId,
           note: `Converted from COD to Full Total Online via ${chosenMethod.toUpperCase()}`
         }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
-        const existingDelCashTx = await tx.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
+        const existingDelCashTx = await tx.select().from(paymentTransactions).where(eq6(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
         if (existingDelCashTx.length > 0) {
           await tx.update(paymentTransactions).set({
             amount: 0,
             status: "succeeded",
             note: `Converted from COD to online payment (${verification.transactionId})`,
             updatedAt: /* @__PURE__ */ new Date()
-          }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
+          }).where(eq6(paymentTransactions.idempotencyKey, delCashKey));
         }
         statusNote = `Converted from Cash on Delivery to Full Online Payment \u09F3${evaluation.chargeAmount} via ${chosenMethod.toUpperCase()} (${verification.transactionId})`;
         actionMessage = `Full order total \u09F3${evaluation.chargeAmount} paid online via ${chosenMethod.toUpperCase()}. \u09F30 cash due to rider.`;
@@ -11609,7 +14845,7 @@ app.post("/api/orders/:id/pay-delivery-online", optionalAuth, async (req, res) =
           cashCollectedAmount: 0,
           cashCollectedAt: /* @__PURE__ */ new Date(),
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(eq5(orders.id, order.id)).returning();
+        }).where(eq6(orders.id, order.id)).returning();
         updatedOrder2 = updatedRows[0] || order;
         await tx.insert(paymentTransactions).values({
           orderId: order.id,
@@ -11625,14 +14861,14 @@ app.post("/api/orders/:id/pay-delivery-online", optionalAuth, async (req, res) =
           riderUid: order.riderUid || "",
           note: `Delivery fee \u09F3${evaluation.chargeAmount} paid online via ${chosenMethod.toUpperCase()} (\u09F30 cash due to rider)`
         }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
-        const existingDelCashTx = await tx.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
+        const existingDelCashTx = await tx.select().from(paymentTransactions).where(eq6(paymentTransactions.idempotencyKey, delCashKey)).limit(1);
         if (existingDelCashTx.length > 0) {
           await tx.update(paymentTransactions).set({
             amount: 0,
             status: "succeeded",
             note: `Settled online via ${chosenMethod.toUpperCase()} (${delVerification.transactionId}) \u2014 \u09F30 cash due`,
             updatedAt: /* @__PURE__ */ new Date()
-          }).where(eq5(paymentTransactions.idempotencyKey, delCashKey));
+          }).where(eq6(paymentTransactions.idempotencyKey, delCashKey));
         }
         statusNote = `Delivery fee \u09F3${evaluation.chargeAmount} paid online via ${chosenMethod.toUpperCase()} (${delVerification.transactionId}) \u2014 \u09F30 cash due to rider`;
         actionMessage = `Delivery fee \u09F3${evaluation.chargeAmount} paid online via ${chosenMethod.toUpperCase()}. \u09F30 cash due to rider!`;
@@ -11777,7 +15013,7 @@ app.post("/api/orders/:id/pay-delivery-online", optionalAuth, async (req, res) =
     return res.status(500).json({ error: error.message || "Could not process online delivery payment" });
   }
 });
-app.post("/api/orders", requireAuth, async (req, res) => {
+app.post("/api/orders", optionalAuth, async (req, res) => {
   const schema = z.object({
     restaurantId: z.number().int().positive(),
     customerName: z.string().trim().min(2).max(100),
@@ -11785,13 +15021,18 @@ app.post("/api/orders", requireAuth, async (req, res) => {
     customerEmail: z.string().trim().email().max(160).optional().or(z.literal("")),
     deliveryAddress: z.string().trim().min(5).max(300),
     deliveryArea: z.string().trim().min(2).max(120),
-    deliveryLat: z.number().finite(),
-    deliveryLng: z.number().finite(),
+    deliveryLat: z.number().finite().optional(),
+    deliveryLng: z.number().finite().optional(),
     deliveryInstructions: z.string().trim().max(300).optional(),
-    deliveryMode: z.enum(["platform", "restaurant", "third_party"]),
+    deliveryMode: z.enum(["platform", "restaurant", "third_party"]).default("restaurant"),
     deliveryServiceCode: z.string().trim().max(32).optional(),
-    paymentMethod: z.string().trim().min(2).max(32),
-    paymentSplitMode: z.enum(["online_food_cash_delivery", "full_online", "legacy_cod"]).optional(),
+    paymentMethod: z.string().trim().min(2).max(32).default("cod"),
+    paymentSplitMode: z.enum([
+      "online_food_cash_delivery",
+      "full_online",
+      "legacy_cod",
+      "pay_after_delivery_bkash"
+    ]).optional(),
     couponCode: z.string().trim().max(40).optional(),
     items: z.array(
       z.object({
@@ -11812,15 +15053,21 @@ app.post("/api/orders", requireAuth, async (req, res) => {
   if (phoneCheck.valid === false) {
     return res.status(400).json({ error: phoneCheck.reason });
   }
-  if (!isValidCoordinatePair(input.deliveryLat, input.deliveryLng)) {
-    return res.status(400).json({ error: "Please select a valid delivery location pin on the map." });
+  const activeAreas = await getFoodronServiceAreas().catch(() => []);
+  const areaCheck = validateFoodronServiceArea(input.deliveryArea, activeAreas);
+  if (areaCheck.valid === false) {
+    return res.status(400).json({ error: areaCheck.reason });
   }
+  const normalizedDeliveryArea = areaCheck.area.name;
+  const resolvedLat = typeof input.deliveryLat === "number" && typeof input.deliveryLng === "number" && isValidCoordinatePair(input.deliveryLat, input.deliveryLng) ? input.deliveryLat : areaCheck.area.lat;
+  const resolvedLng = typeof input.deliveryLat === "number" && typeof input.deliveryLng === "number" && isValidCoordinatePair(input.deliveryLat, input.deliveryLng) ? input.deliveryLng : areaCheck.area.lng;
   const normalizedMethod = normalizeGatewayCode(input.paymentMethod);
   const splitCompat = validateCheckoutPaymentCompatibility(normalizedMethod, input.paymentSplitMode);
   if (splitCompat.valid === false) {
     return res.status(400).json({ error: splitCompat.reason });
   }
-  const resolvedCustomerEmail = (input.customerEmail?.trim() || (req.user.email && req.user.email.includes("@") ? req.user.email : "")).trim().toLowerCase();
+  const effectiveCustomerUid = req.user?.uid || `guest:${phoneCheck.e164 || phoneCheck.normalized}`;
+  const resolvedCustomerEmail = (input.customerEmail?.trim() || (req.user?.email && req.user.email.includes("@") ? req.user.email : "")).trim().toLowerCase();
   const trackingToken = crypto4.randomBytes(12).toString("hex");
   try {
     const gatewayRows = await ensureDefaultPaymentGateways();
@@ -11833,17 +15080,31 @@ app.post("/api/orders", requireAuth, async (req, res) => {
       });
     }
     const created = await db.transaction(async (tx) => {
-      const restRows = await tx.select().from(restaurants).where(eq5(restaurants.id, input.restaurantId)).limit(1);
+      const restRows = await tx.select().from(restaurants).where(eq6(restaurants.id, input.restaurantId)).limit(1);
       if (restRows.length === 0) throw new Error("Restaurant not found");
       const rest = restRows[0];
+      if (!rest.orderingEnabled) {
+        const permErr = new Error(DIRECTORY_ONLY_NOTICE_EN);
+        permErr.statusCode = 403;
+        throw permErr;
+      }
+      const liveStatus = computeRestaurantLiveStatus(rest);
+      if (!liveStatus.canOrder) {
+        const closedErr = new Error(
+          `${rest.name} is currently ${liveStatus.labelEn}. Online ordering is unavailable right now.`
+        );
+        closedErr.statusCode = 400;
+        throw closedErr;
+      }
       if (rest.status !== "approved" || !rest.isOpen) {
         throw new Error(
           buildRestaurantUnavailableMessage(rest.name, rest.status, rest.isOpen, "en")
         );
       }
-      const dbMenu = await tx.select().from(foodItems).where(eq5(foodItems.restaurantId, rest.id));
+      const dbMenu = await tx.select().from(foodItems).where(eq6(foodItems.restaurantId, rest.id));
       const snapshotItems = [];
       let subtotal = 0;
+      let affiliateBaseSubtotal = 0;
       for (const reqItem of input.items) {
         const found = dbMenu.find((m) => m.id === reqItem.foodItemId);
         if (!found) {
@@ -11864,8 +15125,16 @@ app.post("/api/orders", requireAuth, async (req, res) => {
           variationDelta: matchedVar?.priceDelta ?? 0,
           addons: selectedAddons
         });
+        const itemBasePriceOnly = normalizePricingMode(rest.pricingMode) === "affiliate_markup" ? found.basePrice ?? deriveBasePriceFromSitePrice({
+          sitePrice: found.price,
+          commissionType: rest.commissionType,
+          commissionRate: rest.commissionRate,
+          fixedCommission: rest.fixedCommission
+        }) : found.price;
+        const unitBasePrice = itemBasePriceOnly + (matchedVar?.priceDelta ?? 0) + selectedAddons.reduce((acc, a) => acc + a.price, 0);
         const lineTotal = unitPrice * reqItem.quantity;
         subtotal += lineTotal;
+        affiliateBaseSubtotal += Math.max(0, unitBasePrice * reqItem.quantity);
         const rawImg = (found.imageUrl || "").trim();
         const isMissingLocalUpload = rawImg.startsWith("/uploads/") && !fs2.existsSync(path2.join(UPLOADS_DIR2, rawImg.replace(/^\/uploads\//, "")));
         const resolvedSnapshotImg = !rawImg || isMissingLocalUpload ? rest.coverUrl || "/src/assets/images/food_kacchi_biriyani_1794831373742.jpg" : rawImg;
@@ -11876,6 +15145,7 @@ app.post("/api/orders", requireAuth, async (req, res) => {
           imageUrl: resolvedSnapshotImg,
           quantity: reqItem.quantity,
           unitPrice,
+          basePrice: unitBasePrice,
           variation: matchedVar?.name,
           addons: selectedAddons,
           specialInstructions: reqItem.specialInstructions,
@@ -11900,9 +15170,9 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         pickupLat: rest.lat,
         pickupLng: rest.lng,
         dropoffAddress: input.deliveryAddress,
-        dropoffArea: input.deliveryArea,
-        dropoffLat: input.deliveryLat,
-        dropoffLng: input.deliveryLng,
+        dropoffArea: normalizedDeliveryArea,
+        dropoffLat: resolvedLat,
+        dropoffLng: resolvedLng,
         customerName: input.customerName,
         customerPhone: input.customerPhone,
         baseFee: rest.deliveryFee,
@@ -11914,10 +15184,10 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         settings[0]?.deliveryFinancialConfig || null
       );
       const estRoadKm = Math.round(
-        haversineDistanceKm(rest.lat, rest.lng, input.deliveryLat, input.deliveryLng) * 1.25 * 10
+        haversineDistanceKm(rest.lat, rest.lng, resolvedLat, resolvedLng) * 1.25 * 10
       ) / 10;
       const zoneFeeCalc = calculateZoneDistanceDeliveryFee({
-        area: input.deliveryArea,
+        area: normalizedDeliveryArea,
         distanceKm: estRoadKm,
         fallbackFee: quote.fee,
         restaurantId: rest.id,
@@ -11928,7 +15198,7 @@ app.post("/api/orders", requireAuth, async (req, res) => {
       let appliedCouponCode = "";
       if (input.couponCode && input.couponCode.trim()) {
         const cleanCode = input.couponCode.trim().toUpperCase();
-        const cRows = await tx.select().from(coupons).where(eq5(coupons.code, cleanCode)).limit(1);
+        const cRows = await tx.select().from(coupons).where(eq6(coupons.code, cleanCode)).limit(1);
         if (cRows.length === 0) {
           throw new Error(`Promo coupon "${cleanCode}" is invalid or expired.`);
         }
@@ -11954,8 +15224,8 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         }
         const incrementedCoupon = await tx.update(coupons).set({ usedCount: sql3`${coupons.usedCount} + 1` }).where(
           and2(
-            eq5(coupons.id, c.id),
-            eq5(coupons.isActive, true),
+            eq6(coupons.id, c.id),
+            eq6(coupons.isActive, true),
             sql3`${coupons.usedCount} < ${coupons.usageLimit}`
           )
         ).returning({ id: coupons.id });
@@ -11974,12 +15244,58 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         commissionType: rest.commissionType || "percentage",
         commissionRate: Number(rest.commissionRate) || 15,
         fixedCommission: rest.fixedCommission || 0,
+        pricingMode: normalizePricingMode(rest.pricingMode),
+        affiliateBaseSubtotal,
         paymentMethod: normalizedMethod,
         paymentSplitMode: splitCompat.effectiveSplitMode,
         riderEarningRule: deliveryFinancialConfig.riderEarningRule
       });
-      const orderNumber = `FD-BD-${crypto4.randomInt(1e5, 999999)}`;
+      const provisionalOrderNumber = `FD-TMP-${crypto4.randomBytes(4).toString("hex").toUpperCase()}`;
       const onlineChargeAmount = financials.paymentSplitMode === "online_food_cash_delivery" || financials.paymentSplitMode === "full_online" ? financials.onlineFoodPayable : financials.totalPayable;
+      const insertedOrders = await tx.insert(orders).values({
+        orderNumber: provisionalOrderNumber,
+        customerUid: effectiveCustomerUid,
+        customerName: input.customerName.trim(),
+        customerPhone: phoneCheck.normalized,
+        customerEmail: resolvedCustomerEmail,
+        trackingToken,
+        restaurantId: rest.id,
+        restaurantName: rest.name,
+        deliveryAddress: input.deliveryAddress,
+        deliveryArea: normalizedDeliveryArea,
+        deliveryLat: resolvedLat,
+        deliveryLng: resolvedLng,
+        deliveryInstructions: input.deliveryInstructions || "",
+        deliveryMode: selectedService.mode,
+        deliveryProvider: "",
+        consignmentId: "",
+        paymentMethod: normalizedMethod,
+        paymentStatus: "pending",
+        paymentTxId: "",
+        subtotal: financials.subtotal,
+        discountAmount: financials.discountAmount,
+        couponCode: appliedCouponCode,
+        deliveryFee: financials.deliveryFee,
+        serviceFee: financials.serviceFee,
+        taxAmount: financials.taxAmount,
+        totalAmount: financials.customerTotalCost,
+        commissionRate: rest.commissionRate,
+        platformCommission: financials.platformCommission,
+        restaurantEarnings: financials.restaurantEarnings,
+        paymentSplitMode: financials.paymentSplitMode,
+        affiliateBaseSubtotal: financials.affiliateBaseSubtotal,
+        onlineFoodPaidAmount: financials.onlineFoodPayable,
+        cashDueToRider: financials.cashDueToRider,
+        riderEarningAmount: financials.riderEarningAmount,
+        foodoraDeliveryCommission: financials.foodoraDeliveryCommission,
+        cashCollectionStatus: financials.cashDueToRider === 0 ? "collected" : "pending",
+        cashCollectedAmount: 0,
+        status: "pending_confirmation",
+        estimatedMinutes: quote.etaMinutes,
+        itemsSnapshotJson: snapshotItems
+      }).returning();
+      const rawInsertedOrder = insertedOrders[0];
+      const orderNumber = `FD-${1e3 + rawInsertedOrder.id}`;
       const paymentInit = initiatePaymentSession(
         normalizedMethod,
         orderNumber,
@@ -11993,56 +15309,38 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         pickupLat: rest.lat,
         pickupLng: rest.lng,
         dropoffAddress: input.deliveryAddress,
-        dropoffArea: input.deliveryArea,
-        dropoffLat: input.deliveryLat,
-        dropoffLng: input.deliveryLng,
+        dropoffArea: normalizedDeliveryArea,
+        dropoffLat: resolvedLat,
+        dropoffLng: resolvedLng,
         customerName: input.customerName,
         customerPhone: input.customerPhone,
         baseFee: deliveryFeeAfterCoupon,
         orderValue: financials.totalPayable
       });
-      const insertedOrders = await tx.insert(orders).values({
+      const updatedFinalOrders = await tx.update(orders).set({
         orderNumber,
-        customerUid: req.user.uid,
-        customerName: input.customerName.trim(),
-        customerPhone: phoneCheck.normalized,
-        customerEmail: resolvedCustomerEmail,
-        trackingToken,
-        restaurantId: rest.id,
-        restaurantName: rest.name,
-        deliveryAddress: input.deliveryAddress,
-        deliveryArea: input.deliveryArea,
-        deliveryLat: input.deliveryLat,
-        deliveryLng: input.deliveryLng,
-        deliveryInstructions: input.deliveryInstructions || "",
-        deliveryMode: selectedService.mode,
         deliveryProvider: deliveryDispatch.provider,
         consignmentId: deliveryDispatch.consignmentId,
-        paymentMethod: normalizedMethod,
-        paymentStatus: "pending",
-        paymentTxId: paymentInit.transactionId,
-        subtotal: financials.subtotal,
-        discountAmount: financials.discountAmount,
-        couponCode: appliedCouponCode,
-        deliveryFee: financials.deliveryFee,
-        serviceFee: financials.serviceFee,
-        taxAmount: financials.taxAmount,
-        totalAmount: financials.customerTotalCost,
-        commissionRate: rest.commissionRate,
-        platformCommission: financials.platformCommission,
-        restaurantEarnings: financials.restaurantEarnings,
-        paymentSplitMode: financials.paymentSplitMode,
-        onlineFoodPaidAmount: financials.onlineFoodPayable,
-        cashDueToRider: financials.cashDueToRider,
-        riderEarningAmount: financials.riderEarningAmount,
-        foodoraDeliveryCommission: financials.foodoraDeliveryCommission,
-        cashCollectionStatus: financials.cashDueToRider === 0 ? "collected" : "pending",
-        cashCollectedAmount: 0,
-        status: "confirmed",
-        estimatedMinutes: quote.etaMinutes,
-        itemsSnapshotJson: snapshotItems
-      }).returning();
-      const newOrder = insertedOrders[0];
+        paymentTxId: paymentInit.transactionId
+      }).where(eq6(orders.id, rawInsertedOrder.id)).returning();
+      const newOrder = updatedFinalOrders[0] || { ...rawInsertedOrder, orderNumber };
+      if (snapshotItems.length > 0) {
+        await tx.insert(orderItems).values(
+          snapshotItems.map((item) => ({
+            orderId: newOrder.id,
+            foodItemId: item.foodItemId,
+            name: item.name,
+            nameBn: item.nameBn || item.name,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            basePrice: item.basePrice ?? item.unitPrice,
+            variation: item.variation || "",
+            addonsJson: item.addons || [],
+            specialInstructions: item.specialInstructions || "",
+            lineTotal: item.lineTotal
+          }))
+        );
+      }
       if (financials.paymentSplitMode === "online_food_cash_delivery") {
         await tx.insert(paymentTransactions).values([
           {
@@ -12085,6 +15383,20 @@ app.post("/api/orders", requireAuth, async (req, res) => {
           gatewayTxId: paymentInit.transactionId,
           note: `Full total online payment (Food + Delivery) via ${normalizedMethod.toUpperCase()}`
         }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
+      } else if (financials.paymentSplitMode === "pay_after_delivery_bkash") {
+        await tx.insert(paymentTransactions).values({
+          orderId: newOrder.id,
+          orderNumber: newOrder.orderNumber,
+          txKind: "food_payment",
+          idempotencyKey: `food_pay:${newOrder.orderNumber}`,
+          payerRole: "customer",
+          recipientRole: "platform_restaurant",
+          paymentMethod: "bkash",
+          amount: financials.totalPayable,
+          status: "pending",
+          gatewayTxId: paymentInit.transactionId,
+          note: `Post-delivery bKash payment due on site after ${rest.name} completes self-delivery (Restaurant Base \u09F3${financials.restaurantEarnings} + Affiliate Commission \u09F3${financials.platformCommission})`
+        }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
       } else {
         await tx.insert(paymentTransactions).values({
           orderId: newOrder.id,
@@ -12101,16 +15413,16 @@ app.post("/api/orders", requireAuth, async (req, res) => {
       }
       await tx.insert(orderStatusHistory).values({
         orderId: newOrder.id,
-        status: "confirmed",
-        note: financials.paymentSplitMode === "online_food_cash_delivery" ? `Order placed via ${input.paymentMethod.toUpperCase()} (Food Online \u09F3${financials.onlineFoodPayable} \xB7 Delivery Cash to Rider \u09F3${financials.cashDueToRider})` : financials.paymentSplitMode === "full_online" ? `Order placed via ${input.paymentMethod.toUpperCase()} (Full Total Online \u09F3${financials.totalPayable} \xB7 \u09F30 Cash to Rider)` : `Order placed via ${input.paymentMethod.toUpperCase()} (${deliveryDispatch.provider})`,
-        actorUid: req.user.uid
+        status: "pending_confirmation",
+        note: financials.paymentSplitMode === "online_food_cash_delivery" ? `Order submitted (Pending Restaurant Confirmation) \xB7 ${input.paymentMethod.toUpperCase()} (Food Online \u09F3${financials.onlineFoodPayable} \xB7 Delivery Cash \u09F3${financials.cashDueToRider})` : financials.paymentSplitMode === "full_online" ? `Order submitted (Pending Restaurant Confirmation) \xB7 ${input.paymentMethod.toUpperCase()} (Full Total \u09F3${financials.totalPayable})` : financials.paymentSplitMode === "pay_after_delivery_bkash" ? `Order submitted (Pending Restaurant Confirmation) \xB7 Pay \u09F3${financials.totalPayable} via bKash after delivery` : `Order submitted (Pending Restaurant Confirmation) \xB7 ${input.paymentMethod.toUpperCase()} (${deliveryDispatch.provider})`,
+        actorUid: effectiveCustomerUid
       });
       await tx.insert(notifications).values([
         {
           recipientUid: rest.ownerUid,
           roleTarget: "restaurant_owner",
           title: `New Order ${newOrder.orderNumber}`,
-          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Food \u09F3${financials.onlineFoodPayable} (${normalizedMethod.toUpperCase()} pending verify) \xB7 Delivery Cash \u09F3${financials.cashDueToRider} \xB7 ${input.deliveryArea}` : financials.paymentSplitMode === "full_online" ? `Full Total \u09F3${financials.totalPayable} (${normalizedMethod.toUpperCase()} pending verify) \xB7 ${input.deliveryArea}` : `\u09F3${newOrder.totalAmount} COD order from ${input.customerName} (${input.deliveryArea})`,
+          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Food \u09F3${financials.onlineFoodPayable} (${normalizedMethod.toUpperCase()} pending verify) \xB7 Delivery Cash \u09F3${financials.cashDueToRider} \xB7 ${normalizedDeliveryArea}` : financials.paymentSplitMode === "full_online" ? `Full Total \u09F3${financials.totalPayable} (${normalizedMethod.toUpperCase()} pending verify) \xB7 ${normalizedDeliveryArea}` : financials.paymentSplitMode === "pay_after_delivery_bkash" ? `Self-delivery order \u09F3${financials.totalPayable} (bKash after delivery \xB7 Restaurant Base \u09F3${financials.restaurantEarnings}) \xB7 ${normalizedDeliveryArea}` : `\u09F3${newOrder.totalAmount} order from ${input.customerName} (${normalizedDeliveryArea})`,
           type: "order",
           relatedOrderId: newOrder.id
         },
@@ -12118,15 +15430,15 @@ app.post("/api/orders", requireAuth, async (req, res) => {
           recipientUid: "role-super_admin",
           roleTarget: "super_admin",
           title: `New Order ${newOrder.orderNumber} \xB7 ${rest.name}`,
-          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Food \u09F3${financials.onlineFoodPayable} + Cash Delivery \u09F3${financials.cashDueToRider} (${input.deliveryArea})` : financials.paymentSplitMode === "full_online" ? `Full Total Online \u09F3${financials.totalPayable} (${input.deliveryArea})` : `Total COD \u09F3${financials.totalPayable} (${input.deliveryArea})`,
+          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Food \u09F3${financials.onlineFoodPayable} + Cash Delivery \u09F3${financials.cashDueToRider} (${normalizedDeliveryArea})` : financials.paymentSplitMode === "full_online" ? `Full Total Online \u09F3${financials.totalPayable} (${normalizedDeliveryArea})` : financials.paymentSplitMode === "pay_after_delivery_bkash" ? `Partner Self-Delivery \xB7 bKash After Delivery \u09F3${financials.totalPayable} (Comm \u09F3${financials.platformCommission})` : `Total \u09F3${financials.totalPayable} (${normalizedDeliveryArea})`,
           type: "order",
           relatedOrderId: newOrder.id
         },
         {
-          recipientUid: req.user.uid,
+          recipientUid: effectiveCustomerUid,
           roleTarget: "customer",
-          title: `Order ${newOrder.orderNumber} Confirmed`,
-          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Pay food \u09F3${financials.onlineFoodPayable} online; pay \u09F3${financials.cashDueToRider} delivery cash to rider.` : financials.paymentSplitMode === "full_online" ? `Pay full total \u09F3${financials.totalPayable} online (\u09F30 cash due to rider).` : `Pay \u09F3${financials.totalPayable} in cash to rider upon delivery.`,
+          title: `Order ${newOrder.orderNumber} Pending Confirmation`,
+          message: financials.paymentSplitMode === "online_food_cash_delivery" ? `Pay food \u09F3${financials.onlineFoodPayable} online; pay \u09F3${financials.cashDueToRider} delivery cash to rider.` : financials.paymentSplitMode === "full_online" ? `Pay full total \u09F3${financials.totalPayable} online (\u09F30 cash due to rider).` : financials.paymentSplitMode === "pay_after_delivery_bkash" ? `${rest.name} will confirm & deliver \xB7 Pay \u09F3${financials.totalPayable} via bKash once delivered.` : `Order sent to ${rest.name} for confirmation. Total payable \u09F3${financials.totalPayable}.`,
           type: "order",
           relatedOrderId: newOrder.id
         }
@@ -12136,11 +15448,12 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         paymentSession: paymentInit,
         deliveryDispatch,
         restaurantOwnerUid: rest.ownerUid,
-        restaurantEmail: rest.email
+        restaurantEmail: rest.email,
+        pricingMode: rest.pricingMode
       };
     });
-    const ownerEmailRows = created.restaurantOwnerUid ? await db.select({ email: users.email }).from(users).where(eq5(users.uid, created.restaurantOwnerUid)).limit(1) : [];
-    const [emailLog, emailTransport] = await Promise.all([
+    const ownerEmailRows = created.restaurantOwnerUid ? await db.select({ email: users.email }).from(users).where(eq6(users.uid, created.restaurantOwnerUid)).limit(1) : [];
+    const [emailLog, emailTransport, merchantEmailLogs] = await Promise.all([
       resolvedCustomerEmail ? sendAndLogOrderTrackingEmail({
         origin: getRequestOrigin(req),
         orderId: created.order.id,
@@ -12161,8 +15474,8 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         paymentMethod: created.order.paymentMethod,
         paymentStatus: created.order.paymentStatus,
         status: created.order.status,
-        statusEvent: "confirmed",
-        statusNote: `Order placed via ${input.paymentMethod.toUpperCase()}`,
+        statusEvent: "pending_confirmation",
+        statusNote: `Order placed (Pending Restaurant Confirmation) via ${input.paymentMethod.toUpperCase()}`,
         etaMinutes: created.order.estimatedMinutes,
         createdAt: created.order.createdAt,
         paymentSplitMode: created.order.paymentSplitMode,
@@ -12182,13 +15495,23 @@ app.post("/api/orders", requireAuth, async (req, res) => {
         ownerEmail: ownerEmailRows[0]?.email || null,
         customerName: created.order.customerName,
         customerPhone: created.order.customerPhone,
+        customerEmail: resolvedCustomerEmail || null,
         deliveryArea: created.order.deliveryArea,
         deliveryAddress: created.order.deliveryAddress,
+        specialInstructions: created.order.deliveryInstructions || "",
+        deliveryMode: created.order.deliveryMode,
+        pricingMode: created.pricingMode || "commission_deduct",
+        paymentSplitMode: created.order.paymentSplitMode,
+        subtotal: created.order.subtotal,
+        affiliateBaseSubtotal: created.order.affiliateBaseSubtotal,
+        platformCommission: created.order.platformCommission,
+        restaurantEarnings: created.order.restaurantEarnings,
+        deliveryFee: created.order.deliveryFee,
         totalAmount: created.order.totalAmount,
         paymentMethod: created.order.paymentMethod,
         paymentStatus: created.order.paymentStatus,
         status: created.order.status,
-        statusNote: `Order placed via ${input.paymentMethod.toUpperCase()}`,
+        statusNote: `New FOODRON order submitted via ${input.paymentMethod.toUpperCase()}`,
         items: created.order.itemsSnapshotJson
       }).catch(() => [])
     ]);
@@ -12224,17 +15547,455 @@ app.post("/api/orders", requireAuth, async (req, res) => {
     broadcastNotificationEvent({
       recipientUid: created.order.customerUid,
       roleTarget: "customer",
-      title: `Order ${created.order.orderNumber} Confirmed`,
-      message: `Your order from ${created.order.restaurantName} has been received.`,
+      title: `Order ${created.order.orderNumber} Received`,
+      message: `Your order has been sent to ${created.order.restaurantName} for confirmation.`,
       type: "order",
       relatedOrderId: created.order.id
     });
-    res.status(201).json({ ...created, emailLog, emailTransport });
+    res.status(201).json({ ...created, emailLog, merchantEmailLogs, emailTransport });
   } catch (error) {
     console.error("Order creation failed:", error);
-    res.status(400).json({ error: error.message || "Could not place order" });
+    const statusCode = Number(error?.statusCode) >= 400 && Number(error?.statusCode) < 500 ? Number(error.statusCode) : 400;
+    res.status(statusCode).json({ error: error.message || "Could not place order" });
   }
 });
+app.post("/api/orders/:id/complete-bkash-delivery-payment", optionalAuth, async (req, res) => {
+  const orderId = parsePositiveIntId(req.params.id);
+  if (!orderId) {
+    return res.status(400).json({ error: "Invalid order ID" });
+  }
+  const schema = z.object({
+    transactionId: z.string().trim().min(3).max(120).optional(),
+    trackingToken: z.string().trim().min(6).max(160).optional()
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid bKash payment payload" });
+  }
+  try {
+    const orderRows = await db.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
+    if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
+    const order = orderRows[0];
+    const isAdmin = req.user?.role === "super_admin" || req.user?.role === "admin";
+    const isOrderOwner = Boolean(
+      req.user && (req.user.uid === order.customerUid || req.user.email && doesEmailMatchOrder(order.customerEmail, req.user.email))
+    );
+    const providedTrackingToken = parsed.data.trackingToken || (typeof req.query.token === "string" ? req.query.token.trim() : "");
+    const hasValidTrackingToken = Boolean(
+      providedTrackingToken && order.trackingToken && constantTimeEqualStrings(providedTrackingToken, order.trackingToken)
+    );
+    if (!isAdmin && !isOrderOwner && !hasValidTrackingToken) {
+      if (!req.user && !providedTrackingToken) {
+        return res.status(401).json({ error: "Authentication or valid tracking token required." });
+      }
+      return res.status(403).json({
+        error: "Forbidden: Only the order owner, valid tracking link, or Admin can complete this payment."
+      });
+    }
+    const evalCheck = evaluatePostDeliveryBkashPayment({
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      paymentSplitMode: order.paymentSplitMode,
+      totalAmount: order.totalAmount
+    });
+    if (!evalCheck.eligible) {
+      return res.status(order.paymentStatus === "paid" ? 409 : 400).json({ error: evalCheck.reason });
+    }
+    const gatewayRows = await ensureDefaultPaymentGateways();
+    const bkashGateway = gatewayRows.find((g) => normalizeGatewayCode(g.code) === "bkash");
+    if (!bkashGateway || !bkashGateway.isActive) {
+      return res.status(400).json({ error: "bKash gateway is currently disabled." });
+    }
+    const providedTx = parsed.data.transactionId?.trim();
+    const candidateTxId = providedTx || initiatePaymentSession("bkash", order.orderNumber, evalCheck.payableAmount, bkashGateway).transactionId;
+    const verification = verifyPaymentServerSide(
+      "bkash",
+      candidateTxId,
+      evalCheck.payableAmount,
+      bkashGateway
+    );
+    if (!verification.verified) {
+      return res.status(400).json({ error: verification.message || "bKash verification failed." });
+    }
+    const updated = await db.transaction(async (tx) => {
+      const rows = await tx.update(orders).set({
+        paymentMethod: "bkash",
+        paymentStatus: "paid",
+        paymentTxId: verification.transactionId,
+        onlineFoodPaidAmount: evalCheck.payableAmount,
+        cashDueToRider: 0,
+        cashCollectionStatus: "collected",
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(and2(eq6(orders.id, order.id), ne(orders.paymentStatus, "paid"))).returning();
+      if (rows.length === 0) return null;
+      const foodPayKey = `food_pay:${order.orderNumber}`;
+      const existingTx = await tx.select().from(paymentTransactions).where(eq6(paymentTransactions.idempotencyKey, foodPayKey)).limit(1);
+      if (existingTx.length > 0) {
+        await tx.update(paymentTransactions).set({
+          paymentMethod: "bkash",
+          amount: evalCheck.payableAmount,
+          status: "succeeded",
+          gatewayTxId: verification.transactionId,
+          note: `Post-delivery bKash payment completed (${verification.transactionId})`,
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(eq6(paymentTransactions.idempotencyKey, foodPayKey));
+      } else {
+        await tx.insert(paymentTransactions).values({
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          txKind: "food_payment",
+          idempotencyKey: foodPayKey,
+          payerRole: "customer",
+          recipientRole: "platform_restaurant",
+          paymentMethod: "bkash",
+          amount: evalCheck.payableAmount,
+          status: "succeeded",
+          gatewayTxId: verification.transactionId,
+          note: `Post-delivery bKash payment completed (${verification.transactionId})`
+        }).onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
+      }
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        status: order.status,
+        note: `Customer paid \u09F3${evalCheck.payableAmount} via bKash after delivery (${verification.transactionId})`,
+        actorUid: req.user?.uid || `customer_token:${order.id}`
+      });
+      return rows[0];
+    });
+    if (!updated) {
+      return res.status(409).json({ error: "Order payment was already completed." });
+    }
+    const restRowsForBroadcast = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, updated.restaurantId)).limit(1);
+    const customerEmail = await resolveCustomerEmailForOrder(updated.customerEmail, updated.customerUid);
+    if (customerEmail) {
+      await sendAndLogOrderTrackingEmail({
+        origin: getRequestOrigin(req),
+        orderId: updated.id,
+        orderNumber: updated.orderNumber,
+        trackingToken: updated.trackingToken,
+        customerName: updated.customerName,
+        customerEmail,
+        restaurantName: updated.restaurantName,
+        deliveryArea: updated.deliveryArea,
+        deliveryAddress: updated.deliveryAddress,
+        subtotal: updated.subtotal,
+        discountAmount: updated.discountAmount,
+        couponCode: updated.couponCode,
+        deliveryFee: updated.deliveryFee,
+        serviceFee: updated.serviceFee,
+        taxAmount: updated.taxAmount,
+        totalAmount: updated.totalAmount,
+        paymentMethod: updated.paymentMethod,
+        paymentStatus: updated.paymentStatus,
+        paymentSplitMode: updated.paymentSplitMode,
+        onlineFoodPaidAmount: updated.onlineFoodPaidAmount,
+        cashDueToRider: updated.cashDueToRider,
+        status: updated.status,
+        statusEvent: "bkash_payment_completed",
+        statusNote: `Post-delivery bKash payment confirmed (${verification.transactionId})`,
+        riderName: updated.riderName,
+        etaMinutes: updated.estimatedMinutes,
+        createdAt: updated.createdAt,
+        items: updated.itemsSnapshotJson
+      }).catch(() => null);
+    }
+    await db.insert(notifications).values([
+      {
+        recipientUid: updated.customerUid,
+        roleTarget: "customer",
+        title: `bKash Paid \xB7 ${updated.orderNumber}`,
+        message: `\u09F3${evalCheck.payableAmount} bKash payment confirmed (${verification.transactionId}).`,
+        type: "payment",
+        relatedOrderId: updated.id
+      },
+      {
+        recipientUid: "role-super_admin",
+        roleTarget: "super_admin",
+        title: `Post-Delivery bKash Paid \xB7 ${updated.orderNumber}`,
+        message: `\u09F3${evalCheck.payableAmount} paid via bKash (Commission earned: \u09F3${updated.platformCommission}).`,
+        type: "payment",
+        relatedOrderId: updated.id
+      }
+    ]);
+    broadcastOrderEvent("order:updated", {
+      orderId: updated.id,
+      orderNumber: updated.orderNumber,
+      restaurantId: updated.restaurantId,
+      restaurantName: updated.restaurantName,
+      restaurantOwnerUid: restRowsForBroadcast[0]?.ownerUid || null,
+      customerUid: updated.customerUid,
+      riderUid: updated.riderUid,
+      riderName: updated.riderName,
+      status: updated.status,
+      deliveryMode: updated.deliveryMode,
+      deliveryArea: updated.deliveryArea,
+      totalAmount: updated.totalAmount
+    });
+    res.json({
+      verified: true,
+      order: updated,
+      transactionId: verification.transactionId,
+      message: `bKash payment of \u09F3${evalCheck.payableAmount} completed successfully!`
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message || "Could not complete post-delivery bKash payment." });
+  }
+});
+app.get("/api/affiliate/order-action", async (req, res) => {
+  const token = typeof req.query.token === "string" ? req.query.token : "";
+  const verified = verifyAffiliateOrderActionToken(token);
+  if (!verified) {
+    return res.status(400).send(`<!doctype html><html><body style="font-family:system-ui,sans-serif;background:#f8fafc;padding:32px;color:#0f172a;"><div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;"><h2 style="margin:0 0 8px;color:#b91c1c;">Invalid or Expired Order Link</h2><p style="margin:0;color:#475569;font-size:14px;">This restaurant email action link has expired or could not be verified. Please log in to your Vendor Portal or ask Platform Admin for a fresh link.</p></div></body></html>`);
+  }
+  try {
+    const orderRows = await db.select().from(orders).where(eq6(orders.id, verified.orderId)).limit(1);
+    if (orderRows.length === 0) {
+      return res.status(404).send(`<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:32px;"><h2>Order not found</h2></body></html>`);
+    }
+    const order = orderRows[0];
+    const actionLabels = {
+      accept: {
+        title: "Accept Order & Prepare Restaurant Self-Delivery",
+        btn: "Confirm & Accept Order",
+        nextStatus: "accepted",
+        color: "#047857"
+      },
+      reject: {
+        title: "Reject Customer Order",
+        btn: "Confirm & Reject Order",
+        nextStatus: "rejected",
+        color: "#b91c1c"
+      },
+      on_the_way: {
+        title: "Dispatch Order via Restaurant Rider",
+        btn: "Confirm Out for Self-Delivery",
+        nextStatus: "on_the_way",
+        color: "#0f172a"
+      },
+      delivered: {
+        title: "Complete Delivery & Mark Delivered",
+        btn: "Confirm Delivered",
+        nextStatus: "delivered",
+        color: "#047857"
+      }
+    };
+    const meta = actionLabels[verified.action];
+    const itemsHtml = (order.itemsSnapshotJson || []).map(
+      (item) => `<li style="margin:6px 0;"><strong>${escapeHtmlText(item.name)}</strong> \xD7 ${item.quantity} \u2014 \u09F3${item.lineTotal}</li>`
+    ).join("");
+    res.send(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtmlText(order.orderNumber)} \xB7 FOODRON Order Action</title></head>
+<body style="margin:0;background:#f8fafc;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
+  <div style="max-width:580px;margin:24px auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(15,23,42,0.06);">
+    <div style="background:${meta.color};padding:22px 24px;color:#ffffff;">
+      <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.9;">FOODRON Restaurant Action</div>
+      <h1 style="margin:6px 0 0;font-size:20px;font-weight:800;">${escapeHtmlText(meta.title)}</h1>
+    </div>
+    <div style="padding:24px;">
+      <p style="margin:0 0 12px;font-size:14px;color:#334155;">Restaurant: <strong>${escapeHtmlText(order.restaurantName)}</strong> \xB7 Order: <strong>#${escapeHtmlText(order.orderNumber)}</strong> \xB7 Current Status: <strong>${escapeHtmlText(order.status.toUpperCase())}</strong></p>
+      <p style="margin:0 0 14px;font-size:14px;color:#334155;">Customer: <strong>${escapeHtmlText(order.customerName)}</strong> (${escapeHtmlText(order.customerPhone)})${order.customerEmail ? ` \xB7 ${escapeHtmlText(order.customerEmail)}` : ""}<br />Address: ${escapeHtmlText(order.deliveryAddress)}, ${escapeHtmlText(order.deliveryArea)}${order.deliveryInstructions ? `<br /><strong>Instructions:</strong> ${escapeHtmlText(order.deliveryInstructions)}` : ""}</p>
+      <ul style="padding-left:18px;margin:0 0 16px;font-size:13px;color:#1e293b;">${itemsHtml}</ul>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:13px;">
+        <div><strong>Order Total:</strong> \u09F3${order.totalAmount}</div>
+        <div><strong>Restaurant Net Payout Base:</strong> \u09F3${order.restaurantEarnings}</div>
+      </div>
+      <form method="POST" action="/api/affiliate/order-action" style="margin:0;">
+        <input type="hidden" name="token" value="${escapeHtmlText(token)}" />
+        ${verified.action === "reject" ? `<label style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;color:#334155;">Reason for rejection (optional)</label><input type="text" name="reason" placeholder="e.g. Item unavailable or kitchen closed" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;margin-bottom:14px;font-size:13px;" />` : ""}
+        <button type="submit" style="width:100%;padding:14px 18px;border:none;border-radius:12px;background:${meta.color};color:#ffffff;font-size:15px;font-weight:700;cursor:pointer;">${escapeHtmlText(meta.btn)}</button>
+      </form>
+    </div>
+  </div>
+</body>
+</html>`);
+  } catch (error) {
+    res.status(500).send(`<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:32px;"><h2>Error loading order</h2><p>${escapeHtmlText(error?.message || "Unexpected error")}</p></body></html>`);
+  }
+});
+app.post(
+  "/api/affiliate/order-action",
+  express.urlencoded({ extended: false }),
+  async (req, res) => {
+    const token = String(req.body?.token || req.query?.token || "").trim();
+    const verified = verifyAffiliateOrderActionToken(token);
+    const wantsJson = req.headers.accept?.includes("application/json") || req.headers["content-type"]?.includes("application/json");
+    if (!verified) {
+      if (wantsJson) return res.status(400).json({ error: "Invalid or expired email action token." });
+      return res.status(400).send(`<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:32px;"><h2>Invalid or expired action link.</h2></body></html>`);
+    }
+    const actionToStatus = {
+      accept: "accepted",
+      reject: "rejected",
+      on_the_way: "on_the_way",
+      delivered: "delivered"
+    };
+    const nextStatus = actionToStatus[verified.action];
+    try {
+      const orderRows = await db.select().from(orders).where(eq6(orders.id, verified.orderId)).limit(1);
+      if (orderRows.length === 0) {
+        if (wantsJson) return res.status(404).json({ error: "Order not found" });
+        return res.status(404).send("Order not found");
+      }
+      const order = orderRows[0];
+      if (order.status === "cancelled" || order.status === "rejected" && nextStatus !== "rejected") {
+        if (wantsJson) return res.status(409).json({ error: `Order is already ${order.status}.` });
+        return res.status(409).send(`Order is already ${order.status}.`);
+      }
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, order.restaurantId)).limit(1);
+      const rest = restRows[0];
+      const reasonInput = sanitizeNoteText(req.body?.reason, 240);
+      const noteMap = {
+        accept: `${order.restaurantName} accepted order via FOODRON email confirmation link`,
+        reject: reasonInput ? `${order.restaurantName} rejected order: ${reasonInput}` : `${order.restaurantName} rejected order via FOODRON email link`,
+        on_the_way: `${order.restaurantName}'s delivery rider is out for delivery`,
+        delivered: `${order.restaurantName} completed delivery.`
+      };
+      let updatedOrder = order;
+      if (order.status !== nextStatus) {
+        const updated = await db.transaction(async (tx) => {
+          const rows = await tx.update(orders).set({
+            status: nextStatus,
+            cancelReason: nextStatus === "rejected" ? reasonInput || "Rejected by restaurant" : order.cancelReason,
+            paymentStatus: nextStatus === "rejected" ? order.paymentStatus === "paid" ? "refunded" : "failed" : order.paymentStatus,
+            updatedAt: /* @__PURE__ */ new Date()
+          }).where(and2(eq6(orders.id, order.id), eq6(orders.status, order.status))).returning();
+          if (rows.length === 0) return null;
+          await tx.insert(orderStatusHistory).values({
+            orderId: order.id,
+            status: nextStatus,
+            note: noteMap[verified.action],
+            actorUid: rest?.ownerUid || `partner_email:${order.restaurantId}`
+          });
+          if (nextStatus === "rejected") {
+            await reverseOrderSplitFinancialsTx(
+              tx,
+              order,
+              reasonInput || "Rejected by restaurant"
+            );
+          }
+          return rows[0];
+        });
+        if (!updated) {
+          if (wantsJson) return res.status(409).json({ error: "Order status changed concurrently." });
+          return res.status(409).send("Order status changed concurrently. Refresh and retry.");
+        }
+        updatedOrder = updated;
+        if (nextStatus === "delivered") {
+          await settleOrderCommissionIdempotent(order.id);
+        }
+        await db.insert(notifications).values([
+          {
+            recipientUid: updatedOrder.customerUid,
+            roleTarget: "customer",
+            title: nextStatus === "accepted" ? `Order ${updatedOrder.orderNumber} Accepted!` : nextStatus === "rejected" ? `Order ${updatedOrder.orderNumber} Rejected` : nextStatus === "delivered" ? `Order ${updatedOrder.orderNumber} Delivered!` : `${updatedOrder.restaurantName} \xB7 ${nextStatus.replace(/_/g, " ")}`,
+            message: noteMap[verified.action],
+            type: "order",
+            relatedOrderId: updatedOrder.id
+          },
+          {
+            recipientUid: "role-super_admin",
+            roleTarget: "super_admin",
+            title: `Restaurant Action \xB7 ${updatedOrder.orderNumber}`,
+            message: `${updatedOrder.restaurantName} set status to ${nextStatus.replace(/_/g, " ")} via email.`,
+            type: "order",
+            relatedOrderId: updatedOrder.id
+          }
+        ]);
+        const customerRecipient = await resolveCustomerEmailForOrder(
+          updatedOrder.customerEmail,
+          updatedOrder.customerUid
+        );
+        if (customerRecipient) {
+          await sendAndLogOrderTrackingEmail({
+            origin: getRequestOrigin(req),
+            orderId: updatedOrder.id,
+            orderNumber: updatedOrder.orderNumber,
+            trackingToken: updatedOrder.trackingToken,
+            customerName: updatedOrder.customerName,
+            customerEmail: customerRecipient,
+            restaurantName: updatedOrder.restaurantName,
+            deliveryArea: updatedOrder.deliveryArea,
+            deliveryAddress: updatedOrder.deliveryAddress,
+            subtotal: updatedOrder.subtotal,
+            discountAmount: updatedOrder.discountAmount,
+            couponCode: updatedOrder.couponCode,
+            deliveryFee: updatedOrder.deliveryFee,
+            serviceFee: updatedOrder.serviceFee,
+            taxAmount: updatedOrder.taxAmount,
+            totalAmount: updatedOrder.totalAmount,
+            paymentMethod: updatedOrder.paymentMethod,
+            paymentStatus: updatedOrder.paymentStatus,
+            paymentSplitMode: updatedOrder.paymentSplitMode,
+            onlineFoodPaidAmount: updatedOrder.onlineFoodPaidAmount,
+            cashDueToRider: updatedOrder.cashDueToRider,
+            status: updatedOrder.status,
+            statusEvent: nextStatus,
+            statusNote: noteMap[verified.action],
+            riderName: updatedOrder.riderName,
+            etaMinutes: updatedOrder.estimatedMinutes,
+            createdAt: updatedOrder.createdAt,
+            items: updatedOrder.itemsSnapshotJson
+          }).catch(() => null);
+        }
+        broadcastOrderEvent("order:updated", {
+          orderId: updatedOrder.id,
+          orderNumber: updatedOrder.orderNumber,
+          restaurantId: updatedOrder.restaurantId,
+          restaurantName: updatedOrder.restaurantName,
+          restaurantOwnerUid: rest?.ownerUid || null,
+          customerUid: updatedOrder.customerUid,
+          riderUid: updatedOrder.riderUid,
+          riderName: updatedOrder.riderName,
+          status: updatedOrder.status,
+          deliveryMode: updatedOrder.deliveryMode,
+          deliveryArea: updatedOrder.deliveryArea,
+          totalAmount: updatedOrder.totalAmount
+        });
+      }
+      if (wantsJson) {
+        return res.json({ ok: true, order: updatedOrder, message: noteMap[verified.action] });
+      }
+      const origin = getRequestOrigin(req);
+      const trackingUrl = `${origin}/?order=${updatedOrder.id}${updatedOrder.trackingToken ? `&token=${encodeURIComponent(updatedOrder.trackingToken)}` : ""}`;
+      const nextActionButtons = [];
+      if (updatedOrder.status === "accepted") {
+        const dispatchUrl = `${origin}/api/affiliate/order-action?token=${encodeURIComponent(
+          createAffiliateOrderActionToken(updatedOrder.id, "on_the_way")
+        )}`;
+        nextActionButtons.push(
+          `<a href="${escapeHtmlText(dispatchUrl)}" style="display:inline-block;padding:12px 18px;border-radius:10px;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;margin-right:8px;margin-bottom:8px;">Out for Self-Delivery</a>`
+        );
+      }
+      if (updatedOrder.status === "accepted" || updatedOrder.status === "on_the_way") {
+        const deliverUrl = `${origin}/api/affiliate/order-action?token=${encodeURIComponent(
+          createAffiliateOrderActionToken(updatedOrder.id, "delivered")
+        )}`;
+        nextActionButtons.push(
+          `<a href="${escapeHtmlText(deliverUrl)}" style="display:inline-block;padding:12px 18px;border-radius:10px;background:#047857;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;margin-right:8px;margin-bottom:8px;">Mark Delivered (Trigger bKash)</a>`
+        );
+      }
+      return res.send(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>Updated ${escapeHtmlText(updatedOrder.orderNumber)}</title></head>
+<body style="margin:0;background:#f8fafc;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
+  <div style="max-width:540px;margin:24px auto;background:#ffffff;border:1px solid #d1fae5;border-radius:16px;padding:28px;box-shadow:0 8px 24px rgba(15,23,42,0.06);">
+    <div style="font-size:12px;font-weight:800;color:#047857;text-transform:uppercase;letter-spacing:.08em;">Updated Successfully</div>
+    <h1 style="margin:8px 0 10px;font-size:22px;color:#0f172a;">Order ${escapeHtmlText(updatedOrder.orderNumber)} is now ${escapeHtmlText(updatedOrder.status.replace(/_/g, " ").toUpperCase())}</h1>
+    <p style="margin:0 0 18px;font-size:14px;color:#475569;line-height:1.6;">${escapeHtmlText(noteMap[verified.action])}</p>
+    <div>
+      ${nextActionButtons.join("")}
+      <a href="${escapeHtmlText(trackingUrl)}" style="display:inline-block;padding:12px 18px;border-radius:10px;background:#e21b70;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;margin-bottom:8px;">View Live Order Status</a>
+    </div>
+  </div>
+</body>
+</html>`);
+    } catch (error) {
+      if (wantsJson) return res.status(500).json({ error: error.message });
+      return res.status(500).send(`Error updating order: ${escapeHtmlText(error?.message || "Unknown error")}`);
+    }
+  }
+);
 app.post("/api/payments/verify", requireAuth, async (req, res) => {
   const schema = z.object({
     orderId: z.number().int().positive(),
@@ -12243,7 +16004,7 @@ app.post("/api/payments/verify", requireAuth, async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid verification payload" });
   try {
-    const orderRows = await db.select().from(orders).where(eq5(orders.id, parsed.data.orderId)).limit(1);
+    const orderRows = await db.select().from(orders).where(eq6(orders.id, parsed.data.orderId)).limit(1);
     if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
     const order = orderRows[0];
     const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
@@ -12284,7 +16045,7 @@ app.post("/api/payments/verify", requireAuth, async (req, res) => {
       updatedAt: /* @__PURE__ */ new Date()
     }).where(
       and2(
-        eq5(orders.id, order.id),
+        eq6(orders.id, order.id),
         ne(orders.status, "cancelled"),
         ne(orders.paymentStatus, "refunded")
       )
@@ -12293,14 +16054,14 @@ app.post("/api/payments/verify", requireAuth, async (req, res) => {
       return res.status(409).json({ error: "Order payment state changed concurrently." });
     }
     const foodPayKey = `food_pay:${order.orderNumber}`;
-    const existingFoodTx = await db.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, foodPayKey)).limit(1);
+    const existingFoodTx = await db.select().from(paymentTransactions).where(eq6(paymentTransactions.idempotencyKey, foodPayKey)).limit(1);
     if (existingFoodTx.length > 0) {
       await db.update(paymentTransactions).set({
         status: "succeeded",
         gatewayTxId: verification.transactionId,
         note: verification.message,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(paymentTransactions.idempotencyKey, foodPayKey));
+      }).where(eq6(paymentTransactions.idempotencyKey, foodPayKey));
     } else {
       await db.insert(paymentTransactions).values({
         orderId: order.id,
@@ -12322,7 +16083,7 @@ app.post("/api/payments/verify", requireAuth, async (req, res) => {
       note: verification.message,
       actorUid: req.user.uid
     });
-    const restRowsForBroadcast = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq5(restaurants.id, updated[0].restaurantId)).limit(1);
+    const restRowsForBroadcast = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, updated[0].restaurantId)).limit(1);
     const verifyRecipientEmail = await resolveCustomerEmailForOrder(
       updated[0].customerEmail,
       updated[0].customerUid
@@ -12382,7 +16143,7 @@ app.post("/api/payments/webhook/:code", optionalAuth, async (req, res) => {
   const code = normalizeGatewayCode(String(req.params.code || ""));
   if (!code) return res.status(400).json({ error: "Invalid gateway code" });
   try {
-    const gwRows = await db.select().from(paymentGateways).where(eq5(paymentGateways.code, code)).limit(1);
+    const gwRows = await db.select().from(paymentGateways).where(eq6(paymentGateways.code, code)).limit(1);
     const gateway = gwRows[0];
     if (!gateway) return res.status(404).json({ error: `Payment gateway "${code}" not registered` });
     const expectedSecret = String(
@@ -12415,7 +16176,7 @@ app.post("/api/payments/webhook/:code", optionalAuth, async (req, res) => {
     if (!orderNumber && !txId) {
       return res.status(400).json({ error: "orderNumber or transactionId is required" });
     }
-    const matchingOrders = orderNumber ? await db.select().from(orders).where(eq5(orders.orderNumber, orderNumber)).limit(1) : await db.select().from(orders).where(eq5(orders.paymentTxId, txId)).limit(1);
+    const matchingOrders = orderNumber ? await db.select().from(orders).where(eq6(orders.orderNumber, orderNumber)).limit(1) : await db.select().from(orders).where(eq6(orders.paymentTxId, txId)).limit(1);
     if (matchingOrders.length === 0) {
       return res.status(404).json({ error: "Matching order not found" });
     }
@@ -12436,7 +16197,7 @@ app.post("/api/payments/webhook/:code", optionalAuth, async (req, res) => {
       updatedAt: /* @__PURE__ */ new Date()
     }).where(
       and2(
-        eq5(orders.id, targetOrder.id),
+        eq6(orders.id, targetOrder.id),
         ne(orders.status, "cancelled"),
         ne(orders.paymentStatus, "refunded")
       )
@@ -12445,7 +16206,7 @@ app.post("/api/payments/webhook/:code", optionalAuth, async (req, res) => {
       return res.status(409).json({ error: "Order state changed concurrently." });
     }
     const webhookFoodKey = `food_pay:${targetOrder.orderNumber}`;
-    const existingWebhookTx = await db.select().from(paymentTransactions).where(eq5(paymentTransactions.idempotencyKey, webhookFoodKey)).limit(1);
+    const existingWebhookTx = await db.select().from(paymentTransactions).where(eq6(paymentTransactions.idempotencyKey, webhookFoodKey)).limit(1);
     const webhookTxStatus = nextPaymentStatus === "paid" ? "succeeded" : "failed";
     if (existingWebhookTx.length > 0) {
       await db.update(paymentTransactions).set({
@@ -12453,7 +16214,7 @@ app.post("/api/payments/webhook/:code", optionalAuth, async (req, res) => {
         gatewayTxId: txId || targetOrder.paymentTxId || "",
         note: `Webhook (${gateway.name}) marked food payment as ${nextPaymentStatus}`,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(paymentTransactions.idempotencyKey, webhookFoodKey));
+      }).where(eq6(paymentTransactions.idempotencyKey, webhookFoodKey));
     } else {
       await db.insert(paymentTransactions).values({
         orderId: targetOrder.id,
@@ -12475,7 +16236,7 @@ app.post("/api/payments/webhook/:code", optionalAuth, async (req, res) => {
       note: `Webhook (${gateway.name}) marked payment as ${nextPaymentStatus}`,
       actorUid: `webhook:${code}`
     });
-    const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq5(restaurants.id, updated[0].restaurantId)).limit(1);
+    const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq6(restaurants.id, updated[0].restaurantId)).limit(1);
     const webhookRecipient = await resolveCustomerEmailForOrder(
       updated[0].customerEmail,
       updated[0].customerUid
@@ -12563,7 +16324,7 @@ app.post("/api/reviews", requireAuth, async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: "Please write a short review and rating" });
   try {
     if (parsed.data.orderId) {
-      const orderRows = await db.select().from(orders).where(eq5(orders.id, parsed.data.orderId)).limit(1);
+      const orderRows = await db.select().from(orders).where(eq6(orders.id, parsed.data.orderId)).limit(1);
       if (orderRows.length === 0) {
         return res.status(404).json({ error: "Reviewed order not found." });
       }
@@ -12577,7 +16338,7 @@ app.post("/api/reviews", requireAuth, async (req, res) => {
       if (ord.status !== "delivered") {
         return res.status(400).json({ error: "You can review an order only after delivery." });
       }
-      const existingReview = await db.select({ id: reviews.id }).from(reviews).where(eq5(reviews.orderId, parsed.data.orderId)).limit(1);
+      const existingReview = await db.select({ id: reviews.id }).from(reviews).where(eq6(reviews.orderId, parsed.data.orderId)).limit(1);
       if (existingReview.length > 0) {
         return res.status(409).json({ error: "A review has already been submitted for this order." });
       }
@@ -12591,12 +16352,12 @@ app.post("/api/reviews", requireAuth, async (req, res) => {
       foodRating: parsed.data.foodRating,
       comment: parsed.data.comment
     }).returning();
-    const allReviews = await db.select().from(reviews).where(eq5(reviews.restaurantId, parsed.data.restaurantId));
+    const allReviews = await db.select().from(reviews).where(eq6(reviews.restaurantId, parsed.data.restaurantId));
     const avg = allReviews.reduce((s, r) => s + r.rating, 0) / Math.max(1, allReviews.length);
     const updatedRestRows = await db.update(restaurants).set({
       rating: avg.toFixed(1),
       reviewCount: sql3`${restaurants.reviewCount} + 1`
-    }).where(eq5(restaurants.id, parsed.data.restaurantId)).returning({ ownerUid: restaurants.ownerUid, name: restaurants.name });
+    }).where(eq6(restaurants.id, parsed.data.restaurantId)).returning({ ownerUid: restaurants.ownerUid, name: restaurants.name });
     if (updatedRestRows[0]?.ownerUid) {
       const reviewNotif = buildReviewNotificationForOwner({
         restaurantName: updatedRestRows[0].name,
@@ -12647,7 +16408,8 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
     coverUrl: z.string().optional().default(""),
     deliveryFee: z.number().int().min(0).max(300).default(49),
     minOrder: z.number().int().min(50).max(5e3).default(150),
-    deliveryMode: z.enum(["platform", "restaurant", "third_party"]).default("platform")
+    deliveryMode: z.enum(["platform", "restaurant", "third_party"]).default("platform"),
+    storeType: z.enum(["restaurant", "shop"]).optional().default("restaurant")
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12676,7 +16438,7 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
   }
   try {
     const isOwnerAdmin = req.user.role === "admin" || req.user.role === "super_admin";
-    const existingOwned = await db.select({ id: restaurants.id }).from(restaurants).where(eq5(restaurants.ownerUid, req.user.uid)).limit(1);
+    const existingOwned = await db.select({ id: restaurants.id }).from(restaurants).where(eq6(restaurants.ownerUid, req.user.uid)).limit(1);
     const limitCheck = canOwnerOpenNewRestaurant(existingOwned.length, req.user.role);
     if (!limitCheck.allowed) {
       return res.status(400).json({ error: limitCheck.error });
@@ -12688,6 +16450,7 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
       name: parsed.data.name,
       nameBn: parsed.data.nameBn,
       slug,
+      storeType: parsed.data.storeType,
       description: parsed.data.description,
       cuisine: parsed.data.cuisine,
       area: parsed.data.area,
@@ -12697,7 +16460,7 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
       phone: phoneCheck.normalized,
       email: parsed.data.email,
       logoUrl: parsed.data.logoUrl?.trim() || "",
-      coverUrl: parsed.data.coverUrl?.trim() || IMG_BANGLA,
+      coverUrl: parsed.data.coverUrl?.trim() || IMG_BANGLA2,
       tradeLicense: tradeCheck.normalized,
       nidNumber: nidCheck.normalized,
       payoutMethod: parsed.data.payoutMethod,
@@ -12709,7 +16472,7 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
       status: isOwnerAdmin ? "approved" : "pending"
     }).returning();
     if (req.user.role === "customer") {
-      await db.update(users).set({ role: "restaurant_owner", fullName: parsed.data.ownerName }).where(eq5(users.uid, req.user.uid));
+      await db.update(users).set({ role: "restaurant_owner", fullName: parsed.data.ownerName }).where(eq6(users.uid, req.user.uid));
     }
     await db.insert(notifications).values({
       recipientUid: "demo-admin-uid",
@@ -12753,12 +16516,12 @@ app.post(
     }
     try {
       const isSuperAdmin = req.user.role === "admin" || req.user.role === "super_admin";
-      const primaryRows = isSuperAdmin && parsed.data.primaryRestaurantId ? await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.primaryRestaurantId)).limit(1) : parsed.data.primaryRestaurantId ? await db.select().from(restaurants).where(
+      const primaryRows = isSuperAdmin && parsed.data.primaryRestaurantId ? await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.primaryRestaurantId)).limit(1) : parsed.data.primaryRestaurantId ? await db.select().from(restaurants).where(
         and2(
-          eq5(restaurants.id, parsed.data.primaryRestaurantId),
-          eq5(restaurants.ownerUid, req.user.uid)
+          eq6(restaurants.id, parsed.data.primaryRestaurantId),
+          eq6(restaurants.ownerUid, req.user.uid)
         )
-      ).limit(1) : await db.select().from(restaurants).where(eq5(restaurants.ownerUid, req.user.uid)).orderBy(asc2(restaurants.id)).limit(1);
+      ).limit(1) : await db.select().from(restaurants).where(eq6(restaurants.ownerUid, req.user.uid)).orderBy(asc2(restaurants.id)).limit(1);
       const primary = primaryRows[0];
       if (!primary) {
         return res.status(404).json({
@@ -12788,7 +16551,7 @@ app.post(
         phone: branchPhoneCheck.normalized,
         email: primary.email,
         logoUrl: primary.logoUrl || "",
-        coverUrl: primary.coverUrl || IMG_BANGLA,
+        coverUrl: primary.coverUrl || IMG_BANGLA2,
         tradeLicense: primary.tradeLicense || "",
         nidNumber: primary.nidNumber || "",
         payoutMethod: primary.payoutMethod,
@@ -12803,7 +16566,7 @@ app.post(
       const createdBranch = inserted[0];
       let copiedItemsCount = 0;
       if (parsed.data.copyMenu) {
-        const sourceItems = await db.select().from(foodItems).where(eq5(foodItems.restaurantId, primary.id));
+        const sourceItems = await db.select().from(foodItems).where(eq6(foodItems.restaurantId, primary.id));
         if (sourceItems.length > 0) {
           await db.insert(foodItems).values(
             sourceItems.map((it) => ({
@@ -12874,7 +16637,7 @@ app.post(
       name: z.string().min(2),
       nameBn: z.string().min(2),
       description: z.string().max(4e3).default(""),
-      imageUrl: z.string().max(9e5).default(IMG_BANGLA),
+      imageUrl: z.string().max(9e5).default(IMG_BANGLA2),
       price: z.number().int().positive(),
       discountPrice: z.number().int().positive().nullable().optional(),
       isPopular: z.boolean().default(false),
@@ -12884,7 +16647,7 @@ app.post(
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid food item details" });
     try {
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.restaurantId)).limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       if (!isAdmin && restRows[0].ownerUid !== req.user.uid) {
@@ -12942,9 +16705,9 @@ app.patch(
       });
     }
     try {
-      const itemRows = await db.select().from(foodItems).where(eq5(foodItems.id, itemId)).limit(1);
+      const itemRows = await db.select().from(foodItems).where(eq6(foodItems.id, itemId)).limit(1);
       if (itemRows.length === 0) return res.status(404).json({ error: "Food item not found" });
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, itemRows[0].restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, itemRows[0].restaurantId)).limit(1);
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       if (!isAdmin && restRows[0]?.ownerUid !== req.user.uid) {
         return res.status(403).json({ error: "Forbidden" });
@@ -12967,7 +16730,7 @@ app.patch(
         variationsJson: nextVariations,
         addonsJson: nextAddons,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(foodItems.id, itemId)).returning();
+      }).where(eq6(foodItems.id, itemId)).returning();
       res.json({ item: updated[0] });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -12982,14 +16745,14 @@ app.delete(
     const itemId = Number(req.params.id);
     if (!Number.isInteger(itemId)) return res.status(400).json({ error: "Invalid item ID" });
     try {
-      const itemRows = await db.select().from(foodItems).where(eq5(foodItems.id, itemId)).limit(1);
+      const itemRows = await db.select().from(foodItems).where(eq6(foodItems.id, itemId)).limit(1);
       if (itemRows.length === 0) return res.status(404).json({ error: "Item not found" });
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, itemRows[0].restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, itemRows[0].restaurantId)).limit(1);
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       if (!isAdmin && restRows[0]?.ownerUid !== req.user.uid) {
         return res.status(403).json({ error: "Forbidden" });
       }
-      await db.delete(foodItems).where(eq5(foodItems.id, itemId));
+      await db.delete(foodItems).where(eq6(foodItems.id, itemId));
       res.json({ deleted: true });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -13012,18 +16775,18 @@ async function resolvePartnerRestaurant(req) {
   const rawKey = extractPartnerApiKey(req);
   if (!rawKey) return { ok: false, error: "Missing X-Partner-API-Key header", status: 401 };
   const keyHash = hashPartnerApiKey(rawKey);
-  const keyRows = await db.select().from(partnerApiKeys).where(eq5(partnerApiKeys.keyHash, keyHash)).limit(1);
+  const keyRows = await db.select().from(partnerApiKeys).where(eq6(partnerApiKeys.keyHash, keyHash)).limit(1);
   if (keyRows.length === 0) {
     return { ok: false, error: "Invalid or revoked Partner API key", status: 401 };
   }
-  const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, keyRows[0].restaurantId)).limit(1);
+  const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, keyRows[0].restaurantId)).limit(1);
   if (restRows.length === 0) {
     return { ok: false, error: "Linked restaurant no longer exists", status: 404 };
   }
   if (restRows[0].status === "suspended" || restRows[0].status === "rejected") {
     return { ok: false, error: "Restaurant account is not active for Partner API access", status: 403 };
   }
-  await db.update(partnerApiKeys).set({ lastUsedAt: /* @__PURE__ */ new Date() }).where(eq5(partnerApiKeys.id, keyRows[0].id));
+  await db.update(partnerApiKeys).set({ lastUsedAt: /* @__PURE__ */ new Date() }).where(eq6(partnerApiKeys.id, keyRows[0].id));
   return { ok: true, restaurant: restRows[0], apiKeyRow: keyRows[0] };
 }
 app.get(
@@ -13034,7 +16797,7 @@ app.get(
     try {
       const requestedId = Number(req.query.restaurantId);
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
-      let restRows = Number.isInteger(requestedId) && requestedId > 0 ? await db.select().from(restaurants).where(eq5(restaurants.id, requestedId)).limit(1) : await db.select().from(restaurants).where(eq5(restaurants.ownerUid, req.user.uid)).limit(1);
+      let restRows = Number.isInteger(requestedId) && requestedId > 0 ? await db.select().from(restaurants).where(eq6(restaurants.id, requestedId)).limit(1) : await db.select().from(restaurants).where(eq6(restaurants.ownerUid, req.user.uid)).limit(1);
       if (restRows.length === 0 && isAdmin && !(Number.isInteger(requestedId) && requestedId > 0)) {
         restRows = await db.select().from(restaurants).limit(1);
       }
@@ -13044,7 +16807,7 @@ app.get(
       if (!isAdmin && restRows[0].ownerUid !== req.user.uid) {
         return res.status(403).json({ error: "Forbidden" });
       }
-      const keyRows = await db.select().from(partnerApiKeys).where(eq5(partnerApiKeys.restaurantId, restRows[0].id)).limit(1);
+      const keyRows = await db.select().from(partnerApiKeys).where(eq6(partnerApiKeys.restaurantId, restRows[0].id)).limit(1);
       if (keyRows.length === 0) {
         return res.json({
           hasKey: false,
@@ -13082,7 +16845,7 @@ app.post(
       return res.status(400).json({ error: "Invalid API key rotation request" });
     }
     try {
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.restaurantId)).limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       if (!isAdmin && restRows[0].ownerUid !== req.user.uid) {
@@ -13131,7 +16894,7 @@ app.get("/api/partner/v1/products", async (req, res) => {
   try {
     const auth = await resolvePartnerRestaurant(req);
     if (auth.ok === false) return res.status(auth.status).json({ error: auth.error });
-    const products = await db.select().from(foodItems).where(eq5(foodItems.restaurantId, auth.restaurant.id)).orderBy(desc3(foodItems.id));
+    const products = await db.select().from(foodItems).where(eq6(foodItems.restaurantId, auth.restaurant.id)).orderBy(desc3(foodItems.id));
     res.json({
       restaurant: {
         id: auth.restaurant.id,
@@ -13161,7 +16924,7 @@ app.post("/api/partner/v1/products", async (req, res) => {
     for (let i = 0; i < rawItems.length; i++) {
       const check = normalizePartnerProductInput(
         rawItems[i] && typeof rawItems[i] === "object" ? rawItems[i] : {},
-        auth.restaurant.coverUrl || IMG_BANGLA
+        auth.restaurant.coverUrl || IMG_BANGLA2
       );
       if (!check.valid) {
         return res.status(400).json({ error: check.reason, index: i });
@@ -13214,7 +16977,7 @@ app.patch("/api/partner/v1/products/:id", async (req, res) => {
   try {
     const auth = await resolvePartnerRestaurant(req);
     if (auth.ok === false) return res.status(auth.status).json({ error: auth.error });
-    const existing = await db.select().from(foodItems).where(and2(eq5(foodItems.id, itemId), eq5(foodItems.restaurantId, auth.restaurant.id))).limit(1);
+    const existing = await db.select().from(foodItems).where(and2(eq6(foodItems.id, itemId), eq6(foodItems.restaurantId, auth.restaurant.id))).limit(1);
     if (existing.length === 0) {
       return res.status(404).json({ error: "Product not found for this partner restaurant" });
     }
@@ -13235,7 +16998,7 @@ app.patch("/api/partner/v1/products/:id", async (req, res) => {
         variations: body.variations ?? cur.variationsJson,
         addons: body.addons ?? cur.addonsJson
       },
-      cur.imageUrl || auth.restaurant.coverUrl || IMG_BANGLA
+      cur.imageUrl || auth.restaurant.coverUrl || IMG_BANGLA2
     );
     if (!merged.valid) {
       return res.status(400).json({ error: merged.reason });
@@ -13254,7 +17017,7 @@ app.patch("/api/partner/v1/products/:id", async (req, res) => {
       variationsJson: merged.product.variationsJson,
       addonsJson: merged.product.addonsJson,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(and2(eq5(foodItems.id, itemId), eq5(foodItems.restaurantId, auth.restaurant.id))).returning();
+    }).where(and2(eq6(foodItems.id, itemId), eq6(foodItems.restaurantId, auth.restaurant.id))).returning();
     res.json({ product: updated[0] });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to update partner product" });
@@ -13268,7 +17031,7 @@ app.delete("/api/partner/v1/products/:id", async (req, res) => {
   try {
     const auth = await resolvePartnerRestaurant(req);
     if (auth.ok === false) return res.status(auth.status).json({ error: auth.error });
-    const deleted = await db.delete(foodItems).where(and2(eq5(foodItems.id, itemId), eq5(foodItems.restaurantId, auth.restaurant.id))).returning();
+    const deleted = await db.delete(foodItems).where(and2(eq6(foodItems.id, itemId), eq6(foodItems.restaurantId, auth.restaurant.id))).returning();
     if (deleted.length === 0) {
       return res.status(404).json({ error: "Product not found for this partner restaurant" });
     }
@@ -13290,6 +17053,8 @@ app.patch(
       minOrder: z.number().int().min(0).max(5e3).optional(),
       discountPct: z.number().int().min(0).max(90).optional(),
       deliveryMode: z.enum(["platform", "restaurant", "third_party"]).optional(),
+      sourceWebsiteUrl: z.string().max(400).optional(),
+      pricingMode: z.enum(["commission_deduct", "affiliate_markup"]).optional(),
       logoUrl: z.string().optional(),
       coverUrl: z.string().optional(),
       description: z.string().optional(),
@@ -13300,8 +17065,13 @@ app.patch(
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid restaurant settings" });
+    if (parsed.data.sourceWebsiteUrl && parsed.data.sourceWebsiteUrl.trim()) {
+      if (!isSafeExternalMenuUrl(parsed.data.sourceWebsiteUrl.trim())) {
+        return res.status(400).json({ error: "Please provide a valid public http/https website URL." });
+      }
+    }
     try {
-      const rows = await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.restaurantId)).limit(1);
+      const rows = await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.restaurantId)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const canManage = canActorManageRestaurantOffer({
         actorUid: req.user.uid,
@@ -13318,6 +17088,8 @@ app.patch(
         minOrder: parsed.data.minOrder ?? rows[0].minOrder,
         discountPct: parsed.data.discountPct ?? rows[0].discountPct,
         deliveryMode: parsed.data.deliveryMode ?? rows[0].deliveryMode,
+        sourceWebsiteUrl: parsed.data.sourceWebsiteUrl !== void 0 ? parsed.data.sourceWebsiteUrl.trim() : rows[0].sourceWebsiteUrl,
+        pricingMode: parsed.data.pricingMode ?? rows[0].pricingMode,
         area: parsed.data.area !== void 0 ? parsed.data.area.trim() : rows[0].area,
         address: parsed.data.address !== void 0 ? parsed.data.address.trim() : rows[0].address,
         lat: parsed.data.lat !== void 0 ? parsed.data.lat : rows[0].lat,
@@ -13326,7 +17098,7 @@ app.patch(
         coverUrl: parsed.data.coverUrl !== void 0 && parsed.data.coverUrl.trim() ? parsed.data.coverUrl.trim() : rows[0].coverUrl,
         description: parsed.data.description !== void 0 ? parsed.data.description.trim() : rows[0].description,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(restaurants.id, rows[0].id)).returning();
+      }).where(eq6(restaurants.id, rows[0].id)).returning();
       if (parsed.data.discountPct !== void 0 && parsed.data.discountPct !== rows[0].discountPct) {
         await db.insert(auditLogs).values({
           actorUid: req.user.uid,
@@ -13345,6 +17117,209 @@ app.patch(
     }
   }
 );
+async function syncRestaurantWebsiteMenuHelper(params) {
+  const rest = params.restaurant;
+  const targetUrl = String(params.sourceUrlOverride ?? rest.sourceWebsiteUrl ?? "").trim();
+  const effectivePricingMode = normalizePricingMode(
+    params.pricingModeOverride ?? rest.pricingMode
+  );
+  let parsedDishes = [];
+  let sourceKind = "live_url";
+  let liveFetchWarning = "";
+  const rawFeed = String(params.rawFeedPayload || "").trim();
+  if (rawFeed) {
+    sourceKind = "manual_feed";
+    parsedDishes = parseRestaurantWebsiteMenu(rawFeed, {
+      sourceUrl: targetUrl || "https://partner.foodron.bd",
+      fallbackImageUrl: rest.coverUrl || IMG_BANGLA2
+    });
+  } else if (targetUrl) {
+    if (!isSafeExternalMenuUrl(targetUrl)) {
+      throw new Error("Blocked unsafe or private website URL. Only public http/https URLs are allowed.");
+    }
+    try {
+      const response = await fetch(targetUrl, {
+        method: "GET",
+        redirect: "follow",
+        signal: AbortSignal.timeout(9e3),
+        headers: {
+          "User-Agent": "FoodronMenuSyncBot/1.0 (+https://foodron.bd)",
+          Accept: "application/json,text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"
+        }
+      });
+      if (response.url && !isSafeExternalMenuUrl(response.url)) {
+        throw new Error("Redirect target pointed to a blocked internal/private host.");
+      }
+      if (!response.ok) {
+        liveFetchWarning = `Website returned HTTP ${response.status}`;
+      } else {
+        const text2 = (await response.text()).slice(0, 15e5);
+        parsedDishes = parseRestaurantWebsiteMenu(text2, {
+          sourceUrl: response.url || targetUrl,
+          fallbackImageUrl: rest.coverUrl || IMG_BANGLA2
+        });
+      }
+    } catch (err) {
+      liveFetchWarning = err?.message || "Could not reach partner website directly";
+    }
+  }
+  const matchedFallback = parsedDishes.length === 0 && params.useFallbackPreset !== false ? matchPartnerWebsiteFeedFallback(`${targetUrl} ${rest.name}`.trim()) : null;
+  if (matchedFallback) {
+    sourceKind = "partner_catalog";
+    parsedDishes = matchedFallback.items.map((item) => ({
+      name: item.name,
+      nameBn: item.nameBn,
+      category: item.category,
+      description: item.description,
+      basePrice: item.basePrice,
+      imageUrl: item.imageUrl || rest.coverUrl || IMG_BANGLA2,
+      sourceItemUrl: targetUrl || matchedFallback.websiteUrl,
+      inStock: item.inStock
+    }));
+  }
+  if (parsedDishes.length === 0) {
+    throw new Error(
+      liveFetchWarning ? `No menu items could be parsed (${liveFetchWarning}). Try pasting the page JSON/HTML or choosing a valid menu URL.` : "No menu items with BDT prices were found on the provided website URL."
+    );
+  }
+  const now = /* @__PURE__ */ new Date();
+  const effectiveUrl = targetUrl || matchedFallback?.websiteUrl || matchPartnerWebsiteFeedFallback(`${targetUrl} ${rest.name}`.trim())?.websiteUrl || rest.sourceWebsiteUrl || "";
+  const existingItems = await db.select().from(foodItems).where(eq6(foodItems.restaurantId, rest.id));
+  const existingByName = new Map(
+    existingItems.map((it) => [it.name.trim().toLowerCase(), it])
+  );
+  let insertedCount = 0;
+  let updatedCount = 0;
+  const syncedProducts = [];
+  for (let i = 0; i < parsedDishes.length; i++) {
+    const dish = parsedDishes[i];
+    const cleanName = dish.name.trim().slice(0, 120);
+    if (!cleanName || dish.basePrice <= 0) continue;
+    const finalSitePrice = computeAffiliateMarkedUpPrice({
+      basePrice: dish.basePrice,
+      pricingMode: effectivePricingMode,
+      commissionType: rest.commissionType,
+      commissionRate: rest.commissionRate,
+      fixedCommission: rest.fixedCommission
+    }).customerPrice;
+    const match = existingByName.get(cleanName.toLowerCase());
+    if (match) {
+      const nextImage = dish.imageUrl && dish.imageUrl !== rest.coverUrl && (dish.imageUrl.startsWith("https://") || dish.imageUrl.startsWith("/")) ? dish.imageUrl : match.imageUrl;
+      const [updated] = await db.update(foodItems).set({
+        category: dish.category || match.category,
+        nameBn: dish.nameBn || match.nameBn,
+        description: dish.description || match.description,
+        imageUrl: nextImage,
+        basePrice: dish.basePrice,
+        price: finalSitePrice,
+        sourceItemUrl: dish.sourceItemUrl || effectiveUrl,
+        inStock: dish.inStock,
+        isAvailable: true,
+        lastSyncedAt: now,
+        updatedAt: now
+      }).where(eq6(foodItems.id, match.id)).returning();
+      if (updated) {
+        updatedCount++;
+        syncedProducts.push(updated);
+      }
+    } else {
+      const [inserted] = await db.insert(foodItems).values({
+        restaurantId: rest.id,
+        category: dish.category || "Chef Specials",
+        name: cleanName,
+        nameBn: dish.nameBn || cleanName,
+        description: dish.description || `${cleanName} synced from ${rest.name}`,
+        imageUrl: dish.imageUrl || rest.coverUrl || IMG_BANGLA2,
+        basePrice: dish.basePrice,
+        price: finalSitePrice,
+        discountPrice: null,
+        sourceItemUrl: dish.sourceItemUrl || effectiveUrl,
+        lastSyncedAt: now,
+        variationsJson: [{ name: "Regular", priceDelta: 0 }],
+        addonsJson: [],
+        inStock: dish.inStock,
+        isAvailable: true,
+        isVisibleOnStorefront: true,
+        isPopular: i < 2
+      }).returning();
+      if (inserted) {
+        insertedCount++;
+        syncedProducts.push(inserted);
+        existingByName.set(cleanName.toLowerCase(), inserted);
+      }
+    }
+  }
+  const [updatedRestaurant] = await db.update(restaurants).set({
+    sourceWebsiteUrl: effectiveUrl,
+    pricingMode: effectivePricingMode,
+    lastSyncedAt: now,
+    updatedAt: now
+  }).where(eq6(restaurants.id, rest.id)).returning();
+  await db.insert(auditLogs).values({
+    actorUid: params.actorUid,
+    action: "restaurant_menu_synced",
+    targetType: "restaurant",
+    targetId: String(rest.id),
+    details: JSON.stringify({
+      sourceKind,
+      effectiveUrl,
+      pricingMode: effectivePricingMode,
+      insertedCount,
+      updatedCount,
+      liveFetchWarning: liveFetchWarning || void 0
+    })
+  });
+  return {
+    restaurant: updatedRestaurant ?? rest,
+    sourceKind,
+    effectiveUrl,
+    pricingMode: effectivePricingMode,
+    insertedCount,
+    updatedCount,
+    totalSynced: insertedCount + updatedCount,
+    liveFetchWarning: liveFetchWarning || null,
+    products: syncedProducts
+  };
+}
+app.post(
+  "/api/vendor/menu/sync-website",
+  requireAuth,
+  requireRole(["restaurant_owner", "admin", "super_admin"]),
+  async (req, res) => {
+    const schema = z.object({
+      restaurantId: z.number().int().positive(),
+      sourceWebsiteUrl: z.string().max(400).optional(),
+      rawFeedPayload: z.string().max(1e6).optional(),
+      pricingMode: z.enum(["commission_deduct", "affiliate_markup"]).optional(),
+      useFallbackPreset: z.boolean().optional().default(true)
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid menu sync payload" });
+    }
+    try {
+      const rows = await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.restaurantId)).limit(1);
+      if (rows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
+      const canManage = canActorManageRestaurantOffer({
+        actorUid: req.user.uid,
+        actorRole: req.user.role,
+        restaurantOwnerUid: rows[0].ownerUid
+      });
+      if (!canManage) return res.status(403).json({ error: "Forbidden" });
+      const result = await syncRestaurantWebsiteMenuHelper({
+        restaurant: rows[0],
+        sourceUrlOverride: parsed.data.sourceWebsiteUrl,
+        rawFeedPayload: parsed.data.rawFeedPayload,
+        pricingModeOverride: parsed.data.pricingMode,
+        useFallbackPreset: parsed.data.useFallbackPreset,
+        actorUid: req.user.uid
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ error: error.message || "Menu website sync failed" });
+    }
+  }
+);
 app.get(
   "/api/vendor/coupons",
   requireAuth,
@@ -13355,7 +17330,7 @@ app.get(
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       let targetRestIds = [];
       if (requestedRestId && Number.isInteger(requestedRestId) && requestedRestId > 0) {
-        const restRows = await db.select({ id: restaurants.id, ownerUid: restaurants.ownerUid }).from(restaurants).where(eq5(restaurants.id, requestedRestId)).limit(1);
+        const restRows = await db.select({ id: restaurants.id, ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, requestedRestId)).limit(1);
         if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
         if (!canActorManageRestaurantOffer({
           actorUid: req.user.uid,
@@ -13366,13 +17341,13 @@ app.get(
         }
         targetRestIds = [restRows[0].id];
       } else {
-        const ownedRows = isAdmin ? await db.select({ id: restaurants.id }).from(restaurants) : await db.select({ id: restaurants.id }).from(restaurants).where(eq5(restaurants.ownerUid, req.user.uid));
+        const ownedRows = isAdmin ? await db.select({ id: restaurants.id }).from(restaurants) : await db.select({ id: restaurants.id }).from(restaurants).where(eq6(restaurants.ownerUid, req.user.uid));
         targetRestIds = ownedRows.map((r) => r.id);
       }
       if (targetRestIds.length === 0) {
         return res.json({ coupons: [] });
       }
-      const rows = await db.select().from(coupons).where(inArray3(coupons.restaurantId, targetRestIds)).orderBy(desc3(coupons.createdAt));
+      const rows = await db.select().from(coupons).where(inArray4(coupons.restaurantId, targetRestIds)).orderBy(desc3(coupons.createdAt));
       res.json({ coupons: rows });
     } catch (error) {
       res.status(500).json({ error: error.message || "Failed to load offers" });
@@ -13395,7 +17370,7 @@ app.post(
       });
     }
     try {
-      const restRows = await db.select({ id: restaurants.id, ownerUid: restaurants.ownerUid, name: restaurants.name }).from(restaurants).where(eq5(restaurants.id, restaurantId)).limit(1);
+      const restRows = await db.select({ id: restaurants.id, ownerUid: restaurants.ownerUid, name: restaurants.name }).from(restaurants).where(eq6(restaurants.id, restaurantId)).limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       if (!canActorManageRestaurantOffer({
         actorUid: req.user.uid,
@@ -13404,7 +17379,7 @@ app.post(
       })) {
         return res.status(403).json({ error: "Forbidden: you do not own this restaurant." });
       }
-      const duplicate = await db.select({ id: coupons.id }).from(coupons).where(eq5(coupons.code, sanitized.data.code)).limit(1);
+      const duplicate = await db.select({ id: coupons.id }).from(coupons).where(eq6(coupons.code, sanitized.data.code)).limit(1);
       if (duplicate.length > 0) {
         return res.status(409).json({
           error: `Offer code "${sanitized.data.code}" already exists. Choose a unique code.`
@@ -13448,7 +17423,7 @@ app.patch(
       return res.status(400).json({ error: sanitized.reason });
     }
     try {
-      const existingRows = await db.select().from(coupons).where(eq5(coupons.id, id)).limit(1);
+      const existingRows = await db.select().from(coupons).where(eq6(coupons.id, id)).limit(1);
       if (existingRows.length === 0) return res.status(404).json({ error: "Offer not found" });
       const cur = existingRows[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
@@ -13459,7 +17434,7 @@ app.patch(
           });
         }
       } else {
-        const restRows = await db.select({ id: restaurants.id, ownerUid: restaurants.ownerUid }).from(restaurants).where(eq5(restaurants.id, cur.restaurantId)).limit(1);
+        const restRows = await db.select({ id: restaurants.id, ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, cur.restaurantId)).limit(1);
         if (restRows.length === 0 || !canActorManageRestaurantOffer({
           actorUid: req.user.uid,
           actorRole: req.user.role,
@@ -13469,7 +17444,7 @@ app.patch(
         }
       }
       if (sanitized.data.code && sanitized.data.code !== cur.code) {
-        const dup = await db.select({ id: coupons.id }).from(coupons).where(and2(eq5(coupons.code, sanitized.data.code), ne(coupons.id, id))).limit(1);
+        const dup = await db.select({ id: coupons.id }).from(coupons).where(and2(eq6(coupons.code, sanitized.data.code), ne(coupons.id, id))).limit(1);
         if (dup.length > 0) {
           return res.status(409).json({
             error: `Offer code "${sanitized.data.code}" is already in use.`
@@ -13486,7 +17461,7 @@ app.patch(
         usageLimit: sanitized.data.usageLimit ?? cur.usageLimit,
         restaurantId: cur.restaurantId,
         isActive: sanitized.data.isActive ?? cur.isActive
-      }).where(eq5(coupons.id, id)).returning();
+      }).where(eq6(coupons.id, id)).returning();
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "vendor_coupon_updated",
@@ -13510,7 +17485,7 @@ app.delete(
       return res.status(400).json({ error: "Invalid offer ID" });
     }
     try {
-      const existingRows = await db.select().from(coupons).where(eq5(coupons.id, id)).limit(1);
+      const existingRows = await db.select().from(coupons).where(eq6(coupons.id, id)).limit(1);
       if (existingRows.length === 0) return res.status(404).json({ error: "Offer not found" });
       const cur = existingRows[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
@@ -13521,7 +17496,7 @@ app.delete(
           });
         }
       } else {
-        const restRows = await db.select({ id: restaurants.id, ownerUid: restaurants.ownerUid }).from(restaurants).where(eq5(restaurants.id, cur.restaurantId)).limit(1);
+        const restRows = await db.select({ id: restaurants.id, ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, cur.restaurantId)).limit(1);
         if (restRows.length === 0 || !canActorManageRestaurantOffer({
           actorUid: req.user.uid,
           actorRole: req.user.role,
@@ -13530,7 +17505,7 @@ app.delete(
           return res.status(403).json({ error: "Forbidden" });
         }
       }
-      await db.delete(coupons).where(eq5(coupons.id, id));
+      await db.delete(coupons).where(eq6(coupons.id, id));
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "vendor_coupon_deleted",
@@ -13566,7 +17541,7 @@ app.patch(
       });
     }
     try {
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.restaurantId)).limit(1);
       if (restRows.length === 0) {
         return res.status(404).json({ error: "Restaurant not found" });
       }
@@ -13604,12 +17579,12 @@ app.patch(
       await db.update(platformSettings).set({
         deliveryFinancialConfig: nextConfig,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(platformSettings.id, curSettings.id));
+      }).where(eq6(platformSettings.id, curSettings.id));
       if (parsed.data.isEnabled) {
         await db.update(restaurants).set({
           deliveryFee: nextOverride.deliveryFee,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(eq5(restaurants.id, rest.id));
+        }).where(eq6(restaurants.id, rest.id));
       }
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -13634,7 +17609,7 @@ app.patch(
   async (req, res) => {
     const orderId = parsePositiveIntId(req.params.id);
     const schema = z.object({
-      status: z.enum(["accepted", "preparing", "ready", "on_the_way", "delivered", "cancelled"]),
+      status: z.enum(["accepted", "rejected", "preparing", "ready", "on_the_way", "delivered", "cancelled"]),
       note: z.string().trim().max(300).optional()
     });
     const parsed = schema.safeParse(req.body);
@@ -13642,15 +17617,18 @@ app.patch(
       return res.status(400).json({ error: "Invalid status update" });
     }
     try {
-      const orderRows = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
+      const orderRows = await db.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
       if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
       const order = orderRows[0];
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, order.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, order.restaurantId)).limit(1);
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       if (!isAdmin && restRows[0]?.ownerUid !== req.user.uid) {
         return res.status(403).json({ error: "Forbidden: Order belongs to another restaurant" });
       }
-      if (!canTransitionOrderStatus(order.status, parsed.data.status)) {
+      const allowSelfDeliveryTransition = order.deliveryMode === "restaurant" && ["pending_confirmation", "confirmed", "accepted", "preparing", "ready", "on_the_way"].includes(order.status) && ["accepted", "rejected", "preparing", "ready", "on_the_way", "delivered", "cancelled"].includes(
+        parsed.data.status
+      );
+      if (!allowSelfDeliveryTransition && !canTransitionOrderStatus(order.status, parsed.data.status)) {
         return res.status(400).json({
           error: `Cannot transition order from ${order.status} to ${parsed.data.status}`
         });
@@ -13666,13 +17644,13 @@ app.patch(
       }
       const cleanNote = sanitizeNoteText(parsed.data.note, 300);
       const updated = await db.transaction(async (tx) => {
-        const nextPaymentStatus = parsed.data.status === "cancelled" ? order.paymentStatus === "paid" ? "refunded" : "failed" : order.paymentStatus;
+        const nextPaymentStatus = parsed.data.status === "cancelled" || parsed.data.status === "rejected" ? order.paymentStatus === "paid" ? "refunded" : "failed" : order.paymentStatus;
         const rows = await tx.update(orders).set({
           status: parsed.data.status,
           paymentStatus: nextPaymentStatus,
-          cancelReason: parsed.data.status === "cancelled" ? cleanNote || "Cancelled by restaurant" : order.cancelReason,
+          cancelReason: parsed.data.status === "cancelled" || parsed.data.status === "rejected" ? cleanNote || (parsed.data.status === "rejected" ? "Rejected by restaurant" : "Cancelled by restaurant") : order.cancelReason,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(and2(eq5(orders.id, order.id), eq5(orders.status, order.status))).returning();
+        }).where(and2(eq6(orders.id, order.id), eq6(orders.status, order.status))).returning();
         if (rows.length === 0) {
           return null;
         }
@@ -13682,11 +17660,11 @@ app.patch(
           note: cleanNote || `Updated to ${parsed.data.status}`,
           actorUid: req.user.uid
         });
-        if (parsed.data.status === "cancelled" && order.status !== "cancelled") {
+        if ((parsed.data.status === "cancelled" || parsed.data.status === "rejected") && order.status !== "cancelled" && order.status !== "rejected") {
           await reverseOrderSplitFinancialsTx(
             tx,
             order,
-            cleanNote || "Cancelled by restaurant"
+            cleanNote || (parsed.data.status === "rejected" ? "Rejected by restaurant" : "Cancelled by restaurant")
           );
         }
         return rows;
@@ -13696,13 +17674,15 @@ app.patch(
       }
       if (parsed.data.status === "delivered") {
         await settleOrderCommissionIdempotent(order.id);
-        await recordRiderDeliveryWalletIdempotent(order.id, void 0, req.user.uid);
+        if (order.deliveryMode === "platform" || order.riderUid) {
+          await recordRiderDeliveryWalletIdempotent(order.id, void 0, req.user.uid);
+        }
       }
       await db.insert(notifications).values({
         recipientUid: order.customerUid,
         roleTarget: "customer",
-        title: `Order ${order.orderNumber}: ${parsed.data.status.replace("_", " ")}`,
-        message: parsed.data.note || `${order.restaurantName} updated your order status.`,
+        title: parsed.data.status === "delivered" && order.paymentSplitMode === "pay_after_delivery_bkash" && updated[0].paymentStatus !== "paid" ? `Delivered! Pay \u09F3${updated[0].totalAmount} via bKash` : `Order ${order.orderNumber}: ${parsed.data.status.replace("_", " ")}`,
+        message: parsed.data.note || (parsed.data.status === "delivered" && order.paymentSplitMode === "pay_after_delivery_bkash" && updated[0].paymentStatus !== "paid" ? `${order.restaurantName} completed self-delivery. Open Order Tracking to pay \u09F3${updated[0].totalAmount} via bKash.` : `${order.restaurantName} updated your order status.`),
         type: "order",
         relatedOrderId: order.id
       });
@@ -13754,6 +17734,14 @@ app.patch(
         customerPhone: updated[0].customerPhone,
         deliveryArea: updated[0].deliveryArea,
         deliveryAddress: updated[0].deliveryAddress,
+        deliveryMode: updated[0].deliveryMode,
+        pricingMode: restRows[0]?.pricingMode || "commission_deduct",
+        paymentSplitMode: updated[0].paymentSplitMode,
+        subtotal: updated[0].subtotal,
+        affiliateBaseSubtotal: updated[0].affiliateBaseSubtotal,
+        platformCommission: updated[0].platformCommission,
+        restaurantEarnings: updated[0].restaurantEarnings,
+        deliveryFee: updated[0].deliveryFee,
         totalAmount: updated[0].totalAmount,
         paymentMethod: updated[0].paymentMethod,
         paymentStatus: updated[0].paymentStatus,
@@ -13809,7 +17797,7 @@ app.get(
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       let targetRest = null;
       if (Number.isInteger(restId) && restId > 0) {
-        const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, restId)).limit(1);
+        const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, restId)).limit(1);
         if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
         if (!isAdmin && restRows[0].ownerUid !== req.user.uid) {
           return res.status(403).json({ error: "Forbidden" });
@@ -13817,7 +17805,7 @@ app.get(
         targetRest = restRows[0];
       }
       const [ownedStores, riderRows, settingsRow] = await Promise.all([
-        isAdmin ? Promise.resolve([]) : db.select({ id: restaurants.id }).from(restaurants).where(eq5(restaurants.ownerUid, req.user.uid)),
+        isAdmin ? Promise.resolve([]) : db.select({ id: restaurants.id }).from(restaurants).where(eq6(restaurants.ownerUid, req.user.uid)),
         db.select({
           id: riders.id,
           uid: riders.uid,
@@ -13833,7 +17821,7 @@ app.get(
           currentLat: riders.currentLat,
           currentLng: riders.currentLng,
           totalDeliveries: riders.totalDeliveries
-        }).from(riders).where(eq5(riders.status, "approved")),
+        }).from(riders).where(eq6(riders.status, "approved")),
         getPlatformSettingsRow()
       ]);
       const ownedSet = new Set(ownedStores.map((s) => s.id));
@@ -13878,7 +17866,7 @@ app.post(
     }
     const { restaurantId, fullName, phone, email, password, vehicleType, zone, nidNumber } = check.data;
     try {
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, restaurantId)).limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const rest = restRows[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
@@ -13901,7 +17889,7 @@ app.post(
           role: "rider"
         });
       } else if (existingUsers[0].role === "customer") {
-        await db.update(users).set({ role: "rider", fullName, phone, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(users.uid, existingUsers[0].uid));
+        await db.update(users).set({ role: "rider", fullName, phone, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(users.uid, existingUsers[0].uid));
       }
       if (password) {
         await db.insert(localCredentials).values({
@@ -13971,7 +17959,7 @@ app.post(
             await db.update(platformSettings).set({
               deliveryFinancialConfig: nextConfig,
               updatedAt: /* @__PURE__ */ new Date()
-            }).where(eq5(platformSettings.id, settingsRow.id));
+            }).where(eq6(platformSettings.id, settingsRow.id));
           }
         }
       }
@@ -14033,13 +18021,13 @@ app.patch(
       }
     }
     try {
-      const existing = await db.select().from(riders).where(eq5(riders.id, riderId)).limit(1);
+      const existing = await db.select().from(riders).where(eq6(riders.id, riderId)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Rider not found" });
       const row = existing[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       let ownsRest = row.addedByUid === req.user.uid;
       if (!ownsRest && row.restaurantId) {
-        const restRows = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq5(restaurants.id, row.restaurantId)).limit(1);
+        const restRows = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, row.restaurantId)).limit(1);
         ownsRest = restRows[0]?.ownerUid === req.user.uid;
       }
       if (!isAdmin && !ownsRest) {
@@ -14082,7 +18070,7 @@ app.patch(
           await db.update(platformSettings).set({
             deliveryFinancialConfig: nextFinancialConfig,
             updatedAt: /* @__PURE__ */ new Date()
-          }).where(eq5(platformSettings.id, settingsRow.id));
+          }).where(eq6(platformSettings.id, settingsRow.id));
         }
       }
       const updated = await db.update(riders).set({
@@ -14091,7 +18079,7 @@ app.patch(
         phone: d.phone ?? row.phone,
         vehicleType: d.vehicleType ?? row.vehicleType,
         zone: nextZone
-      }).where(eq5(riders.id, riderId)).returning();
+      }).where(eq6(riders.id, riderId)).returning();
       if (savedAssignedArea) {
         await db.insert(auditLogs).values({
           actorUid: req.user.uid,
@@ -14129,19 +18117,19 @@ app.delete(
     const riderId = Number(req.params.id);
     if (!Number.isInteger(riderId)) return res.status(400).json({ error: "Invalid rider ID" });
     try {
-      const existing = await db.select().from(riders).where(eq5(riders.id, riderId)).limit(1);
+      const existing = await db.select().from(riders).where(eq6(riders.id, riderId)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Rider not found" });
       const row = existing[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       let ownsRest = row.addedByUid === req.user.uid;
       if (!ownsRest && row.restaurantId) {
-        const restRows = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq5(restaurants.id, row.restaurantId)).limit(1);
+        const restRows = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, row.restaurantId)).limit(1);
         ownsRest = restRows[0]?.ownerUid === req.user.uid;
       }
       if (!isAdmin && !ownsRest) {
         return res.status(403).json({ error: "Forbidden: Rider does not belong to your restaurant" });
       }
-      await db.delete(riders).where(eq5(riders.id, riderId));
+      await db.delete(riders).where(eq6(riders.id, riderId));
       res.json({ deleted: true });
     } catch (error) {
       res.status(500).json({ error: error.message || "Failed to remove rider" });
@@ -14164,10 +18152,10 @@ app.post(
       return res.status(400).json({ error: "Invalid rider assignment request" });
     }
     try {
-      const orderRows = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
+      const orderRows = await db.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
       if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
       const order = orderRows[0];
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, order.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, order.restaurantId)).limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const rest = restRows[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
@@ -14196,8 +18184,9 @@ app.post(
       let nextRiderUid = order.riderUid || null;
       let nextRiderName = order.riderName || null;
       let assignedRiderPhone = "";
+      let assignedRiderEmail = "";
       if (parsed.data.autoAssignNearest) {
-        const approvedRiders = await db.select().from(riders).where(eq5(riders.status, "approved"));
+        const approvedRiders = await db.select().from(riders).where(eq6(riders.status, "approved"));
         const picked = pickNearestStandbyRider(
           approvedRiders.map((r) => ({
             uid: r.uid,
@@ -14219,11 +18208,12 @@ app.post(
         nextRiderUid = picked.rider.uid;
         nextRiderName = picked.rider.fullName;
         assignedRiderPhone = picked.rider.phone;
+        assignedRiderEmail = approvedRiders.find((r) => r.uid === picked.rider.uid)?.email || "";
       } else if (parsed.data.riderUid === null || parsed.data.riderUid === "") {
         nextRiderUid = null;
         nextRiderName = null;
       } else if (parsed.data.riderUid) {
-        const riderRows = await db.select().from(riders).where(eq5(riders.uid, parsed.data.riderUid)).limit(1);
+        const riderRows = await db.select().from(riders).where(eq6(riders.uid, parsed.data.riderUid)).limit(1);
         if (riderRows.length === 0) {
           return res.status(404).json({ error: "Selected rider not found" });
         }
@@ -14233,6 +18223,7 @@ app.post(
         nextRiderUid = riderRows[0].uid;
         nextRiderName = riderRows[0].fullName;
         assignedRiderPhone = riderRows[0].phone;
+        assignedRiderEmail = riderRows[0].email || "";
       }
       const shouldMoveToAssigned = Boolean(nextRiderUid) && ["confirmed", "accepted", "preparing", "ready"].includes(order.status);
       const nextStatus = shouldMoveToAssigned ? "rider_assigned" : order.status;
@@ -14243,7 +18234,7 @@ app.post(
         deliveryMode: nextRiderUid ? "platform" : order.deliveryMode,
         deliveryProvider: nextRiderUid ? "Foodron Rider" : order.deliveryProvider,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(orders.id, order.id)).returning();
+      }).where(eq6(orders.id, order.id)).returning();
       const statusNote = parsed.data.note?.trim() || (nextRiderName ? `Rider ${nextRiderName} assigned by ${order.restaurantName}` : `Rider unassigned by ${order.restaurantName}`);
       await db.insert(orderStatusHistory).values({
         orderId: order.id,
@@ -14306,6 +18297,32 @@ app.post(
           items: updated[0].itemsSnapshotJson
         }).catch(() => null);
       }
+      if (nextRiderUid && assignedRiderEmail && nextRiderName) {
+        await sendRiderAssignmentEmail({
+          origin: getRequestOrigin(req),
+          orderId: updated[0].id,
+          orderNumber: updated[0].orderNumber,
+          trackingToken: updated[0].trackingToken,
+          riderName: nextRiderName,
+          riderEmail: assignedRiderEmail,
+          riderPhone: assignedRiderPhone || null,
+          restaurantName: updated[0].restaurantName,
+          restaurantArea: rest.area,
+          restaurantAddress: rest.address,
+          customerName: updated[0].customerName,
+          customerPhone: updated[0].customerPhone,
+          deliveryArea: updated[0].deliveryArea,
+          deliveryAddress: updated[0].deliveryAddress,
+          paymentMethod: updated[0].paymentMethod,
+          paymentStatus: updated[0].paymentStatus,
+          paymentSplitMode: updated[0].paymentSplitMode,
+          totalAmount: updated[0].totalAmount,
+          cashDueToRider: updated[0].cashDueToRider,
+          riderEarningAmount: updated[0].riderEarningAmount,
+          etaMinutes: updated[0].estimatedMinutes,
+          items: updated[0].itemsSnapshotJson
+        }).catch(() => null);
+      }
       broadcastOrderEvent("order:updated", {
         orderId: updated[0].id,
         orderNumber: updated[0].orderNumber,
@@ -14363,7 +18380,7 @@ app.get("/api/rider-jobs", async (_req, res) => {
       isActive: riderJobs.isActive,
       createdAt: riderJobs.createdAt,
       updatedAt: riderJobs.updatedAt
-    }).from(riderJobs).innerJoin(restaurants, eq5(riderJobs.restaurantId, restaurants.id)).where(and2(eq5(riderJobs.isActive, true), eq5(restaurants.status, "approved"))).orderBy(desc3(riderJobs.createdAt));
+    }).from(riderJobs).innerJoin(restaurants, eq6(riderJobs.restaurantId, restaurants.id)).where(and2(eq6(riderJobs.isActive, true), eq6(restaurants.status, "approved"))).orderBy(desc3(riderJobs.createdAt));
     res.json({ jobs });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to load rider jobs" });
@@ -14395,7 +18412,7 @@ app.post("/api/rider-jobs/:id/apply", optionalAuth, async (req, res) => {
     return res.status(400).json({ error: jobNidCheck.reason });
   }
   try {
-    const jobRows = await db.select().from(riderJobs).where(eq5(riderJobs.id, jobId)).limit(1);
+    const jobRows = await db.select().from(riderJobs).where(eq6(riderJobs.id, jobId)).limit(1);
     if (jobRows.length === 0 || !jobRows[0].isActive) {
       return res.status(404).json({ error: "This rider job post is no longer open." });
     }
@@ -14440,7 +18457,7 @@ app.get(
     try {
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       const reqRestId = Number(req.query.restaurantId);
-      const owned = isAdmin ? await db.select().from(restaurants) : await db.select().from(restaurants).where(eq5(restaurants.ownerUid, req.user.uid));
+      const owned = isAdmin ? await db.select().from(restaurants) : await db.select().from(restaurants).where(eq6(restaurants.ownerUid, req.user.uid));
       let targetIds = owned.map((r) => r.id);
       if (Number.isInteger(reqRestId) && reqRestId > 0) {
         if (!isAdmin && !targetIds.includes(reqRestId)) {
@@ -14452,8 +18469,8 @@ app.get(
         return res.json({ jobs: [], applications: [] });
       }
       const [jobs, applications] = await Promise.all([
-        db.select().from(riderJobs).where(inArray3(riderJobs.restaurantId, targetIds)).orderBy(desc3(riderJobs.createdAt)),
-        db.select().from(riderJobApplications).where(inArray3(riderJobApplications.restaurantId, targetIds)).orderBy(desc3(riderJobApplications.createdAt))
+        db.select().from(riderJobs).where(inArray4(riderJobs.restaurantId, targetIds)).orderBy(desc3(riderJobs.createdAt)),
+        db.select().from(riderJobApplications).where(inArray4(riderJobApplications.restaurantId, targetIds)).orderBy(desc3(riderJobApplications.createdAt))
       ]);
       res.json({ jobs, applications });
     } catch (error) {
@@ -14471,7 +18488,7 @@ app.post(
       return res.status(400).json({ error: check.reason });
     }
     try {
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, check.data.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, check.data.restaurantId)).limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const rest = restRows[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
@@ -14519,9 +18536,9 @@ app.patch(
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid job update" });
     try {
-      const rows = await db.select().from(riderJobs).where(eq5(riderJobs.id, jobId)).limit(1);
+      const rows = await db.select().from(riderJobs).where(eq6(riderJobs.id, jobId)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "Rider job not found" });
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, rows[0].restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, rows[0].restaurantId)).limit(1);
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       if (!isAdmin && restRows[0]?.ownerUid !== req.user.uid) {
         return res.status(403).json({ error: "Forbidden" });
@@ -14538,7 +18555,7 @@ app.patch(
         vacancies: d.vacancies ?? rows[0].vacancies,
         description: d.description ?? rows[0].description,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(riderJobs.id, jobId)).returning();
+      }).where(eq6(riderJobs.id, jobId)).returning();
       res.json({ job: updated[0] });
     } catch (error) {
       res.status(500).json({ error: error.message || "Failed to update rider job" });
@@ -14553,14 +18570,14 @@ app.delete(
     const jobId = Number(req.params.id);
     if (!Number.isInteger(jobId)) return res.status(400).json({ error: "Invalid job ID" });
     try {
-      const rows = await db.select().from(riderJobs).where(eq5(riderJobs.id, jobId)).limit(1);
+      const rows = await db.select().from(riderJobs).where(eq6(riderJobs.id, jobId)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "Rider job not found" });
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, rows[0].restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, rows[0].restaurantId)).limit(1);
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       if (!isAdmin && restRows[0]?.ownerUid !== req.user.uid) {
         return res.status(403).json({ error: "Forbidden" });
       }
-      await db.delete(riderJobs).where(eq5(riderJobs.id, jobId));
+      await db.delete(riderJobs).where(eq6(riderJobs.id, jobId));
       res.json({ deleted: true });
     } catch (error) {
       res.status(500).json({ error: error.message || "Failed to delete rider job" });
@@ -14581,10 +18598,10 @@ app.patch(
       return res.status(400).json({ error: "Invalid rider application update" });
     }
     try {
-      const appRows = await db.select().from(riderJobApplications).where(eq5(riderJobApplications.id, appId)).limit(1);
+      const appRows = await db.select().from(riderJobApplications).where(eq6(riderJobApplications.id, appId)).limit(1);
       if (appRows.length === 0) return res.status(404).json({ error: "Application not found" });
       const appRow = appRows[0];
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, appRow.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, appRow.restaurantId)).limit(1);
       const rest = restRows[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       if (!isAdmin && rest?.ownerUid !== req.user.uid) {
@@ -14593,7 +18610,7 @@ app.patch(
       const updated = await db.update(riderJobApplications).set({
         status: parsed.data.status,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(riderJobApplications.id, appId)).returning();
+      }).where(eq6(riderJobApplications.id, appId)).returning();
       if (parsed.data.status === "hired") {
         const emailLower = appRow.email.trim().toLowerCase();
         const existingUsers = await db.select().from(users).where(sql3`lower(${users.email}) = ${emailLower}`).limit(1);
@@ -14610,7 +18627,7 @@ app.patch(
             role: "rider"
           });
         } else if (existingUsers[0].role === "customer") {
-          await db.update(users).set({ role: "rider", fullName: appRow.fullName, phone: appRow.phone }).where(eq5(users.uid, existingUsers[0].uid));
+          await db.update(users).set({ role: "rider", fullName: appRow.fullName, phone: appRow.phone }).where(eq6(users.uid, existingUsers[0].uid));
         }
         await db.insert(riders).values({
           uid: riderUid,
@@ -14668,7 +18685,7 @@ app.get(
     try {
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       const reqRestId = Number(req.query.restaurantId);
-      const accessibleRestaurants = isAdmin ? await db.select().from(restaurants).orderBy(asc2(restaurants.id)) : await db.select().from(restaurants).where(eq5(restaurants.ownerUid, req.user.uid)).orderBy(asc2(restaurants.id));
+      const accessibleRestaurants = isAdmin ? await db.select().from(restaurants).orderBy(asc2(restaurants.id)) : await db.select().from(restaurants).where(eq6(restaurants.ownerUid, req.user.uid)).orderBy(asc2(restaurants.id));
       const allowedIds = accessibleRestaurants.map((r) => r.id);
       if (Number.isInteger(reqRestId) && reqRestId > 0) {
         if (!isAdmin && !allowedIds.includes(reqRestId)) {
@@ -14676,7 +18693,7 @@ app.get(
         }
       }
       const queryIds = Number.isInteger(reqRestId) && reqRestId > 0 ? [reqRestId] : allowedIds;
-      const messages = queryIds.length > 0 ? await db.select().from(vendorAdminMessages).where(inArray3(vendorAdminMessages.restaurantId, queryIds)).orderBy(asc2(vendorAdminMessages.createdAt)) : [];
+      const messages = queryIds.length > 0 ? await db.select().from(vendorAdminMessages).where(inArray4(vendorAdminMessages.restaurantId, queryIds)).orderBy(asc2(vendorAdminMessages.createdAt)) : [];
       const threadMap = /* @__PURE__ */ new Map();
       for (const r of accessibleRestaurants) {
         threadMap.set(r.id, {
@@ -14734,7 +18751,7 @@ app.post(
       return res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid message" });
     }
     try {
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.restaurantId)).limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const rest = restRows[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
@@ -14812,16 +18829,16 @@ app.patch(
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid restaurantId" });
     try {
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.restaurantId)).limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
       if (!isAdmin && restRows[0].ownerUid !== req.user.uid) {
         return res.status(403).json({ error: "Forbidden" });
       }
       if (isAdmin) {
-        await db.update(vendorAdminMessages).set({ isReadByAdmin: true }).where(eq5(vendorAdminMessages.restaurantId, parsed.data.restaurantId));
+        await db.update(vendorAdminMessages).set({ isReadByAdmin: true }).where(eq6(vendorAdminMessages.restaurantId, parsed.data.restaurantId));
       } else {
-        await db.update(vendorAdminMessages).set({ isReadByVendor: true }).where(eq5(vendorAdminMessages.restaurantId, parsed.data.restaurantId));
+        await db.update(vendorAdminMessages).set({ isReadByVendor: true }).where(eq6(vendorAdminMessages.restaurantId, parsed.data.restaurantId));
       }
       res.json({ ok: true });
     } catch (error) {
@@ -14841,7 +18858,7 @@ app.post(
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid payout request" });
     try {
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.restaurantId)).limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const rest = restRows[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
@@ -14920,7 +18937,7 @@ app.post("/api/riders/apply", async (req, res) => {
           error: "This email belongs to an Admin account. Please use a separate rider email."
         });
       }
-      const credRows = await db.select().from(localCredentials).where(eq5(localCredentials.email, emailLower)).limit(1);
+      const credRows = await db.select().from(localCredentials).where(eq6(localCredentials.email, emailLower)).limit(1);
       if (credRows.length > 0 && parsed.data.password) {
         if (!verifyPasswordScrypt(parsed.data.password, credRows[0].passwordHash)) {
           return res.status(401).json({
@@ -14933,7 +18950,7 @@ app.post("/api/riders/apply", async (req, res) => {
         phone: riderPhoneCheck.normalized,
         role: existingUsers[0].role === "restaurant_owner" ? "rider" : "rider",
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(users.uid, uid));
+      }).where(eq6(users.uid, uid));
     } else {
       uid = `rdr-${crypto4.randomBytes(8).toString("hex")}`;
       await db.insert(users).values({
@@ -14953,7 +18970,7 @@ app.post("/api/riders/apply", async (req, res) => {
     }
     const startLat = Number.isFinite(parsed.data.lat) ? Math.round(parsed.data.lat * 1e6) / 1e6 : 23.7949;
     const startLng = Number.isFinite(parsed.data.lng) ? Math.round(parsed.data.lng * 1e6) / 1e6 : 90.4144;
-    const existingRider = await db.select().from(riders).where(eq5(riders.uid, uid)).limit(1);
+    const existingRider = await db.select().from(riders).where(eq6(riders.uid, uid)).limit(1);
     const inserted = existingRider.length > 0 ? await db.update(riders).set({
       fullName: parsed.data.fullName,
       phone: riderPhoneCheck.normalized,
@@ -14964,7 +18981,7 @@ app.post("/api/riders/apply", async (req, res) => {
       currentLat: startLat,
       currentLng: startLng,
       locationUpdatedAt: /* @__PURE__ */ new Date()
-    }).where(eq5(riders.uid, uid)).returning() : await db.insert(riders).values({
+    }).where(eq6(riders.uid, uid)).returning() : await db.insert(riders).values({
       uid,
       fullName: parsed.data.fullName,
       phone: riderPhoneCheck.normalized,
@@ -15036,7 +19053,7 @@ app.post("/api/riders/register", requireAuth, async (req, res) => {
   try {
     const startLat = Number.isFinite(parsed.data.lat) ? Math.round(parsed.data.lat * 1e6) / 1e6 : 23.7949;
     const startLng = Number.isFinite(parsed.data.lng) ? Math.round(parsed.data.lng * 1e6) / 1e6 : 90.4144;
-    const existingRider = await db.select().from(riders).where(eq5(riders.uid, req.user.uid)).limit(1);
+    const existingRider = await db.select().from(riders).where(eq6(riders.uid, req.user.uid)).limit(1);
     const inserted = existingRider.length > 0 ? await db.update(riders).set({
       fullName: parsed.data.fullName,
       phone: regPhoneCheck.normalized,
@@ -15046,7 +19063,7 @@ app.post("/api/riders/register", requireAuth, async (req, res) => {
       currentLat: startLat,
       currentLng: startLng,
       locationUpdatedAt: /* @__PURE__ */ new Date()
-    }).where(eq5(riders.uid, req.user.uid)).returning() : await db.insert(riders).values({
+    }).where(eq6(riders.uid, req.user.uid)).returning() : await db.insert(riders).values({
       uid: req.user.uid,
       fullName: parsed.data.fullName,
       phone: regPhoneCheck.normalized,
@@ -15078,7 +19095,7 @@ app.post("/api/riders/register", requireAuth, async (req, res) => {
     }
     let nextUser = req.user;
     if (req.user.role === "customer") {
-      await db.update(users).set({ role: "rider", fullName: parsed.data.fullName }).where(eq5(users.uid, req.user.uid));
+      await db.update(users).set({ role: "rider", fullName: parsed.data.fullName }).where(eq6(users.uid, req.user.uid));
       nextUser = { ...req.user, role: "rider", fullName: parsed.data.fullName };
     }
     const freshToken = signSandboxToken({
@@ -15124,7 +19141,7 @@ app.patch(
     }
     try {
       const riderUid = req.user.role === "super_admin" || req.user.role === "admin" ? "demo-rider-uid" : req.user.uid;
-      const existing = await db.select().from(riders).where(eq5(riders.uid, riderUid)).limit(1);
+      const existing = await db.select().from(riders).where(eq6(riders.uid, riderUid)).limit(1);
       if (existing.length === 0) {
         return res.status(404).json({ error: "Rider profile not found." });
       }
@@ -15143,7 +19160,7 @@ app.patch(
         locationUpdatedAt: /* @__PURE__ */ new Date(),
         isAvailable: nextIsAvailable,
         zone: parsed.data.zone ? parsed.data.zone.trim() : cur.zone
-      }).where(eq5(riders.uid, riderUid)).returning();
+      }).where(eq6(riders.uid, riderUid)).returning();
       const activeRiderOrders = await db.select({
         id: orders.id,
         orderNumber: orders.orderNumber,
@@ -15151,7 +19168,7 @@ app.patch(
         restaurantName: orders.restaurantName,
         customerUid: orders.customerUid,
         status: orders.status
-      }).from(orders).where(eq5(orders.riderUid, riderUid));
+      }).from(orders).where(eq6(orders.riderUid, riderUid));
       const notifiedRestaurantIds = /* @__PURE__ */ new Set();
       for (const ord of activeRiderOrders) {
         if (!["delivered", "cancelled"].includes(ord.status)) {
@@ -15209,7 +19226,7 @@ app.patch(
     }
     try {
       const riderUid = req.user.role === "super_admin" || req.user.role === "admin" ? "demo-rider-uid" : req.user.uid;
-      const existing = await db.select().from(riders).where(eq5(riders.uid, riderUid)).limit(1);
+      const existing = await db.select().from(riders).where(eq6(riders.uid, riderUid)).limit(1);
       if (existing.length === 0) {
         return res.status(404).json({ error: "Rider profile not found." });
       }
@@ -15230,24 +19247,24 @@ app.patch(
         zone: d.zone,
         nidNumber: d.nidNumber,
         isAvailable: safeAvailability
-      }).where(eq5(riders.uid, riderUid)).returning();
+      }).where(eq6(riders.uid, riderUid)).returning();
       const updatedUserRows = await db.update(users).set({
         fullName: d.fullName,
         phone: d.phone,
         avatarUrl: d.avatarUrl,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(users.uid, riderUid)).returning();
+      }).where(eq6(users.uid, riderUid)).returning();
       if (d.fullName !== cur.fullName) {
         await db.update(orders).set({ riderName: d.fullName }).where(
           and2(
-            eq5(orders.riderUid, riderUid),
+            eq6(orders.riderUid, riderUid),
             notInArray(orders.status, ["delivered", "cancelled"])
           )
         );
       }
       let restaurantName = null;
       if (updatedRows[0].restaurantId) {
-        const restRows = await db.select({ name: restaurants.name }).from(restaurants).where(eq5(restaurants.id, updatedRows[0].restaurantId)).limit(1);
+        const restRows = await db.select({ name: restaurants.name }).from(restaurants).where(eq6(restaurants.id, updatedRows[0].restaurantId)).limit(1);
         restaurantName = restRows[0]?.name || null;
       }
       await db.insert(auditLogs).values({
@@ -15278,7 +19295,7 @@ app.post(
     if (!orderId) return res.status(400).json({ error: "Invalid order ID" });
     try {
       const riderUid = req.user.role === "super_admin" || req.user.role === "admin" ? "demo-rider-uid" : req.user.uid;
-      const orderRows = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
+      const orderRows = await db.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
       if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
       const existingOrder = orderRows[0];
       if (existingOrder.deliveryMode === "third_party") {
@@ -15299,12 +19316,12 @@ app.post(
       if (!prepaidRiderCheck.allowed) {
         return res.status(400).json({ error: prepaidRiderCheck.reason });
       }
-      const riderRows = await db.select().from(riders).where(eq5(riders.uid, riderUid)).limit(1);
+      const riderRows = await db.select().from(riders).where(eq6(riders.uid, riderUid)).limit(1);
       const isAdminCaller = req.user.role === "super_admin" || req.user.role === "admin";
       if (!isAdminCaller) {
         const settingsRows = await db.select().from(platformSettings).limit(1);
         const financialConfig = mergeDeliveryFinancialConfig(settingsRows[0]?.deliveryFinancialConfig);
-        const ledgerRows = await db.select().from(riderWalletLedger).where(eq5(riderWalletLedger.riderUid, riderUid));
+        const ledgerRows = await db.select().from(riderWalletLedger).where(eq6(riderWalletLedger.riderUid, riderUid));
         const walletSummary = summarizeRiderWalletLedger(
           ledgerRows.map((e) => ({
             entryType: e.entryType,
@@ -15331,9 +19348,9 @@ app.post(
         updatedAt: /* @__PURE__ */ new Date()
       }).where(
         and2(
-          eq5(orders.id, orderId),
+          eq6(orders.id, orderId),
           notInArray(orders.status, ["delivered", "cancelled"]),
-          or2(isNull(orders.riderUid), eq5(orders.riderUid, ""), eq5(orders.riderUid, riderUid))
+          or2(isNull(orders.riderUid), eq6(orders.riderUid, ""), eq6(orders.riderUid, riderUid))
         )
       ).returning();
       if (updated.length === 0) {
@@ -15353,7 +19370,7 @@ app.post(
         type: "order",
         relatedOrderId: existingOrder.id
       });
-      const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq5(restaurants.id, updated[0].restaurantId)).limit(1);
+      const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email, area: restaurants.area, address: restaurants.address }).from(restaurants).where(eq6(restaurants.id, updated[0].restaurantId)).limit(1);
       const riderAcceptRecipient = await resolveCustomerEmailForOrder(
         updated[0].customerEmail,
         updated[0].customerUid
@@ -15390,6 +19407,32 @@ app.post(
           createdAt: updated[0].createdAt,
           items: updated[0].itemsSnapshotJson
         });
+      }
+      if (riderRows[0]?.email) {
+        await sendRiderAssignmentEmail({
+          origin: getRequestOrigin(req),
+          orderId: updated[0].id,
+          orderNumber: updated[0].orderNumber,
+          trackingToken: updated[0].trackingToken,
+          riderName,
+          riderEmail: riderRows[0].email,
+          riderPhone: riderRows[0].phone || null,
+          restaurantName: updated[0].restaurantName,
+          restaurantArea: restOwnerRows[0]?.area || null,
+          restaurantAddress: restOwnerRows[0]?.address || null,
+          customerName: updated[0].customerName,
+          customerPhone: updated[0].customerPhone,
+          deliveryArea: updated[0].deliveryArea,
+          deliveryAddress: updated[0].deliveryAddress,
+          paymentMethod: updated[0].paymentMethod,
+          paymentStatus: updated[0].paymentStatus,
+          paymentSplitMode: updated[0].paymentSplitMode,
+          totalAmount: updated[0].totalAmount,
+          cashDueToRider: updated[0].cashDueToRider,
+          riderEarningAmount: updated[0].riderEarningAmount,
+          etaMinutes: updated[0].estimatedMinutes,
+          items: updated[0].itemsSnapshotJson
+        }).catch(() => null);
       }
       await sendMerchantOrderAlertEmail({
         origin: getRequestOrigin(req),
@@ -15469,7 +19512,7 @@ app.patch(
       return res.status(400).json({ error: "Invalid drop-off proof photo format." });
     }
     try {
-      const orderRows = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
+      const orderRows = await db.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
       if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
       const order = orderRows[0];
       const isAdmin = req.user.role === "super_admin" || req.user.role === "admin";
@@ -15477,7 +19520,7 @@ app.patch(
         if (order.riderUid !== req.user.uid) {
           return res.status(403).json({ error: "Forbidden: Order is assigned to another rider" });
         }
-        const riderRecord = await db.select({ status: riders.status }).from(riders).where(eq5(riders.uid, req.user.uid)).limit(1);
+        const riderRecord = await db.select({ status: riders.status }).from(riders).where(eq6(riders.uid, req.user.uid)).limit(1);
         if (riderRecord[0]?.status === "suspended") {
           return res.status(403).json({ error: "Your rider account is suspended by Admin." });
         }
@@ -15513,7 +19556,7 @@ app.patch(
         status: parsed.data.status,
         paymentStatus: parsed.data.status === "delivered" && order.paymentMethod === "cod" ? "paid" : order.paymentStatus,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(and2(eq5(orders.id, order.id), notInArray(orders.status, ["delivered", "cancelled"]))).returning();
+      }).where(and2(eq6(orders.id, order.id), notInArray(orders.status, ["delivered", "cancelled"]))).returning();
       if (updated.length === 0) {
         return res.status(409).json({ error: "Order has already been completed or cancelled." });
       }
@@ -15551,13 +19594,13 @@ app.patch(
           req.user.uid
         );
       }
-      const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq5(restaurants.id, updated[0].restaurantId)).limit(1);
+      const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq6(restaurants.id, updated[0].restaurantId)).limit(1);
       const riderStatusRecipient = await resolveCustomerEmailForOrder(
         updated[0].customerEmail,
         updated[0].customerUid
       );
       if (riderStatusRecipient) {
-        const assignedRiderRows = updated[0].riderUid ? await db.select({ phone: riders.phone }).from(riders).where(eq5(riders.uid, updated[0].riderUid)).limit(1) : [];
+        const assignedRiderRows = updated[0].riderUid ? await db.select({ phone: riders.phone }).from(riders).where(eq6(riders.uid, updated[0].riderUid)).limit(1) : [];
         await sendAndLogOrderTrackingEmail({
           origin: getRequestOrigin(req),
           orderId: updated[0].id,
@@ -15642,7 +19685,7 @@ app.patch(
       });
       let finalOrder = updated[0];
       if (parsed.data.status === "delivered") {
-        const refreshedRows = await db.select().from(orders).where(eq5(orders.id, order.id)).limit(1);
+        const refreshedRows = await db.select().from(orders).where(eq6(orders.id, order.id)).limit(1);
         if (refreshedRows[0]) finalOrder = refreshedRows[0];
       }
       res.json({ order: finalOrder });
@@ -15706,6 +19749,49 @@ app.get(
     }
   }
 );
+app.patch(
+  "/api/admin/service-areas/:code",
+  requireAuth,
+  requireRole(["admin", "super_admin"]),
+  async (req, res) => {
+    const code = String(req.params.code || "").trim().toLowerCase();
+    if (!["gulshan", "banani", "bashundhara"].includes(code)) {
+      return res.status(400).json({ error: "Only gulshan, banani, and bashundhara are supported FOODRON service areas." });
+    }
+    const schema = z.object({
+      isActive: z.boolean().optional(),
+      deliveryFee: z.number().int().min(0).max(500).optional(),
+      minOrder: z.number().int().min(0).max(1e4).optional()
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid service area update payload" });
+    }
+    try {
+      const existingRows = await db.select().from(serviceAreas).where(eq6(serviceAreas.code, code)).limit(1);
+      if (existingRows.length === 0) {
+        return res.status(404).json({ error: "Service area not found" });
+      }
+      const cur = existingRows[0];
+      const updated = await db.update(serviceAreas).set({
+        isActive: parsed.data.isActive ?? cur.isActive,
+        deliveryFee: parsed.data.deliveryFee ?? cur.deliveryFee,
+        minOrder: parsed.data.minOrder ?? cur.minOrder,
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(eq6(serviceAreas.code, code)).returning();
+      await db.insert(auditLogs).values({
+        actorUid: req.user.uid,
+        action: "service_area_updated",
+        targetType: "service_area",
+        targetId: code,
+        details: JSON.stringify(parsed.data)
+      });
+      res.json({ serviceArea: updated[0] });
+    } catch (error) {
+      res.status(500).json({ error: error.message || "Failed to update service area" });
+    }
+  }
+);
 app.post(
   "/api/admin/restaurants",
   requireAuth,
@@ -15714,6 +19800,7 @@ app.post(
     const schema = z.object({
       name: z.string().min(2),
       nameBn: z.string().min(1),
+      storeType: z.enum(["restaurant", "shop"]).optional().default("restaurant"),
       cuisine: z.string().min(2),
       area: z.string().min(2),
       address: z.string().min(3),
@@ -15723,19 +19810,30 @@ app.post(
       email: z.string().email().default("partner@foodora.bd"),
       description: z.string().default(""),
       logoUrl: z.string().default(""),
-      coverUrl: z.string().default(IMG_BANGLA),
-      deliveryFee: z.number().int().min(0).max(500).default(49),
-      minOrder: z.number().int().min(0).max(1e4).default(150),
+      coverUrl: z.string().default(IMG_BANGLA2),
+      deliveryFee: z.number().int().min(0).max(500).default(60),
+      minOrder: z.number().int().min(0).max(1e4).default(250),
       discountPct: z.number().int().min(0).max(90).default(0),
-      openingHours: z.string().default("10:00 AM - 11:30 PM"),
-      deliveryMode: z.enum(["platform", "restaurant", "third_party"]).default("platform"),
+      openingHours: z.string().default("11:00 AM - 11:00 PM"),
+      openingTime: z.string().max(24).optional().default("11:00"),
+      closingTime: z.string().max(24).optional().default("23:00"),
+      orderingEnabled: z.boolean().optional().default(false),
+      availabilityOverride: z.enum(["auto", "open_now", "closed", "temporarily_unavailable", "ordering_paused"]).optional().default("auto"),
+      deliveryMode: z.enum(["platform", "restaurant", "third_party"]).default("restaurant"),
+      sourceWebsiteUrl: z.string().max(400).optional().default(""),
+      pricingMode: z.enum(["commission_deduct", "affiliate_markup"]).optional().default("commission_deduct"),
       commissionRate: z.string().default("15.00"),
-      subscriptionPlan: z.enum(["free", "basic", "premium", "enterprise"]).default("basic"),
+      subscriptionPlan: z.enum(["free", "basic", "premium", "enterprise"]).default("free"),
       isSponsored: z.boolean().default(false)
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid restaurant creation payload" });
+    }
+    if (parsed.data.sourceWebsiteUrl && parsed.data.sourceWebsiteUrl.trim()) {
+      if (!isSafeExternalMenuUrl(parsed.data.sourceWebsiteUrl.trim())) {
+        return res.status(400).json({ error: "Please provide a valid public http/https website URL." });
+      }
     }
     const adminRestPhoneCheck = validateContactPhone(parsed.data.phone);
     if (adminRestPhoneCheck.valid === false) {
@@ -15749,6 +19847,7 @@ app.post(
         name: parsed.data.name,
         nameBn: parsed.data.nameBn,
         slug,
+        storeType: parsed.data.storeType,
         description: parsed.data.description || `${parsed.data.name} in ${parsed.data.area}, Bangladesh.`,
         cuisine: parsed.data.cuisine,
         area: parsed.data.area,
@@ -15758,12 +19857,19 @@ app.post(
         phone: adminRestPhoneCheck.normalized,
         email: parsed.data.email,
         logoUrl: parsed.data.logoUrl?.trim() || "",
-        coverUrl: parsed.data.coverUrl || IMG_BANGLA,
+        coverUrl: parsed.data.coverUrl || IMG_BANGLA2,
         deliveryFee: parsed.data.deliveryFee,
         minOrder: parsed.data.minOrder,
         discountPct: parsed.data.discountPct,
         openingHours: parsed.data.openingHours,
+        openingTime: parsed.data.openingTime,
+        closingTime: parsed.data.closingTime,
+        orderingEnabled: parsed.data.orderingEnabled,
+        availabilityOverride: normalizeAvailabilityOverride(parsed.data.availabilityOverride),
+        menuVerifiedAt: /* @__PURE__ */ new Date(),
         deliveryMode: parsed.data.deliveryMode,
+        sourceWebsiteUrl: parsed.data.sourceWebsiteUrl?.trim() || "",
+        pricingMode: parsed.data.pricingMode,
         commissionRate: parsed.data.commissionRate,
         subscriptionPlan: parsed.data.subscriptionPlan,
         isSponsored: parsed.data.isSponsored,
@@ -15791,6 +19897,9 @@ app.post(
   async (req, res) => {
     const schema = z.object({
       presetSlugs: z.array(z.string().min(2)).max(40).optional().default([]),
+      useAffiliateMarkup: z.boolean().optional(),
+      useRestaurantSelfDelivery: z.boolean().optional(),
+      commissionRate: z.string().max(12).optional(),
       customRestaurants: z.array(
         z.object({
           name: z.string().min(2).max(120),
@@ -15799,6 +19908,8 @@ app.post(
           cuisine: z.string().min(2).max(60),
           address: z.string().min(3).max(220),
           phone: z.string().min(6).max(40),
+          email: z.string().email().optional(),
+          sourceWebsiteUrl: z.string().max(400).optional(),
           deliveryFee: z.number().int().min(0).max(500).optional().default(49),
           minOrder: z.number().int().min(0).max(1e4).optional().default(180),
           coverUrl: z.string().max(9e5).optional()
@@ -15809,7 +19920,7 @@ app.post(
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid bulk Dhaka restaurants payload" });
     }
-    const { presetSlugs, customRestaurants } = parsed.data;
+    const { presetSlugs, customRestaurants, useAffiliateMarkup, useRestaurantSelfDelivery, commissionRate } = parsed.data;
     if (presetSlugs.length === 0 && customRestaurants.length === 0) {
       return res.status(400).json({ error: "Select at least one restaurant or enter custom restaurants to import." });
     }
@@ -15817,6 +19928,9 @@ app.post(
       const phoneCheck = validateContactPhone(item.phone);
       if (phoneCheck.valid === false) {
         return res.status(400).json({ error: `${item.name}: ${phoneCheck.reason}` });
+      }
+      if (item.sourceWebsiteUrl?.trim() && !isSafeExternalMenuUrl(item.sourceWebsiteUrl.trim())) {
+        return res.status(400).json({ error: `${item.name}: Invalid public website URL` });
       }
     }
     try {
@@ -15831,6 +19945,9 @@ app.post(
           continue;
         }
         const uniqueSlug = `${preset.slug}-${Date.now().toString(36).slice(-4)}`;
+        const resolvedPricingMode = useAffiliateMarkup ? "affiliate_markup" : preset.pricingMode || "commission_deduct";
+        const resolvedDeliveryMode = useRestaurantSelfDelivery ? "restaurant" : preset.deliveryMode || "platform";
+        const resolvedCommissionRate = commissionRate || preset.commissionRate || "15.00";
         const [inserted] = await db.insert(restaurants).values({
           ownerUid: req.user.uid,
           name: preset.name,
@@ -15852,8 +19969,10 @@ app.post(
           priceTier: preset.priceTier,
           discountPct: 0,
           openingHours: preset.openingHours,
-          deliveryMode: "platform",
-          commissionRate: "15.00",
+          deliveryMode: resolvedDeliveryMode,
+          sourceWebsiteUrl: preset.sourceWebsiteUrl || "",
+          pricingMode: resolvedPricingMode,
+          commissionRate: resolvedCommissionRate,
           subscriptionPlan: "basic",
           isSponsored: preset.isSponsored,
           isNew: true,
@@ -15862,22 +19981,34 @@ app.post(
         }).returning();
         if (inserted && preset.starterItems.length > 0) {
           await db.insert(foodItems).values(
-            preset.starterItems.map((item, idx) => ({
-              restaurantId: inserted.id,
-              category: item.category,
-              name: item.name,
-              nameBn: item.nameBn,
-              description: item.description,
-              imageUrl: item.imageUrl,
-              price: item.price,
-              discountPrice: null,
-              inStock: true,
-              isAvailable: true,
-              isVisibleOnStorefront: true,
-              isPopular: idx === 0,
-              variationsJson: [{ name: "Regular", priceDelta: 0 }],
-              addonsJson: []
-            }))
+            preset.starterItems.map((item, idx) => {
+              const basePrice = item.basePrice ?? item.price;
+              const finalPrice = computeAffiliateMarkedUpPrice({
+                basePrice,
+                pricingMode: resolvedPricingMode,
+                commissionType: "percentage",
+                commissionRate: resolvedCommissionRate,
+                fixedCommission: 0
+              }).customerPrice;
+              return {
+                restaurantId: inserted.id,
+                category: item.category,
+                name: item.name,
+                nameBn: item.nameBn,
+                description: item.description,
+                imageUrl: item.imageUrl,
+                price: finalPrice,
+                basePrice,
+                discountPrice: null,
+                sourceItemUrl: preset.sourceWebsiteUrl || "",
+                inStock: true,
+                isAvailable: true,
+                isVisibleOnStorefront: true,
+                isPopular: idx === 0,
+                variationsJson: [{ name: "Regular", priceDelta: 0 }],
+                addonsJson: []
+              };
+            })
           );
         }
         if (inserted) {
@@ -15910,7 +20041,7 @@ app.post(
           lat: 23.7937,
           lng: 90.4066,
           phone: phoneCheck.normalized,
-          email: "partner@foodora.bd",
+          email: custom.email?.trim() || "partner@foodora.bd",
           logoUrl: "",
           coverUrl: custom.coverUrl?.trim() || getDefaultCoverForCuisine(custom.cuisine),
           deliveryTimeMin: 30,
@@ -15919,8 +20050,10 @@ app.post(
           priceTier: "\u09F3\u09F3",
           discountPct: 0,
           openingHours: "10:00 AM - 11:30 PM",
-          deliveryMode: "platform",
-          commissionRate: "15.00",
+          deliveryMode: useRestaurantSelfDelivery ? "restaurant" : "platform",
+          sourceWebsiteUrl: custom.sourceWebsiteUrl?.trim() || "",
+          pricingMode: useAffiliateMarkup ? "affiliate_markup" : "commission_deduct",
+          commissionRate: commissionRate || "15.00",
           subscriptionPlan: "basic",
           isSponsored: false,
           isNew: true,
@@ -15956,6 +20089,87 @@ app.post(
     }
   }
 );
+app.post(
+  "/api/admin/restaurants/sync-all-menus",
+  requireAuth,
+  requireRole(["admin", "super_admin"]),
+  async (req, res) => {
+    try {
+      const allRests = await db.select().from(restaurants).where(eq6(restaurants.status, "approved"));
+      const results = [];
+      for (const rest of allRests) {
+        const hasSource = Boolean(rest.sourceWebsiteUrl?.trim());
+        const hasPreset = Boolean(
+          matchPartnerWebsiteFeedFallback(`${rest.sourceWebsiteUrl || ""} ${rest.name}`.trim())
+        );
+        if (!hasSource && !hasPreset) {
+          results.push({ restaurantId: rest.id, name: rest.name, status: "skipped" });
+          continue;
+        }
+        try {
+          const synced = await syncRestaurantWebsiteMenuHelper({
+            restaurant: rest,
+            useFallbackPreset: true,
+            actorUid: req.user.uid
+          });
+          results.push({
+            restaurantId: rest.id,
+            name: rest.name,
+            status: "synced",
+            insertedCount: synced.insertedCount,
+            updatedCount: synced.updatedCount,
+            sourceKind: synced.sourceKind
+          });
+        } catch (err) {
+          results.push({
+            restaurantId: rest.id,
+            name: rest.name,
+            status: "error",
+            message: err?.message || "Sync error"
+          });
+        }
+      }
+      res.json({
+        syncedCount: results.filter((r) => r.status === "synced").length,
+        results
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message || "Bulk menu sync failed" });
+    }
+  }
+);
+app.post(
+  "/api/admin/restaurants/:id/sync-website-menu",
+  requireAuth,
+  requireRole(["admin", "super_admin"]),
+  async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid restaurant ID" });
+    const schema = z.object({
+      sourceWebsiteUrl: z.string().max(400).optional(),
+      rawFeedPayload: z.string().max(1e6).optional(),
+      pricingMode: z.enum(["commission_deduct", "affiliate_markup"]).optional(),
+      useFallbackPreset: z.boolean().optional().default(true)
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: "Invalid website sync payload" });
+    try {
+      const rows = await db.select().from(restaurants).where(eq6(restaurants.id, id)).limit(1);
+      if (rows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
+      const result = await syncRestaurantWebsiteMenuHelper({
+        restaurant: rows[0],
+        sourceUrlOverride: parsed.data.sourceWebsiteUrl,
+        rawFeedPayload: parsed.data.rawFeedPayload,
+        pricingModeOverride: parsed.data.pricingMode,
+        useFallbackPreset: parsed.data.useFallbackPreset,
+        actorUid: req.user.uid
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({ error: error.message || "Website menu sync failed" });
+    }
+  }
+);
 app.patch(
   "/api/admin/restaurants/:id",
   requireAuth,
@@ -15966,6 +20180,7 @@ app.patch(
     const schema = z.object({
       name: z.string().min(2).optional(),
       nameBn: z.string().min(1).optional(),
+      storeType: z.enum(["restaurant", "shop"]).optional(),
       cuisine: z.string().min(2).optional(),
       area: z.string().min(2).optional(),
       address: z.string().min(3).optional(),
@@ -15982,7 +20197,13 @@ app.patch(
       priceTier: z.string().min(1).max(10).optional(),
       discountPct: z.number().int().min(0).max(90).optional(),
       openingHours: z.string().optional(),
+      openingTime: z.string().max(24).optional(),
+      closingTime: z.string().max(24).optional(),
+      orderingEnabled: z.boolean().optional(),
+      availabilityOverride: z.enum(["auto", "open_now", "closed", "temporarily_unavailable", "ordering_paused"]).optional(),
       deliveryMode: z.enum(["platform", "restaurant", "third_party"]).optional(),
+      sourceWebsiteUrl: z.string().max(400).optional(),
+      pricingMode: z.enum(["commission_deduct", "affiliate_markup"]).optional(),
       isOpen: z.boolean().optional(),
       isNew: z.boolean().optional(),
       status: z.enum(["pending", "approved", "rejected", "suspended"]).optional(),
@@ -15994,6 +20215,11 @@ app.patch(
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid admin restaurant update" });
+    if (parsed.data.sourceWebsiteUrl && parsed.data.sourceWebsiteUrl.trim()) {
+      if (!isSafeExternalMenuUrl(parsed.data.sourceWebsiteUrl.trim())) {
+        return res.status(400).json({ error: "Please provide a valid public http/https website URL." });
+      }
+    }
     let nextAdminRestPhone;
     if (parsed.data.phone !== void 0) {
       const pCheck = validateContactPhone(parsed.data.phone);
@@ -16003,12 +20229,13 @@ app.patch(
       nextAdminRestPhone = pCheck.normalized;
     }
     try {
-      const rows = await db.select().from(restaurants).where(eq5(restaurants.id, id)).limit(1);
+      const rows = await db.select().from(restaurants).where(eq6(restaurants.id, id)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const current = rows[0];
       const updated = await db.update(restaurants).set({
         name: parsed.data.name ?? current.name,
         nameBn: parsed.data.nameBn ?? current.nameBn,
+        storeType: parsed.data.storeType ?? current.storeType,
         cuisine: parsed.data.cuisine ?? current.cuisine,
         area: parsed.data.area ?? current.area,
         address: parsed.data.address ?? current.address,
@@ -16025,7 +20252,13 @@ app.patch(
         priceTier: parsed.data.priceTier ?? current.priceTier,
         discountPct: parsed.data.discountPct ?? current.discountPct,
         openingHours: parsed.data.openingHours ?? current.openingHours,
+        openingTime: parsed.data.openingTime ?? current.openingTime,
+        closingTime: parsed.data.closingTime ?? current.closingTime,
+        orderingEnabled: parsed.data.orderingEnabled ?? current.orderingEnabled,
+        availabilityOverride: parsed.data.availabilityOverride !== void 0 ? normalizeAvailabilityOverride(parsed.data.availabilityOverride) : current.availabilityOverride,
         deliveryMode: parsed.data.deliveryMode ?? current.deliveryMode,
+        sourceWebsiteUrl: parsed.data.sourceWebsiteUrl !== void 0 ? parsed.data.sourceWebsiteUrl.trim() : current.sourceWebsiteUrl,
+        pricingMode: parsed.data.pricingMode ?? current.pricingMode,
         isOpen: parsed.data.isOpen ?? current.isOpen,
         isNew: parsed.data.isNew ?? current.isNew,
         status: parsed.data.status ?? current.status,
@@ -16035,7 +20268,7 @@ app.patch(
         subscriptionPlan: parsed.data.subscriptionPlan ?? current.subscriptionPlan,
         isSponsored: parsed.data.isSponsored ?? current.isSponsored,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(restaurants.id, id)).returning();
+      }).where(eq6(restaurants.id, id)).returning();
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: `restaurant_update_${parsed.data.status || "config"}`,
@@ -16078,31 +20311,32 @@ app.delete(
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid restaurant ID" });
     try {
-      const existing = await db.select().from(restaurants).where(eq5(restaurants.id, id)).limit(1);
+      const existing = await db.select().from(restaurants).where(eq6(restaurants.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Restaurant not found" });
       const target = existing[0];
       await db.transaction(async (tx) => {
-        const restOrders = await tx.select({ id: orders.id }).from(orders).where(eq5(orders.restaurantId, id));
+        const restOrders = await tx.select({ id: orders.id }).from(orders).where(eq6(orders.restaurantId, id));
         const orderIds = restOrders.map((o) => o.id);
         if (orderIds.length > 0) {
-          await tx.delete(riderWalletLedger).where(inArray3(riderWalletLedger.orderId, orderIds));
-          await tx.delete(paymentTransactions).where(inArray3(paymentTransactions.orderId, orderIds));
-          await tx.delete(orderStatusHistory).where(inArray3(orderStatusHistory.orderId, orderIds));
-          await tx.delete(orderEmailLogs).where(inArray3(orderEmailLogs.orderId, orderIds));
+          await tx.delete(riderWalletLedger).where(inArray4(riderWalletLedger.orderId, orderIds));
+          await tx.delete(paymentTransactions).where(inArray4(paymentTransactions.orderId, orderIds));
+          await tx.delete(orderStatusHistory).where(inArray4(orderStatusHistory.orderId, orderIds));
+          await tx.delete(orderEmailLogs).where(inArray4(orderEmailLogs.orderId, orderIds));
+          await tx.delete(orderItems).where(inArray4(orderItems.orderId, orderIds));
         }
-        await tx.delete(commissionLedger).where(eq5(commissionLedger.restaurantId, id));
-        await tx.delete(restaurantPayouts).where(eq5(restaurantPayouts.restaurantId, id));
-        await tx.delete(reviews).where(eq5(reviews.restaurantId, id));
-        await tx.delete(favorites).where(eq5(favorites.restaurantId, id));
+        await tx.delete(commissionLedger).where(eq6(commissionLedger.restaurantId, id));
+        await tx.delete(restaurantPayouts).where(eq6(restaurantPayouts.restaurantId, id));
+        await tx.delete(reviews).where(eq6(reviews.restaurantId, id));
+        await tx.delete(favorites).where(eq6(favorites.restaurantId, id));
         if (orderIds.length > 0) {
-          await tx.delete(orders).where(eq5(orders.restaurantId, id));
+          await tx.delete(orders).where(eq6(orders.restaurantId, id));
         }
-        await tx.delete(foodItems).where(eq5(foodItems.restaurantId, id));
-        await tx.delete(partnerApiKeys).where(eq5(partnerApiKeys.restaurantId, id));
-        await tx.delete(riderJobApplications).where(eq5(riderJobApplications.restaurantId, id));
-        await tx.delete(riderJobs).where(eq5(riderJobs.restaurantId, id));
-        await tx.delete(vendorAdminMessages).where(eq5(vendorAdminMessages.restaurantId, id));
-        await tx.delete(restaurants).where(eq5(restaurants.id, id));
+        await tx.delete(foodItems).where(eq6(foodItems.restaurantId, id));
+        await tx.delete(partnerApiKeys).where(eq6(partnerApiKeys.restaurantId, id));
+        await tx.delete(riderJobApplications).where(eq6(riderJobApplications.restaurantId, id));
+        await tx.delete(riderJobs).where(eq6(riderJobs.restaurantId, id));
+        await tx.delete(vendorAdminMessages).where(eq6(vendorAdminMessages.restaurantId, id));
+        await tx.delete(restaurants).where(eq6(restaurants.id, id));
       });
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -16128,8 +20362,9 @@ app.post(
       name: z.string().min(2),
       nameBn: z.string().min(1),
       description: z.string().default(""),
-      imageUrl: z.string().default(IMG_BANGLA),
+      imageUrl: z.string().default(IMG_BANGLA2),
       price: z.number().int().positive(),
+      basePrice: z.number().int().positive().nullable().optional(),
       discountPrice: z.number().int().positive().nullable().optional(),
       inStock: z.boolean().default(true),
       isAvailable: z.boolean().default(true),
@@ -16141,24 +20376,36 @@ app.post(
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid product payload" });
     try {
-      const restRows = await db.select().from(restaurants).where(eq5(restaurants.id, parsed.data.restaurantId)).limit(1);
+      const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.restaurantId)).limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: "Restaurant not found" });
+      const rest = restRows[0];
+      const baseVal = parsed.data.basePrice ?? null;
+      const computedPrice = baseVal && normalizePricingMode(rest.pricingMode) === "affiliate_markup" ? computeAffiliateMarkedUpPrice({
+        basePrice: baseVal,
+        pricingMode: rest.pricingMode,
+        commissionType: rest.commissionType,
+        commissionRate: rest.commissionRate,
+        fixedCommission: rest.fixedCommission
+      }).customerPrice : parsed.data.price;
       const inserted = await db.insert(foodItems).values({
         restaurantId: parsed.data.restaurantId,
         category: parsed.data.category.trim(),
         name: parsed.data.name.trim(),
         nameBn: parsed.data.nameBn.trim(),
         description: parsed.data.description,
-        imageUrl: parsed.data.imageUrl.trim() || restRows[0].coverUrl || IMG_BANGLA,
-        price: parsed.data.price,
+        imageUrl: parsed.data.imageUrl.trim() || rest.coverUrl || IMG_BANGLA2,
+        price: computedPrice,
+        basePrice: baseVal,
         discountPrice: parsed.data.discountPrice ?? null,
         inStock: parsed.data.inStock,
         isAvailable: parsed.data.isAvailable,
         isVisibleOnStorefront: parsed.data.isVisibleOnStorefront,
         isPopular: parsed.data.isPopular,
         variationsJson: parsed.data.variationsJson && parsed.data.variationsJson.length > 0 ? parsed.data.variationsJson : [{ name: "Regular", priceDelta: 0 }],
-        addonsJson: parsed.data.addonsJson ?? []
+        addonsJson: parsed.data.addonsJson ?? [],
+        menuVerifiedAt: /* @__PURE__ */ new Date()
       }).returning();
+      await db.update(restaurants).set({ menuVerifiedAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq6(restaurants.id, parsed.data.restaurantId));
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "product_created",
@@ -16191,6 +20438,7 @@ app.patch(
       description: z.string().optional(),
       imageUrl: z.string().optional(),
       price: z.number().int().positive().optional(),
+      basePrice: z.number().int().positive().nullable().optional(),
       discountPrice: z.number().int().positive().nullable().optional(),
       inStock: z.boolean().optional(),
       isAvailable: z.boolean().optional(),
@@ -16202,17 +20450,33 @@ app.patch(
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid product update payload" });
     try {
-      const existing = await db.select().from(foodItems).where(eq5(foodItems.id, id)).limit(1);
+      const existing = await db.select().from(foodItems).where(eq6(foodItems.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Product not found" });
       const cur = existing[0];
+      const nextBasePrice = parsed.data.basePrice === void 0 ? cur.basePrice : parsed.data.basePrice;
+      const targetRestId = parsed.data.restaurantId ?? cur.restaurantId;
+      let nextPrice = parsed.data.price ?? cur.price;
+      if (parsed.data.basePrice !== void 0 && parsed.data.basePrice !== null && parsed.data.price === void 0) {
+        const restRows = await db.select().from(restaurants).where(eq6(restaurants.id, targetRestId)).limit(1);
+        if (restRows[0] && normalizePricingMode(restRows[0].pricingMode) === "affiliate_markup") {
+          nextPrice = computeAffiliateMarkedUpPrice({
+            basePrice: parsed.data.basePrice,
+            pricingMode: restRows[0].pricingMode,
+            commissionType: restRows[0].commissionType,
+            commissionRate: restRows[0].commissionRate,
+            fixedCommission: restRows[0].fixedCommission
+          }).customerPrice;
+        }
+      }
       const updated = await db.update(foodItems).set({
-        restaurantId: parsed.data.restaurantId ?? cur.restaurantId,
+        restaurantId: targetRestId,
         category: parsed.data.category?.trim() || cur.category,
         name: parsed.data.name?.trim() || cur.name,
         nameBn: parsed.data.nameBn?.trim() || cur.nameBn,
         description: parsed.data.description ?? cur.description,
         imageUrl: parsed.data.imageUrl?.trim() || cur.imageUrl,
-        price: parsed.data.price ?? cur.price,
+        price: nextPrice,
+        basePrice: nextBasePrice,
         discountPrice: parsed.data.discountPrice === void 0 ? cur.discountPrice : parsed.data.discountPrice,
         inStock: parsed.data.inStock ?? cur.inStock,
         isAvailable: parsed.data.isAvailable ?? cur.isAvailable,
@@ -16220,8 +20484,10 @@ app.patch(
         isPopular: parsed.data.isPopular ?? cur.isPopular,
         variationsJson: parsed.data.variationsJson ?? cur.variationsJson,
         addonsJson: parsed.data.addonsJson ?? cur.addonsJson,
+        menuVerifiedAt: /* @__PURE__ */ new Date(),
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(foodItems.id, id)).returning();
+      }).where(eq6(foodItems.id, id)).returning();
+      await db.update(restaurants).set({ menuVerifiedAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq6(restaurants.id, targetRestId));
       const visibilityChanged = parsed.data.isVisibleOnStorefront !== void 0 && parsed.data.isVisibleOnStorefront !== cur.isVisibleOnStorefront;
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -16248,7 +20514,7 @@ app.delete(
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid product ID" });
     try {
-      const deleted = await db.delete(foodItems).where(eq5(foodItems.id, id)).returning();
+      const deleted = await db.delete(foodItems).where(eq6(foodItems.id, id)).returning();
       if (deleted.length === 0) return res.status(404).json({ error: "Product not found" });
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -16271,8 +20537,10 @@ app.patch(
     const orderId = parsePositiveIntId(req.params.id);
     const schema = z.object({
       status: z.enum([
+        "pending_confirmation",
         "confirmed",
         "accepted",
+        "rejected",
         "preparing",
         "ready",
         "rider_assigned",
@@ -16289,7 +20557,7 @@ app.patch(
       return res.status(400).json({ error: "Invalid admin order status payload" });
     }
     try {
-      const rows = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
+      const rows = await db.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "Order not found" });
       const order = rows[0];
       let nextRiderUid = order.riderUid;
@@ -16299,7 +20567,7 @@ app.patch(
           nextRiderUid = null;
           nextRiderName = null;
         } else {
-          const riderRows = await db.select().from(riders).where(eq5(riders.uid, parsed.data.riderUid)).limit(1);
+          const riderRows = await db.select().from(riders).where(eq6(riders.uid, parsed.data.riderUid)).limit(1);
           if (riderRows.length === 0) {
             return res.status(404).json({ error: "Selected rider not found" });
           }
@@ -16312,15 +20580,15 @@ app.patch(
       }
       const cleanNote = sanitizeNoteText(parsed.data.note, 300);
       const updated = await db.transaction(async (tx) => {
-        const nextPaymentStatus = parsed.data.status === "delivered" && order.paymentMethod === "cod" ? "paid" : parsed.data.status === "cancelled" ? order.paymentStatus === "paid" ? "refunded" : "failed" : order.paymentStatus;
+        const nextPaymentStatus = parsed.data.status === "delivered" && order.paymentMethod === "cod" ? "paid" : parsed.data.status === "cancelled" || parsed.data.status === "rejected" ? order.paymentStatus === "paid" ? "refunded" : "failed" : order.paymentStatus;
         const rows2 = await tx.update(orders).set({
           status: parsed.data.status,
           riderUid: nextRiderUid,
           riderName: nextRiderName,
           paymentStatus: nextPaymentStatus,
-          cancelReason: parsed.data.status === "cancelled" ? cleanNote || "Cancelled by Admin" : order.cancelReason,
+          cancelReason: parsed.data.status === "cancelled" || parsed.data.status === "rejected" ? cleanNote || (parsed.data.status === "rejected" ? "Rejected by Admin/Restaurant" : "Cancelled by Admin") : order.cancelReason,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(and2(eq5(orders.id, orderId), eq5(orders.status, order.status))).returning();
+        }).where(and2(eq6(orders.id, orderId), eq6(orders.status, order.status))).returning();
         if (rows2.length === 0) {
           return null;
         }
@@ -16330,11 +20598,11 @@ app.patch(
           note: cleanNote || `Admin updated status to ${parsed.data.status.replace(/_/g, " ")}`,
           actorUid: req.user.uid
         });
-        if (parsed.data.status === "cancelled" && order.status !== "cancelled") {
+        if ((parsed.data.status === "cancelled" || parsed.data.status === "rejected") && order.status !== "cancelled" && order.status !== "rejected") {
           await reverseOrderSplitFinancialsTx(
             tx,
             order,
-            cleanNote || "Cancelled by Admin"
+            cleanNote || (parsed.data.status === "rejected" ? "Rejected by Admin/Restaurant" : "Cancelled by Admin")
           );
         }
         return rows2;
@@ -16353,13 +20621,13 @@ app.patch(
         targetId: String(orderId),
         details: JSON.stringify(parsed.data)
       });
-      const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq5(restaurants.id, updated[0].restaurantId)).limit(1);
+      const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq6(restaurants.id, updated[0].restaurantId)).limit(1);
       const adminStatusRecipient = await resolveCustomerEmailForOrder(
         updated[0].customerEmail,
         updated[0].customerUid
       );
       if (adminStatusRecipient) {
-        const assignedRiderRows = updated[0].riderUid ? await db.select({ phone: riders.phone }).from(riders).where(eq5(riders.uid, updated[0].riderUid)).limit(1) : [];
+        const assignedRiderRows = updated[0].riderUid ? await db.select({ phone: riders.phone }).from(riders).where(eq6(riders.uid, updated[0].riderUid)).limit(1) : [];
         await sendAndLogOrderTrackingEmail({
           origin: getRequestOrigin(req),
           orderId: updated[0].id,
@@ -16464,7 +20732,7 @@ app.patch(
     const cleanReason = parsed.data.reason || "Cancelled & refunded by Super Admin";
     try {
       const result = await db.transaction(async (tx) => {
-        const rows = await tx.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
+        const rows = await tx.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
         if (rows.length === 0) return { kind: "not_found" };
         const order = rows[0];
         if (order.status === "cancelled" && (order.paymentStatus === "refunded" || order.paymentStatus === "failed")) {
@@ -16475,14 +20743,14 @@ app.patch(
           paymentStatus: order.paymentStatus === "paid" ? "refunded" : "failed",
           cancelReason: cleanReason,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(and2(eq5(orders.id, order.id), eq5(orders.status, order.status))).returning();
+        }).where(and2(eq6(orders.id, order.id), eq6(orders.status, order.status))).returning();
         if (updated.length === 0) {
           return { kind: "conflict" };
         }
         const existingReversal = await tx.select().from(commissionLedger).where(
           and2(
-            eq5(commissionLedger.orderId, order.id),
-            eq5(commissionLedger.entryType, "commission_reversal")
+            eq6(commissionLedger.orderId, order.id),
+            eq6(commissionLedger.entryType, "commission_reversal")
           )
         ).limit(1);
         if (existingReversal.length === 0 && order.platformCommission > 0) {
@@ -16518,7 +20786,7 @@ app.patch(
         return res.status(409).json({ error: "Order has already been cancelled and refunded." });
       }
       const refundedOrder = result.order;
-      const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq5(restaurants.id, refundedOrder.restaurantId)).limit(1);
+      const restOwnerRows = await db.select({ ownerUid: restaurants.ownerUid, email: restaurants.email }).from(restaurants).where(eq6(restaurants.id, refundedOrder.restaurantId)).limit(1);
       const refundRecipient = await resolveCustomerEmailForOrder(
         refundedOrder.customerEmail,
         refundedOrder.customerUid
@@ -16651,7 +20919,7 @@ app.patch(
       normalizedAdminPhone = pCheck.normalized;
     }
     try {
-      const existingRows = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
+      const existingRows = await db.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
       if (existingRows.length === 0) return res.status(404).json({ error: "Order not found" });
       const cur = existingRows[0];
       if (parsed.data.paymentMethod !== void 0) {
@@ -16706,7 +20974,7 @@ app.patch(
         cashCollectedAmount: recalculated.cashCollectedAmount,
         cashCollectedAt: recalculated.cashCollectionStatus === "collected" && !cur.cashCollectedAt ? /* @__PURE__ */ new Date() : cur.cashCollectedAt,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(orders.id, orderId)).returning();
+      }).where(eq6(orders.id, orderId)).returning();
       await db.insert(orderStatusHistory).values({
         orderId,
         status: updated[0].status,
@@ -16747,17 +21015,18 @@ app.delete(
     const orderId = parsePositiveIntId(req.params.id);
     if (!orderId) return res.status(400).json({ error: "Invalid order ID" });
     try {
-      const existing = await db.select().from(orders).where(eq5(orders.id, orderId)).limit(1);
+      const existing = await db.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Order not found" });
       const cur = existing[0];
       await db.transaction(async (tx) => {
-        await tx.delete(riderWalletLedger).where(eq5(riderWalletLedger.orderId, orderId));
-        await tx.delete(paymentTransactions).where(eq5(paymentTransactions.orderId, orderId));
-        await tx.delete(commissionLedger).where(eq5(commissionLedger.orderId, orderId));
-        await tx.delete(reviews).where(eq5(reviews.orderId, orderId));
-        await tx.delete(orderStatusHistory).where(eq5(orderStatusHistory.orderId, orderId));
-        await tx.delete(orderEmailLogs).where(eq5(orderEmailLogs.orderId, orderId));
-        await tx.delete(orders).where(eq5(orders.id, orderId));
+        await tx.delete(riderWalletLedger).where(eq6(riderWalletLedger.orderId, orderId));
+        await tx.delete(paymentTransactions).where(eq6(paymentTransactions.orderId, orderId));
+        await tx.delete(commissionLedger).where(eq6(commissionLedger.orderId, orderId));
+        await tx.delete(reviews).where(eq6(reviews.orderId, orderId));
+        await tx.delete(orderStatusHistory).where(eq6(orderStatusHistory.orderId, orderId));
+        await tx.delete(orderEmailLogs).where(eq6(orderEmailLogs.orderId, orderId));
+        await tx.delete(orderItems).where(eq6(orderItems.orderId, orderId));
+        await tx.delete(orders).where(eq6(orders.id, orderId));
       });
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -16785,7 +21054,7 @@ app.patch(
         status,
         referenceId: status === "paid" ? `PAY-${Date.now().toString(36).toUpperCase()}` : "",
         processedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(restaurantPayouts.id, id)).returning();
+      }).where(eq6(restaurantPayouts.id, id)).returning();
       if (updated.length === 0) return res.status(404).json({ error: "Payout not found" });
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -16794,7 +21063,7 @@ app.patch(
         targetId: String(id),
         details: JSON.stringify({ amount: updated[0].amount })
       });
-      const ownerRows = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq5(restaurants.id, updated[0].restaurantId)).limit(1);
+      const ownerRows = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, updated[0].restaurantId)).limit(1);
       const ownerUid = ownerRows[0]?.ownerUid;
       if (ownerUid) {
         const payoutNotif = buildPayoutNotificationForOwner({
@@ -16872,7 +21141,7 @@ app.patch(
       return res.status(400).json({ error: sanitized.reason });
     }
     try {
-      const rows = await db.select().from(coupons).where(eq5(coupons.id, id)).limit(1);
+      const rows = await db.select().from(coupons).where(eq6(coupons.id, id)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "Coupon not found" });
       const cur = rows[0];
       const updated = await db.update(coupons).set({
@@ -16885,7 +21154,7 @@ app.patch(
         usageLimit: sanitized.data.usageLimit ?? cur.usageLimit,
         restaurantId: sanitized.data.restaurantId !== void 0 ? sanitized.data.restaurantId : cur.restaurantId,
         isActive: sanitized.data.isActive ?? cur.isActive
-      }).where(eq5(coupons.id, id)).returning();
+      }).where(eq6(coupons.id, id)).returning();
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "coupon_updated",
@@ -16907,7 +21176,7 @@ app.delete(
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid coupon ID" });
     try {
-      await db.delete(coupons).where(eq5(coupons.id, id));
+      await db.delete(coupons).where(eq6(coupons.id, id));
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "coupon_deleted",
@@ -16990,7 +21259,7 @@ app.patch(
         sslcommerzSandbox: req.body.sslcommerzSandbox ?? cur.sslcommerzSandbox,
         storefrontConfig: nextStorefront,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(platformSettings.id, cur.id)).returning();
+      }).where(eq6(platformSettings.id, cur.id)).returning();
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "platform_settings_updated",
@@ -17036,7 +21305,7 @@ app.post(
       });
     }
     try {
-      const existing = await db.select().from(users).where(eq5(users.email, emailLower)).limit(1);
+      const existing = await db.select().from(users).where(eq6(users.email, emailLower)).limit(1);
       if (existing.length > 0) {
         return res.status(409).json({ error: "A user with this email already exists." });
       }
@@ -17081,7 +21350,7 @@ app.patch(
     if (!id) return res.status(400).json({ error: "Invalid user ID" });
     const allowedRoles = ["customer", "restaurant_owner", "rider", "admin", "super_admin"];
     try {
-      const existing = await db.select().from(users).where(eq5(users.id, id)).limit(1);
+      const existing = await db.select().from(users).where(eq6(users.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "User not found" });
       const target = existing[0];
       const nextStatus = req.body.status === "suspended" || req.body.status === "active" ? req.body.status : target.status;
@@ -17120,7 +21389,7 @@ app.patch(
         status: nextStatus,
         role: nextRole,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(users.id, id)).returning();
+      }).where(eq6(users.id, id)).returning();
       if (typeof req.body.newPassword === "string" && req.body.newPassword.trim().length >= 6) {
         await db.insert(localCredentials).values({
           email: updated[0].email.toLowerCase(),
@@ -17152,7 +21421,7 @@ app.delete(
     const id = parsePositiveIntId(req.params.id);
     if (!id) return res.status(400).json({ error: "Invalid user ID" });
     try {
-      const existing = await db.select().from(users).where(eq5(users.id, id)).limit(1);
+      const existing = await db.select().from(users).where(eq6(users.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "User not found" });
       const target = existing[0];
       const decision = canActorDeleteUserAccount({
@@ -17166,11 +21435,11 @@ app.delete(
         return res.status(403).json({ error: decision.reason || "Forbidden" });
       }
       await db.transaction(async (tx) => {
-        await tx.delete(localCredentials).where(eq5(localCredentials.uid, target.uid));
-        await tx.delete(customerAddresses).where(eq5(customerAddresses.userUid, target.uid));
-        await tx.delete(favorites).where(eq5(favorites.customerUid, target.uid));
-        await tx.delete(notifications).where(eq5(notifications.recipientUid, target.uid));
-        await tx.delete(users).where(eq5(users.id, id));
+        await tx.delete(localCredentials).where(eq6(localCredentials.uid, target.uid));
+        await tx.delete(customerAddresses).where(eq6(customerAddresses.userUid, target.uid));
+        await tx.delete(favorites).where(eq6(favorites.customerUid, target.uid));
+        await tx.delete(notifications).where(eq6(notifications.recipientUid, target.uid));
+        await tx.delete(users).where(eq6(users.id, id));
       });
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -17290,7 +21559,7 @@ app.patch(
       nextAdminRiderPhone = pCheck.normalized;
     }
     try {
-      const existing = await db.select().from(riders).where(eq5(riders.id, id)).limit(1);
+      const existing = await db.select().from(riders).where(eq6(riders.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Rider not found" });
       const cur = existing[0];
       let nextAdminRiderNid;
@@ -17342,7 +21611,7 @@ app.patch(
           await db.update(platformSettings).set({
             deliveryFinancialConfig: nextFinancialConfig,
             updatedAt: /* @__PURE__ */ new Date()
-          }).where(eq5(platformSettings.id, settingsRow.id));
+          }).where(eq6(platformSettings.id, settingsRow.id));
         }
       }
       const updated = await db.update(riders).set({
@@ -17358,7 +21627,7 @@ app.patch(
         currentLat: typeof parsed.data.currentLat === "number" ? Math.round(parsed.data.currentLat * 1e6) / 1e6 : cur.currentLat,
         currentLng: typeof parsed.data.currentLng === "number" ? Math.round(parsed.data.currentLng * 1e6) / 1e6 : cur.currentLng,
         locationUpdatedAt: hasCoords ? /* @__PURE__ */ new Date() : cur.locationUpdatedAt
-      }).where(eq5(riders.id, id)).returning();
+      }).where(eq6(riders.id, id)).returning();
       if (savedAssignedArea) {
         broadcastNotificationEvent({
           recipientUid: updated[0].uid,
@@ -17411,7 +21680,7 @@ app.delete(
     const id = parsePositiveIntId(req.params.id);
     if (!id) return res.status(400).json({ error: "Invalid rider ID" });
     try {
-      const existing = await db.select().from(riders).where(eq5(riders.id, id)).limit(1);
+      const existing = await db.select().from(riders).where(eq6(riders.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Rider not found" });
       const target = existing[0];
       await db.transaction(async (tx) => {
@@ -17425,10 +21694,10 @@ app.delete(
             await tx.update(platformSettings).set({
               deliveryFinancialConfig: nextConfig,
               updatedAt: /* @__PURE__ */ new Date()
-            }).where(eq5(platformSettings.id, settingsRow.id));
+            }).where(eq6(platformSettings.id, settingsRow.id));
           }
         }
-        await tx.delete(riders).where(eq5(riders.id, id));
+        await tx.delete(riders).where(eq6(riders.id, id));
       });
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -17459,7 +21728,7 @@ app.post(
       return res.status(400).json({ error: "Please enter a valid message for the rider." });
     }
     try {
-      const existing = await db.select().from(riders).where(eq5(riders.id, id)).limit(1);
+      const existing = await db.select().from(riders).where(eq6(riders.id, id)).limit(1);
       if (existing.length === 0) return res.status(404).json({ error: "Rider not found" });
       const target = existing[0];
       const title = parsed.data.title?.trim() || `Admin Dispatch Message \xB7 ${target.zone}`;
@@ -17507,7 +21776,7 @@ app.patch(
     const parsed = schema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ error: "Invalid review update payload" });
     try {
-      const rows = await db.select().from(reviews).where(eq5(reviews.id, id)).limit(1);
+      const rows = await db.select().from(reviews).where(eq6(reviews.id, id)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "Review not found" });
       const cur = rows[0];
       const updated = await db.update(reviews).set({
@@ -17515,10 +21784,10 @@ app.patch(
         foodRating: parsed.data.foodRating ?? cur.foodRating,
         comment: parsed.data.comment ?? cur.comment,
         customerName: parsed.data.customerName ?? cur.customerName
-      }).where(eq5(reviews.id, id)).returning();
-      const allRestReviews = await db.select({ rating: reviews.rating }).from(reviews).where(eq5(reviews.restaurantId, cur.restaurantId));
+      }).where(eq6(reviews.id, id)).returning();
+      const allRestReviews = await db.select({ rating: reviews.rating }).from(reviews).where(eq6(reviews.restaurantId, cur.restaurantId));
       const summary = buildUpdatedRestaurantRatingSummary(allRestReviews);
-      await db.update(restaurants).set({ rating: summary.rating, reviewCount: summary.reviewCount, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(restaurants.id, cur.restaurantId));
+      await db.update(restaurants).set({ rating: summary.rating, reviewCount: summary.reviewCount, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(restaurants.id, cur.restaurantId));
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "review_updated",
@@ -17540,13 +21809,13 @@ app.delete(
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid review ID" });
     try {
-      const rows = await db.select().from(reviews).where(eq5(reviews.id, id)).limit(1);
+      const rows = await db.select().from(reviews).where(eq6(reviews.id, id)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "Review not found" });
       const cur = rows[0];
-      await db.delete(reviews).where(eq5(reviews.id, id));
-      const remaining = await db.select({ rating: reviews.rating }).from(reviews).where(eq5(reviews.restaurantId, cur.restaurantId));
+      await db.delete(reviews).where(eq6(reviews.id, id));
+      const remaining = await db.select({ rating: reviews.rating }).from(reviews).where(eq6(reviews.restaurantId, cur.restaurantId));
       const summary = buildUpdatedRestaurantRatingSummary(remaining);
-      await db.update(restaurants).set({ rating: summary.rating, reviewCount: summary.reviewCount, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(restaurants.id, cur.restaurantId));
+      await db.update(restaurants).set({ rating: summary.rating, reviewCount: summary.reviewCount, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(restaurants.id, cur.restaurantId));
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "review_deleted",
@@ -17583,7 +21852,7 @@ app.patch(
       await db.update(platformSettings).set({
         deliveryFinancialConfig: nextConfig,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq5(platformSettings.id, cur.id));
+      }).where(eq6(platformSettings.id, cur.id));
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "delivery_financial_config_updated",
@@ -17614,9 +21883,9 @@ app.post(
       return res.status(400).json({ error: "Valid positive settlement amount required" });
     }
     try {
-      const riderRows = await db.select().from(riders).where(eq5(riders.uid, riderUid)).limit(1);
+      const riderRows = await db.select().from(riders).where(eq6(riders.uid, riderUid)).limit(1);
       if (riderRows.length === 0) return res.status(404).json({ error: "Rider not found" });
-      const existingEntries = await db.select().from(riderWalletLedger).where(eq5(riderWalletLedger.riderUid, riderUid));
+      const existingEntries = await db.select().from(riderWalletLedger).where(eq6(riderWalletLedger.riderUid, riderUid));
       const summaryBefore = summarizeRiderWalletLedger(
         existingEntries.map((e) => ({
           entryType: e.entryType,
@@ -17759,7 +22028,7 @@ app.put(
     }
     try {
       await ensureDefaultPaymentGateways();
-      const existing = await db.select().from(paymentGateways).where(eq5(paymentGateways.code, code)).limit(1);
+      const existing = await db.select().from(paymentGateways).where(eq6(paymentGateways.code, code)).limit(1);
       const keepOrReplaceSecret = (incoming, prev) => {
         if (incoming === void 0) return prev || "";
         const clean = incoming.trim();
@@ -17800,7 +22069,7 @@ app.put(
               sslcommerzSandbox: nextValues.mode !== "live",
               updatedAt: /* @__PURE__ */ new Date()
             }
-          ).where(eq5(platformSettings.id, settingsRows[0].id));
+          ).where(eq6(platformSettings.id, settingsRows[0].id));
         }
       }
       await db.insert(auditLogs).values({
@@ -17836,7 +22105,7 @@ app.post(
     if (!code) return res.status(400).json({ error: "Invalid gateway code" });
     try {
       await ensureDefaultPaymentGateways();
-      const rows = await db.select().from(paymentGateways).where(eq5(paymentGateways.code, code)).limit(1);
+      const rows = await db.select().from(paymentGateways).where(eq6(paymentGateways.code, code)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "Gateway not found" });
       const result = validatePaymentGatewayConfiguration(
         rows[0],
@@ -17861,7 +22130,7 @@ app.delete(
       });
     }
     try {
-      await db.delete(paymentGateways).where(eq5(paymentGateways.code, code));
+      await db.delete(paymentGateways).where(eq6(paymentGateways.code, code));
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "payment_gateway_deleted",
@@ -18360,13 +22629,13 @@ app.post("/api/notifications/:id/read", requireAuth, async (req, res) => {
   if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid notification ID" });
   const filter = buildNotificationRecipientFilter(req.user.uid, req.user.role);
   if (!filter) return res.json({ ok: true });
-  await db.update(notifications).set({ isRead: true }).where(and2(eq5(notifications.id, id), filter));
+  await db.update(notifications).set({ isRead: true }).where(and2(eq6(notifications.id, id), filter));
   res.json({ ok: true });
 });
 app.delete("/api/notifications/clear-read", requireAuth, async (req, res) => {
   const filter = buildNotificationRecipientFilter(req.user.uid, req.user.role);
   if (!filter) return res.json({ ok: true });
-  await db.delete(notifications).where(and2(eq5(notifications.isRead, true), filter));
+  await db.delete(notifications).where(and2(eq6(notifications.isRead, true), filter));
   res.json({ ok: true });
 });
 app.delete("/api/notifications/:id", requireAuth, async (req, res) => {
@@ -18374,7 +22643,7 @@ app.delete("/api/notifications/:id", requireAuth, async (req, res) => {
   if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid notification ID" });
   const filter = buildNotificationRecipientFilter(req.user.uid, req.user.role);
   if (!filter) return res.json({ ok: true });
-  await db.delete(notifications).where(and2(eq5(notifications.id, id), filter));
+  await db.delete(notifications).where(and2(eq6(notifications.id, id), filter));
   res.json({ ok: true });
 });
 function getGeminiApiKey() {
@@ -18863,7 +23132,7 @@ app.put(
     }
     try {
       await ensureDefaultAiProviders();
-      const existing = await db.select().from(aiProviders).where(eq5(aiProviders.code, code)).limit(1);
+      const existing = await db.select().from(aiProviders).where(eq6(aiProviders.code, code)).limit(1);
       const cur = existing[0];
       let nextApiKey = "";
       if (!isKeylessProvider) {
@@ -18924,7 +23193,7 @@ app.post(
     if (!code) return res.status(400).json({ error: "Invalid provider code" });
     try {
       await ensureDefaultAiProviders();
-      const rows = await db.select().from(aiProviders).where(eq5(aiProviders.code, code)).limit(1);
+      const rows = await db.select().from(aiProviders).where(eq6(aiProviders.code, code)).limit(1);
       if (rows.length === 0) return res.status(404).json({ error: "AI provider not found" });
       const row = rows[0];
       if (row.providerType === "foodora") {
@@ -19040,7 +23309,7 @@ app.delete(
       });
     }
     try {
-      await db.delete(aiProviders).where(eq5(aiProviders.code, code));
+      await db.delete(aiProviders).where(eq6(aiProviders.code, code));
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
         action: "ai_provider_deleted",

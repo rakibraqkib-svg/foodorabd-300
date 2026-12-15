@@ -323,6 +323,7 @@ interface DhakaMapPickerProps {
   showVehicleSelector?: boolean;
   onRouteSummary?: (summary: LiveRouteTrafficSummary | null) => void;
   heightClass?: string;
+  onViewportCenterChange?: (coords: { lat: number; lng: number }) => void;
   onSelectLocation?: (coords: {
     lat: number;
     lng: number;
@@ -1493,7 +1494,9 @@ function GoogleNearbyBoundsSync({
   const map = useMap();
   const coreLib = useMapsLibrary('core');
   const fittedRef = useRef<string>('');
-  const nearbyCountTag = nearbyRestaurants && nearbyRestaurants.length > 0 ? 1 : 0;
+  const nearbySignature = (nearbyRestaurants || [])
+    .map((r) => `${r.id}:${r.lat.toFixed(3)},${r.lng.toFixed(3)}`)
+    .join('|');
 
   useEffect(() => {
     if (!enabled || !map || !coreLib) return;
@@ -1505,7 +1508,7 @@ function GoogleNearbyBoundsSync({
       return;
     }
 
-    const key = `nearby:${center.lat.toFixed(4)},${center.lng.toFixed(4)}:${nearbyCountTag}`;
+    const key = `nearby:${center.lat.toFixed(4)},${center.lng.toFixed(4)}:${nearbySignature}`;
     if (fittedRef.current === key) return;
 
     const LatLngBoundsCtor = (
@@ -1516,7 +1519,7 @@ function GoogleNearbyBoundsSync({
 
     const pts = (nearbyRestaurants || [])
       .filter((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng))
-      .slice(0, 4);
+      .slice(0, 12);
 
     if (LatLngBoundsCtor && pts.length > 0) {
       const bounds = new LatLngBoundsCtor();
@@ -1532,7 +1535,7 @@ function GoogleNearbyBoundsSync({
       if (z < 13) map.setZoom?.(14);
     }
     fittedRef.current = key;
-  }, [enabled, map, coreLib, center.lat, center.lng, nearbyCountTag, nearbyRestaurants, skipPanRef]);
+  }, [enabled, map, coreLib, center.lat, center.lng, nearbySignature, nearbyRestaurants, skipPanRef]);
 
   return null;
 }
@@ -1813,6 +1816,7 @@ function GoogleMapInner({
   routeSummary,
   onRouteSummary,
   heightClass,
+  onViewportCenterChange,
   onSelectLocation,
 }: Omit<DhakaMapPickerProps, 'mapsApiKey' | 'showDirectionsSummary'> & {
   secondaryPinRole?: 'vendor' | 'origin';
@@ -1999,17 +2003,24 @@ function GoogleMapInner({
 
   return (
     <div
-      className={`relative w-full overflow-hidden rounded-xl border border-neutral-200 ${heightClass || 'h-[260px]'}`}
+      className={`relative isolate w-full overflow-hidden rounded-xl border border-neutral-200 ${heightClass || 'h-[260px]'}`}
     >
       <GoogleMap
         defaultCenter={center}
         defaultZoom={fitMode === 'dhaka_zones' ? 12 : fitMode === 'nearby' ? 13 : showBangladeshZoom ? 7 : 14}
         mapId="DEMO_MAP_ID"
-        gestureHandling="greedy"
+        gestureHandling="cooperative"
         clickableIcons={false}
         disableDefaultUI={false}
         internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
         className="w-full h-full"
+        style={{ width: '100%', height: '100%' }}
+        onCameraChanged={(ev) => {
+          const c = ev.detail?.center;
+          if (c && Number.isFinite(c.lat) && Number.isFinite(c.lng)) {
+            onViewportCenterChange?.({ lat: c.lat, lng: c.lng });
+          }
+        }}
         onClick={(ev) => {
           if (!ev.detail?.latLng) return;
           const rawLatLng = ev.detail.latLng as unknown as {
@@ -2133,7 +2144,7 @@ function GoogleMapInner({
                     }`}
                   >
                     <span>{offerLabel ? '🏷️' : '🍽️'}</span>
-                    <span className="max-w-[95px] truncate">{displayName}</span>
+                    <span className="max-w-[140px] truncate">{displayName}</span>
                     {offerLabel ? (
                       <span className="px-1 py-0.5 rounded-full text-[9px] font-extrabold whitespace-nowrap bg-amber-300 text-[#1F2937]">
                         {compactTag || offerLabel}
@@ -2585,7 +2596,7 @@ function buildLeafletRestaurantPinHtml(
     <div data-testid="map-restaurant-pin-${rest.id}" data-restaurant-slug="${escapeHtml(rest.slug)}" style="transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;cursor:pointer;">
       <div style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:9999px;background:${bg};color:${color};border:2px solid ${border};font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.25);">
         <span>${offerLabel ? '🏷️' : '🍽️'}</span>
-        <span style="max-width:95px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(name)}</span>
+        <span style="max-width:140px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(name)}</span>
         ${tailHtml}
       </div>
       <span style="width:7px;height:7px;background:${border};transform:rotate(45deg);margin-top:-4px;"></span>
@@ -2634,6 +2645,7 @@ function FallbackDhakaMap({
   routeSummary,
   onRouteSummary,
   heightClass,
+  onViewportCenterChange,
   onSelectLocation,
 }: Omit<DhakaMapPickerProps, 'mapsApiKey' | 'showDirectionsSummary'> & {
   secondaryPinRole?: 'vendor' | 'origin';
@@ -2661,17 +2673,34 @@ function FallbackDhakaMap({
   const onMoveZoneRef = useRef(onMoveEditableZone);
   const onSelectRestaurantRef = useRef(onSelectRestaurantPin);
   const onRouteSummaryRef = useRef(onRouteSummary);
+  const onViewportCenterChangeRef = useRef(onViewportCenterChange);
   onSelectRef.current = onSelectLocation;
   onSelectRiderRef.current = onSelectRiderPin;
   onSelectZoneRef.current = onSelectZoneOverlay;
   onMoveZoneRef.current = onMoveEditableZone;
   onSelectRestaurantRef.current = onSelectRestaurantPin;
+  onViewportCenterChangeRef.current = onViewportCenterChange;
   onRouteSummaryRef.current = onRouteSummary;
 
   const reverseSeqRef = useRef(0);
   const [resolving, setResolving] = useState(false);
   const [osmRouteCoords, setOsmRouteCoords] = useState<Array<[number, number]>>([]);
   const [followRider, setFollowRider] = useState(false);
+  const [isTouchViewport, setIsTouchViewport] = useState(false);
+  const [touchPanUnlocked, setTouchPanUnlocked] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const checkTouch = () => {
+      const coarse =
+        Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
+        window.innerWidth < 1024;
+      setIsTouchViewport(coarse);
+    };
+    checkTouch();
+    window.addEventListener('resize', checkTouch);
+    return () => window.removeEventListener('resize', checkTouch);
+  }, []);
 
   const pinAppearance = resolveMapPinAppearance({
     pinType,
@@ -2819,11 +2848,17 @@ function FallbackDhakaMap({
         ? 8
         : 15;
 
+    const coarseTouchOnMount =
+      typeof window !== 'undefined' &&
+      (Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) || window.innerWidth < 1024);
+
     const map = L.map(el, {
       center: [center.lat, center.lng],
       zoom: initialZoom,
       zoomControl: true,
       attributionControl: false,
+      scrollWheelZoom: false,
+      dragging: !coarseTouchOnMount,
     });
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -2842,8 +2877,16 @@ function FallbackDhakaMap({
           })
         : null;
     resizeObserver?.observe(el);
+    const rafId = window.requestAnimationFrame(() => {
+      map.invalidateSize({ animate: false });
+    });
+    const mountTimer = window.setTimeout(() => {
+      map.invalidateSize({ animate: false });
+    }, 150);
 
     return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(mountTimer);
       resizeObserver?.disconnect();
       map.remove();
       mapRef.current = null;
@@ -2852,6 +2895,16 @@ function FallbackDhakaMap({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (isTouchViewport && !touchPanUnlocked) {
+      map.dragging.disable();
+    } else {
+      map.dragging.enable();
+    }
+  }, [isTouchViewport, touchPanUnlocked]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -2868,9 +2921,15 @@ function FallbackDhakaMap({
       if (!interactive) return;
       emitOsmLocation(ev.latlng.lat, ev.latlng.lng);
     };
+    const handleMoveEnd = () => {
+      const c = map.getCenter();
+      onViewportCenterChangeRef.current?.({ lat: c.lat, lng: c.lng });
+    };
     map.on('click', handleClick);
+    map.on('moveend', handleMoveEnd);
     return () => {
       map.off('click', handleClick);
+      map.off('moveend', handleMoveEnd);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interactive, editableZoneCode, lang]);
@@ -3129,11 +3188,13 @@ function FallbackDhakaMap({
         fittedKeyRef.current = zonesKey;
       }
     } else if (fitMode === 'nearby') {
-      const hasPinsTag = (nearbyRestaurants || []).length > 0 ? 1 : 0;
-      const nearbyKey = `nearby:${center.lat.toFixed(4)},${center.lng.toFixed(4)}:${hasPinsTag}`;
+      const pinsSignature = (nearbyRestaurants || [])
+        .map((r) => `${r.id}:${r.lat.toFixed(3)},${r.lng.toFixed(3)}`)
+        .join('|');
+      const nearbyKey = `nearby:${center.lat.toFixed(4)},${center.lng.toFixed(4)}:${pinsSignature}`;
       if (fittedKeyRef.current !== nearbyKey) {
         const pts: Array<[number, number]> = [[center.lat, center.lng]];
-        (nearbyRestaurants || []).slice(0, 4).forEach((r) => pts.push([r.lat, r.lng]));
+        (nearbyRestaurants || []).slice(0, 12).forEach((r) => pts.push([r.lat, r.lng]));
         if (pts.length > 1) {
           map.fitBounds(L.latLngBounds(pts), { padding: [46, 46], maxZoom: 14 });
         } else {
@@ -3406,9 +3467,38 @@ function FallbackDhakaMap({
   return (
     <div
       data-testid="osm-free-map"
-      className={`relative w-full overflow-hidden rounded-xl border border-neutral-200 bg-[#EEF2F6] ${heightClass || 'h-[260px]'}`}
+      className={`relative isolate w-full overflow-hidden rounded-xl border border-neutral-200 bg-[#EEF2F6] ${heightClass || 'h-[260px]'}`}
     >
-      <div ref={containerRef} className="w-full h-full z-0" />
+      <div
+        ref={containerRef}
+        className={`w-full h-full z-0 ${
+          isTouchViewport && !touchPanUnlocked ? '!touch-pan-y' : ''
+        }`}
+      />
+
+      {isTouchViewport && (
+        <button
+          type="button"
+          data-testid="osm-touch-pan-toggle"
+          onClick={(ev) => {
+            ev.stopPropagation();
+            setTouchPanUnlocked((prev) => !prev);
+          }}
+          className={`absolute top-9 right-2 z-[425] px-2.5 py-1 rounded-md text-[10px] font-bold border shadow-xs transition-colors ${
+            touchPanUnlocked
+              ? 'bg-[#E21B70] text-white border-[#E21B70]'
+              : 'bg-white/95 text-[#2E3138] border-neutral-200 hover:border-[#E21B70]'
+          }`}
+        >
+          {touchPanUnlocked
+            ? lang === 'bn'
+              ? 'স্ক্রল লক করুন'
+              : 'Lock Map Pan'
+            : lang === 'bn'
+            ? 'ম্যাপ সরান'
+            : 'Pan Map'}
+        </button>
+      )}
 
       {animateRiderVehicle && riderPoint && (
         <div
@@ -3868,6 +3958,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
         routeSummary={routeSummary}
         onRouteSummary={handleRouteSummaryUpdate}
         heightClass={props.heightClass}
+        onViewportCenterChange={props.onViewportCenterChange}
         onSelectLocation={handleSelectLocation}
       />
     ) : (
@@ -3921,6 +4012,7 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
             routeSummary={routeSummary}
             onRouteSummary={handleRouteSummaryUpdate}
             heightClass={props.heightClass}
+            onViewportCenterChange={props.onViewportCenterChange}
             onSelectLocation={handleSelectLocation}
           />
         </APIProvider>
@@ -4294,8 +4386,13 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
   ) : null;
 
   if (!props.interactive || props.hidePositioningControls) {
+    const fillsContainer =
+      Boolean(props.heightClass) &&
+      (props.heightClass!.includes('h-full') ||
+        props.heightClass!.includes('dvh') ||
+        props.heightClass!.includes('vh'));
     return (
-      <div>
+      <div className={fillsContainer ? 'w-full h-full' : undefined}>
         {interactiveAbBar}
         {mapContent}
         {directionsPanel}

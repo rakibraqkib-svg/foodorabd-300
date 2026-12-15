@@ -21,6 +21,7 @@ import {
   localCredentials,
   notifications,
   orderEmailLogs,
+  orderItems,
   orders,
   orderStatusHistory,
   partnerApiKeys,
@@ -34,11 +35,13 @@ import {
   riderJobs,
   riders,
   riderWalletLedger,
+  serviceAreas,
   users,
   vendorAdminMessages,
 } from './src/db/schema.ts';
 import { ensureSchemaTables } from './src/db/ensure-schema.ts';
 import { ensureDatabaseSeeded, IMG_BANGLA } from './src/db/seed.ts';
+import { IMG_SHOP_BANNER } from './src/lib/foodron-shops-logic.ts';
 import {
   buildNotificationRecipientFilter,
   ensureDefaultAiProviders,
@@ -49,6 +52,7 @@ import {
   getCustomerAddresses,
   getCustomerFavorites,
   getCustomerOrders,
+  getFoodronServiceAreas,
   getNotificationsForUser,
   getOrderById,
   getPlatformSettingsRow,
@@ -97,6 +101,7 @@ import {
   evaluateDeliveryOnlineConversion,
   parseUploadedImageDataUrl,
   evaluateCoupon,
+  evaluatePostDeliveryBkashPayment,
   extractAiReplyText,
   coerceSafeErrorText,
   filterGeminiCandidateModels,
@@ -142,7 +147,23 @@ import {
   normalizeMetaPixelId,
   resolveAbsoluteSeoUrl,
 } from './src/lib/marketplace-logic.ts';
+import {
+  computeAffiliateMarkedUpPrice,
+  deriveBasePriceFromSitePrice,
+  escapeHtmlText,
+  isSafeExternalMenuUrl,
+  matchPartnerWebsiteFeedFallback,
+  normalizePricingMode,
+  parseRestaurantWebsiteMenu,
+  type AffiliateOrderActionKind,
+} from './src/lib/affiliate-restaurant-logic.ts';
 import { mergeStorefrontConfig } from './src/lib/storefront-config.ts';
+import {
+  computeRestaurantLiveStatus,
+  DIRECTORY_ONLY_NOTICE_EN,
+  normalizeAvailabilityOverride,
+  validateFoodronServiceArea,
+} from './src/lib/foodron-directory-logic.ts';
 import {
   DHAKA_BEST_RESTAURANTS,
   getDefaultCoverForCuisine,
@@ -159,6 +180,7 @@ import {
   searchOsmPlaces,
 } from './src/services/free-apis.ts';
 import {
+  createAffiliateOrderActionToken,
   getAdminEmailSettingsView,
   getEmailTransportStatus,
   getRecentOrderEmailLogs,
@@ -167,8 +189,10 @@ import {
   saveAdminEmailSettings,
   sendAndLogOrderTrackingEmail,
   sendMerchantOrderAlertEmail,
+  sendRiderAssignmentEmail,
   sendTestEmail,
   sendTransactionalEmail,
+  verifyAffiliateOrderActionToken,
   verifyEmailTransportConnection,
 } from './src/services/order-email.ts';
 import {
@@ -188,6 +212,7 @@ import {
 import {
   canAccessTrackByEmailLookup,
   canUserTrackFullOrder,
+  constantTimeEqualStrings,
   consumeRateLimitSlot,
   isValidCoordinatePair,
   isValidMediaOrProofUrl,
@@ -349,7 +374,10 @@ async function recordRiderDeliveryWalletIdempotent(
       .where(eq(paymentTransactions.idempotencyKey, delCashKey))
       .limit(1);
 
-    const isPrepaidOnlineDelivery = order.paymentSplitMode === 'full_online' && finalCollectedCash === 0;
+    const isPrepaidOnlineDelivery =
+      (order.paymentSplitMode === 'full_online' ||
+        order.paymentSplitMode === 'pay_after_delivery_bkash') &&
+      finalCollectedCash === 0;
     if (existingDelTx.length > 0) {
       if (!isPrepaidOnlineDelivery || existingDelTx[0].status !== 'succeeded') {
         await tx
@@ -1534,13 +1562,30 @@ app.post('/api/auth/sync-password', requireAuth, async (req: AuthRequest, res) =
 
 // ---------- Storefront & Discovery ----------
 
-app.get('/api/restaurants', async (_req, res) => {
+app.get('/api/restaurants', async (req, res) => {
   try {
+    const rawType = String(req.query.storeType || '').trim().toLowerCase();
     const list = await getApprovedRestaurants();
+    const filtered =
+      rawType === 'shop'
+        ? list.filter((r) => r.storeType === 'shop')
+        : rawType === 'restaurant'
+        ? list.filter((r) => r.storeType !== 'shop')
+        : list;
     res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=45, stale-while-revalidate=90');
-    res.json({ restaurants: list });
+    res.json({ restaurants: filtered });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch restaurants' });
+  }
+});
+
+app.get('/api/service-areas', async (_req, res) => {
+  try {
+    const list = await getFoodronServiceAreas();
+    res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=45, stale-while-revalidate=90');
+    res.json({ serviceAreas: list });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Failed to fetch service areas' });
   }
 });
 
@@ -1841,6 +1886,62 @@ app.get('/api/customer/orders', requireAuth, async (req: AuthRequest, res) => {
     res.status(500).json({ error: error.message });
   }
 });
+
+app.get(
+  '/api/orders/track-by-id',
+  createRateLimitMiddleware('track_by_id', 40, 5 * 60 * 1000),
+  optionalAuth,
+  async (req: AuthRequest, res) => {
+    const rawOrderId = String(req.query.orderId || req.query.orderNumber || '')
+      .trim()
+      .replace(/^#/, '')
+      .toUpperCase();
+    if (!rawOrderId || rawOrderId.length < 1 || rawOrderId.length > 40) {
+      return res.status(400).json({ error: 'Please enter a valid FOODRON Order ID (e.g. FD-1001).' });
+    }
+
+    try {
+      const numericId = /^\d+$/.test(rawOrderId) ? parsePositiveIntId(rawOrderId) : null;
+      const matched = await db
+        .select()
+        .from(orders)
+        .where(
+          numericId
+            ? or(
+                sql`upper(${orders.orderNumber}) = ${rawOrderId}`,
+                sql`upper(${orders.orderNumber}) = ${`FD-${numericId}`}`,
+                eq(orders.id, numericId)
+              )
+            : sql`upper(${orders.orderNumber}) = ${rawOrderId}`
+        )
+        .limit(1);
+
+      if (matched.length === 0) {
+        return res.status(404).json({ error: `Order ${rawOrderId} was not found.` });
+      }
+
+      const detail = await getOrderById(matched[0].id);
+      if (!detail) return res.status(404).json({ error: 'Order not found' });
+
+      const providedToken = String(req.query.token || '').trim();
+      const fullAccess = canUserTrackFullOrder({
+        userUid: req.user?.uid,
+        userRole: req.user?.role,
+        providedToken,
+        orderCustomerUid: detail.order.customerUid,
+        orderRiderUid: detail.order.riderUid,
+        orderTrackingToken: detail.order.trackingToken,
+        restaurantOwnerUid: detail.restaurant?.ownerUid,
+      });
+      if (!fullAccess) {
+        return res.json(sanitizeOrderDetailForPublicTracking(detail));
+      }
+      return res.json({ ...detail, publicRedacted: false });
+    } catch (error: any) {
+      return res.status(500).json({ error: error.message || 'Failed to look up order by Order ID' });
+    }
+  }
+);
 
 app.get(
   '/api/orders/track-by-email',
@@ -2500,8 +2601,8 @@ app.post('/api/orders/:id/pay-delivery-online', optionalAuth, async (req: AuthRe
   }
 });
 
-// Transactional Checkout & Order Creation
-app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
+// Transactional Checkout & Order Creation (Supports Guest & Signed-in Customers in Gulshan, Banani, Bashundhara R/A)
+app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
   const schema = z.object({
     restaurantId: z.number().int().positive(),
     customerName: z.string().trim().min(2).max(100),
@@ -2509,14 +2610,19 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
     customerEmail: z.string().trim().email().max(160).optional().or(z.literal('')),
     deliveryAddress: z.string().trim().min(5).max(300),
     deliveryArea: z.string().trim().min(2).max(120),
-    deliveryLat: z.number().finite(),
-    deliveryLng: z.number().finite(),
+    deliveryLat: z.number().finite().optional(),
+    deliveryLng: z.number().finite().optional(),
     deliveryInstructions: z.string().trim().max(300).optional(),
-    deliveryMode: z.enum(['platform', 'restaurant', 'third_party']),
+    deliveryMode: z.enum(['platform', 'restaurant', 'third_party']).default('restaurant'),
     deliveryServiceCode: z.string().trim().max(32).optional(),
-    paymentMethod: z.string().trim().min(2).max(32),
+    paymentMethod: z.string().trim().min(2).max(32).default('cod'),
     paymentSplitMode: z
-      .enum(['online_food_cash_delivery', 'full_online', 'legacy_cod'])
+      .enum([
+        'online_food_cash_delivery',
+        'full_online',
+        'legacy_cod',
+        'pay_after_delivery_bkash',
+      ])
       .optional(),
     couponCode: z.string().trim().max(40).optional(),
     items: z
@@ -2543,9 +2649,26 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
   if (phoneCheck.valid === false) {
     return res.status(400).json({ error: phoneCheck.reason });
   }
-  if (!isValidCoordinatePair(input.deliveryLat, input.deliveryLng)) {
-    return res.status(400).json({ error: 'Please select a valid delivery location pin on the map.' });
+
+  const activeAreas = await getFoodronServiceAreas().catch(() => []);
+  const areaCheck = validateFoodronServiceArea(input.deliveryArea, activeAreas);
+  if (areaCheck.valid === false) {
+    return res.status(400).json({ error: areaCheck.reason });
   }
+  const normalizedDeliveryArea = areaCheck.area.name;
+
+  const resolvedLat =
+    typeof input.deliveryLat === 'number' &&
+    typeof input.deliveryLng === 'number' &&
+    isValidCoordinatePair(input.deliveryLat, input.deliveryLng)
+      ? input.deliveryLat
+      : areaCheck.area.lat;
+  const resolvedLng =
+    typeof input.deliveryLat === 'number' &&
+    typeof input.deliveryLng === 'number' &&
+    isValidCoordinatePair(input.deliveryLat, input.deliveryLng)
+      ? input.deliveryLng
+      : areaCheck.area.lng;
 
   const normalizedMethod = normalizeGatewayCode(input.paymentMethod);
   const splitCompat = validateCheckoutPaymentCompatibility(normalizedMethod, input.paymentSplitMode);
@@ -2553,9 +2676,10 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
     return res.status(400).json({ error: splitCompat.reason });
   }
 
+  const effectiveCustomerUid = req.user?.uid || `guest:${phoneCheck.e164 || phoneCheck.normalized}`;
   const resolvedCustomerEmail = (
     input.customerEmail?.trim() ||
-    (req.user!.email && req.user!.email.includes('@') ? req.user!.email : '')
+    (req.user?.email && req.user.email.includes('@') ? req.user.email : '')
   )
     .trim()
     .toLowerCase();
@@ -2581,6 +2705,19 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         .limit(1);
       if (restRows.length === 0) throw new Error('Restaurant not found');
       const rest = restRows[0];
+      if (!rest.orderingEnabled) {
+        const permErr: any = new Error(DIRECTORY_ONLY_NOTICE_EN);
+        permErr.statusCode = 403;
+        throw permErr;
+      }
+      const liveStatus = computeRestaurantLiveStatus(rest);
+      if (!liveStatus.canOrder) {
+        const closedErr: any = new Error(
+          `${rest.name} is currently ${liveStatus.labelEn}. Online ordering is unavailable right now.`
+        );
+        closedErr.statusCode = 400;
+        throw closedErr;
+      }
       if (rest.status !== 'approved' || !rest.isOpen) {
         throw new Error(
           buildRestaurantUnavailableMessage(rest.name, rest.status, rest.isOpen, 'en')
@@ -2600,6 +2737,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         imageUrl?: string;
         quantity: number;
         unitPrice: number;
+        basePrice?: number;
         variation?: string;
         addons: Array<{ name: string; price: number }>;
         specialInstructions?: string;
@@ -2607,6 +2745,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
       }> = [];
 
       let subtotal = 0;
+      let affiliateBaseSubtotal = 0;
 
       for (const reqItem of input.items) {
         const found = dbMenu.find((m) => m.id === reqItem.foodItemId);
@@ -2631,8 +2770,24 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
           addons: selectedAddons,
         });
 
+        const itemBasePriceOnly =
+          normalizePricingMode(rest.pricingMode) === 'affiliate_markup'
+            ? found.basePrice ??
+              deriveBasePriceFromSitePrice({
+                sitePrice: found.price,
+                commissionType: rest.commissionType,
+                commissionRate: rest.commissionRate,
+                fixedCommission: rest.fixedCommission,
+              })
+            : found.price;
+        const unitBasePrice =
+          itemBasePriceOnly +
+          (matchedVar?.priceDelta ?? 0) +
+          selectedAddons.reduce((acc, a) => acc + a.price, 0);
+
         const lineTotal = unitPrice * reqItem.quantity;
         subtotal += lineTotal;
+        affiliateBaseSubtotal += Math.max(0, unitBasePrice * reqItem.quantity);
 
         const rawImg = (found.imageUrl || '').trim();
         const isMissingLocalUpload =
@@ -2650,6 +2805,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
           imageUrl: resolvedSnapshotImg,
           quantity: reqItem.quantity,
           unitPrice,
+          basePrice: unitBasePrice,
           variation: matchedVar?.name,
           addons: selectedAddons,
           specialInstructions: reqItem.specialInstructions,
@@ -2677,9 +2833,9 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         pickupLat: rest.lat,
         pickupLng: rest.lng,
         dropoffAddress: input.deliveryAddress,
-        dropoffArea: input.deliveryArea,
-        dropoffLat: input.deliveryLat,
-        dropoffLng: input.deliveryLng,
+        dropoffArea: normalizedDeliveryArea,
+        dropoffLat: resolvedLat,
+        dropoffLng: resolvedLng,
         customerName: input.customerName,
         customerPhone: input.customerPhone,
         baseFee: rest.deliveryFee,
@@ -2693,10 +2849,10 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
       );
       const estRoadKm =
         Math.round(
-          haversineDistanceKm(rest.lat, rest.lng, input.deliveryLat, input.deliveryLng) * 1.25 * 10
+          haversineDistanceKm(rest.lat, rest.lng, resolvedLat, resolvedLng) * 1.25 * 10
         ) / 10;
       const zoneFeeCalc = calculateZoneDistanceDeliveryFee({
-        area: input.deliveryArea,
+        area: normalizedDeliveryArea,
         distanceKm: estRoadKm,
         fallbackFee: quote.fee,
         restaurantId: rest.id,
@@ -2757,7 +2913,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         appliedCouponCode = c.code;
       }
 
-      // 5. Financial calculations (Split: Online Food + Cash Delivery, OR Normal Total Pay: Full Online / COD)
+      // 5. Financial calculations (Split: Online Food + Cash Delivery, Full Online, Post-Delivery bKash, OR COD)
       const financials = calculateSplitOrderFinancials({
         subtotal,
         discountAmount,
@@ -2766,18 +2922,68 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         commissionType: (rest.commissionType as 'percentage' | 'fixed') || 'percentage',
         commissionRate: Number(rest.commissionRate) || 15,
         fixedCommission: rest.fixedCommission || 0,
+        pricingMode: normalizePricingMode(rest.pricingMode),
+        affiliateBaseSubtotal,
         paymentMethod: normalizedMethod,
         paymentSplitMode: splitCompat.effectiveSplitMode,
         riderEarningRule: deliveryFinancialConfig.riderEarningRule,
       });
 
-      const orderNumber = `FD-BD-${crypto.randomInt(100000, 999999)}`;
+      const provisionalOrderNumber = `FD-TMP-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
       const onlineChargeAmount =
         financials.paymentSplitMode === 'online_food_cash_delivery' ||
         financials.paymentSplitMode === 'full_online'
           ? financials.onlineFoodPayable
           : financials.totalPayable;
 
+      const insertedOrders = await tx
+        .insert(orders)
+        .values({
+          orderNumber: provisionalOrderNumber,
+          customerUid: effectiveCustomerUid,
+          customerName: input.customerName.trim(),
+          customerPhone: phoneCheck.normalized,
+          customerEmail: resolvedCustomerEmail,
+          trackingToken,
+          restaurantId: rest.id,
+          restaurantName: rest.name,
+          deliveryAddress: input.deliveryAddress,
+          deliveryArea: normalizedDeliveryArea,
+          deliveryLat: resolvedLat,
+          deliveryLng: resolvedLng,
+          deliveryInstructions: input.deliveryInstructions || '',
+          deliveryMode: selectedService.mode,
+          deliveryProvider: '',
+          consignmentId: '',
+          paymentMethod: normalizedMethod,
+          paymentStatus: 'pending',
+          paymentTxId: '',
+          subtotal: financials.subtotal,
+          discountAmount: financials.discountAmount,
+          couponCode: appliedCouponCode,
+          deliveryFee: financials.deliveryFee,
+          serviceFee: financials.serviceFee,
+          taxAmount: financials.taxAmount,
+          totalAmount: financials.customerTotalCost,
+          commissionRate: rest.commissionRate,
+          platformCommission: financials.platformCommission,
+          restaurantEarnings: financials.restaurantEarnings,
+          paymentSplitMode: financials.paymentSplitMode,
+          affiliateBaseSubtotal: financials.affiliateBaseSubtotal,
+          onlineFoodPaidAmount: financials.onlineFoodPayable,
+          cashDueToRider: financials.cashDueToRider,
+          riderEarningAmount: financials.riderEarningAmount,
+          foodoraDeliveryCommission: financials.foodoraDeliveryCommission,
+          cashCollectionStatus: financials.cashDueToRider === 0 ? 'collected' : 'pending',
+          cashCollectedAmount: 0,
+          status: 'pending_confirmation',
+          estimatedMinutes: quote.etaMinutes,
+          itemsSnapshotJson: snapshotItems,
+        })
+        .returning();
+
+      const rawInsertedOrder = insertedOrders[0];
+      const orderNumber = `FD-${1000 + rawInsertedOrder.id}`;
       const paymentInit = initiatePaymentSession(
         normalizedMethod as PaymentMethod,
         orderNumber,
@@ -2791,63 +2997,47 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         pickupLat: rest.lat,
         pickupLng: rest.lng,
         dropoffAddress: input.deliveryAddress,
-        dropoffArea: input.deliveryArea,
-        dropoffLat: input.deliveryLat,
-        dropoffLng: input.deliveryLng,
+        dropoffArea: normalizedDeliveryArea,
+        dropoffLat: resolvedLat,
+        dropoffLng: resolvedLng,
         customerName: input.customerName,
         customerPhone: input.customerPhone,
         baseFee: deliveryFeeAfterCoupon,
         orderValue: financials.totalPayable,
       });
 
-      const insertedOrders = await tx
-        .insert(orders)
-        .values({
+      const updatedFinalOrders = await tx
+        .update(orders)
+        .set({
           orderNumber,
-          customerUid: req.user!.uid,
-          customerName: input.customerName.trim(),
-          customerPhone: phoneCheck.normalized,
-          customerEmail: resolvedCustomerEmail,
-          trackingToken,
-          restaurantId: rest.id,
-          restaurantName: rest.name,
-          deliveryAddress: input.deliveryAddress,
-          deliveryArea: input.deliveryArea,
-          deliveryLat: input.deliveryLat,
-          deliveryLng: input.deliveryLng,
-          deliveryInstructions: input.deliveryInstructions || '',
-          deliveryMode: selectedService.mode,
           deliveryProvider: deliveryDispatch.provider,
           consignmentId: deliveryDispatch.consignmentId,
-          paymentMethod: normalizedMethod,
-          paymentStatus: 'pending',
           paymentTxId: paymentInit.transactionId,
-          subtotal: financials.subtotal,
-          discountAmount: financials.discountAmount,
-          couponCode: appliedCouponCode,
-          deliveryFee: financials.deliveryFee,
-          serviceFee: financials.serviceFee,
-          taxAmount: financials.taxAmount,
-          totalAmount: financials.customerTotalCost,
-          commissionRate: rest.commissionRate,
-          platformCommission: financials.platformCommission,
-          restaurantEarnings: financials.restaurantEarnings,
-          paymentSplitMode: financials.paymentSplitMode,
-          onlineFoodPaidAmount: financials.onlineFoodPayable,
-          cashDueToRider: financials.cashDueToRider,
-          riderEarningAmount: financials.riderEarningAmount,
-          foodoraDeliveryCommission: financials.foodoraDeliveryCommission,
-          cashCollectionStatus: financials.cashDueToRider === 0 ? 'collected' : 'pending',
-          cashCollectedAmount: 0,
-          status: 'confirmed',
-          estimatedMinutes: quote.etaMinutes,
-          itemsSnapshotJson: snapshotItems,
         })
+        .where(eq(orders.id, rawInsertedOrder.id))
         .returning();
 
-      const newOrder = insertedOrders[0];
+      const newOrder = updatedFinalOrders[0] || { ...rawInsertedOrder, orderNumber };
 
-      // Record separate idempotent transaction entries for Online Food Payment / Full Total Pay & Delivery Cash Charge
+      if (snapshotItems.length > 0) {
+        await tx.insert(orderItems).values(
+          snapshotItems.map((item) => ({
+            orderId: newOrder.id,
+            foodItemId: item.foodItemId,
+            name: item.name,
+            nameBn: item.nameBn || item.name,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            basePrice: item.basePrice ?? item.unitPrice,
+            variation: item.variation || '',
+            addonsJson: item.addons || [],
+            specialInstructions: item.specialInstructions || '',
+            lineTotal: item.lineTotal,
+          }))
+        );
+      }
+
+      // Record separate idempotent transaction entries for Online Food Payment / Full Total Pay / Post-Delivery bKash / Delivery Cash Charge
       if (financials.paymentSplitMode === 'online_food_cash_delivery') {
         await tx
           .insert(paymentTransactions)
@@ -2899,6 +3089,23 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
             note: `Full total online payment (Food + Delivery) via ${normalizedMethod.toUpperCase()}`,
           })
           .onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
+      } else if (financials.paymentSplitMode === 'pay_after_delivery_bkash') {
+        await tx
+          .insert(paymentTransactions)
+          .values({
+            orderId: newOrder.id,
+            orderNumber: newOrder.orderNumber,
+            txKind: 'food_payment',
+            idempotencyKey: `food_pay:${newOrder.orderNumber}`,
+            payerRole: 'customer',
+            recipientRole: 'platform_restaurant',
+            paymentMethod: 'bkash',
+            amount: financials.totalPayable,
+            status: 'pending',
+            gatewayTxId: paymentInit.transactionId,
+            note: `Post-delivery bKash payment due on site after ${rest.name} completes self-delivery (Restaurant Base ৳${financials.restaurantEarnings} + Affiliate Commission ৳${financials.platformCommission})`,
+          })
+          .onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
       } else {
         await tx
           .insert(paymentTransactions)
@@ -2919,14 +3126,16 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
 
       await tx.insert(orderStatusHistory).values({
         orderId: newOrder.id,
-        status: 'confirmed',
+        status: 'pending_confirmation',
         note:
           financials.paymentSplitMode === 'online_food_cash_delivery'
-            ? `Order placed via ${input.paymentMethod.toUpperCase()} (Food Online ৳${financials.onlineFoodPayable} · Delivery Cash to Rider ৳${financials.cashDueToRider})`
+            ? `Order submitted (Pending Restaurant Confirmation) · ${input.paymentMethod.toUpperCase()} (Food Online ৳${financials.onlineFoodPayable} · Delivery Cash ৳${financials.cashDueToRider})`
             : financials.paymentSplitMode === 'full_online'
-            ? `Order placed via ${input.paymentMethod.toUpperCase()} (Full Total Online ৳${financials.totalPayable} · ৳0 Cash to Rider)`
-            : `Order placed via ${input.paymentMethod.toUpperCase()} (${deliveryDispatch.provider})`,
-        actorUid: req.user!.uid,
+            ? `Order submitted (Pending Restaurant Confirmation) · ${input.paymentMethod.toUpperCase()} (Full Total ৳${financials.totalPayable})`
+            : financials.paymentSplitMode === 'pay_after_delivery_bkash'
+            ? `Order submitted (Pending Restaurant Confirmation) · Pay ৳${financials.totalPayable} via bKash after delivery`
+            : `Order submitted (Pending Restaurant Confirmation) · ${input.paymentMethod.toUpperCase()} (${deliveryDispatch.provider})`,
+        actorUid: effectiveCustomerUid,
       });
 
       await tx.insert(notifications).values([
@@ -2936,10 +3145,12 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
           title: `New Order ${newOrder.orderNumber}`,
           message:
             financials.paymentSplitMode === 'online_food_cash_delivery'
-              ? `Food ৳${financials.onlineFoodPayable} (${normalizedMethod.toUpperCase()} pending verify) · Delivery Cash ৳${financials.cashDueToRider} · ${input.deliveryArea}`
+              ? `Food ৳${financials.onlineFoodPayable} (${normalizedMethod.toUpperCase()} pending verify) · Delivery Cash ৳${financials.cashDueToRider} · ${normalizedDeliveryArea}`
               : financials.paymentSplitMode === 'full_online'
-              ? `Full Total ৳${financials.totalPayable} (${normalizedMethod.toUpperCase()} pending verify) · ${input.deliveryArea}`
-              : `৳${newOrder.totalAmount} COD order from ${input.customerName} (${input.deliveryArea})`,
+              ? `Full Total ৳${financials.totalPayable} (${normalizedMethod.toUpperCase()} pending verify) · ${normalizedDeliveryArea}`
+              : financials.paymentSplitMode === 'pay_after_delivery_bkash'
+              ? `Self-delivery order ৳${financials.totalPayable} (bKash after delivery · Restaurant Base ৳${financials.restaurantEarnings}) · ${normalizedDeliveryArea}`
+              : `৳${newOrder.totalAmount} order from ${input.customerName} (${normalizedDeliveryArea})`,
           type: 'order',
           relatedOrderId: newOrder.id,
         },
@@ -2949,23 +3160,27 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
           title: `New Order ${newOrder.orderNumber} · ${rest.name}`,
           message:
             financials.paymentSplitMode === 'online_food_cash_delivery'
-              ? `Food ৳${financials.onlineFoodPayable} + Cash Delivery ৳${financials.cashDueToRider} (${input.deliveryArea})`
+              ? `Food ৳${financials.onlineFoodPayable} + Cash Delivery ৳${financials.cashDueToRider} (${normalizedDeliveryArea})`
               : financials.paymentSplitMode === 'full_online'
-              ? `Full Total Online ৳${financials.totalPayable} (${input.deliveryArea})`
-              : `Total COD ৳${financials.totalPayable} (${input.deliveryArea})`,
+              ? `Full Total Online ৳${financials.totalPayable} (${normalizedDeliveryArea})`
+              : financials.paymentSplitMode === 'pay_after_delivery_bkash'
+              ? `Partner Self-Delivery · bKash After Delivery ৳${financials.totalPayable} (Comm ৳${financials.platformCommission})`
+              : `Total ৳${financials.totalPayable} (${normalizedDeliveryArea})`,
           type: 'order',
           relatedOrderId: newOrder.id,
         },
         {
-          recipientUid: req.user!.uid,
+          recipientUid: effectiveCustomerUid,
           roleTarget: 'customer',
-          title: `Order ${newOrder.orderNumber} Confirmed`,
+          title: `Order ${newOrder.orderNumber} Pending Confirmation`,
           message:
             financials.paymentSplitMode === 'online_food_cash_delivery'
               ? `Pay food ৳${financials.onlineFoodPayable} online; pay ৳${financials.cashDueToRider} delivery cash to rider.`
               : financials.paymentSplitMode === 'full_online'
               ? `Pay full total ৳${financials.totalPayable} online (৳0 cash due to rider).`
-              : `Pay ৳${financials.totalPayable} in cash to rider upon delivery.`,
+              : financials.paymentSplitMode === 'pay_after_delivery_bkash'
+              ? `${rest.name} will confirm & deliver · Pay ৳${financials.totalPayable} via bKash once delivered.`
+              : `Order sent to ${rest.name} for confirmation. Total payable ৳${financials.totalPayable}.`,
           type: 'order',
           relatedOrderId: newOrder.id,
         },
@@ -2977,6 +3192,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         deliveryDispatch,
         restaurantOwnerUid: rest.ownerUid,
         restaurantEmail: rest.email,
+        pricingMode: rest.pricingMode,
       };
     });
 
@@ -2988,7 +3204,7 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
           .limit(1)
       : [];
 
-    const [emailLog, emailTransport] = await Promise.all([
+    const [emailLog, emailTransport, merchantEmailLogs] = await Promise.all([
       resolvedCustomerEmail
         ? sendAndLogOrderTrackingEmail({
             origin: getRequestOrigin(req),
@@ -3010,8 +3226,8 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
             paymentMethod: created.order.paymentMethod,
             paymentStatus: created.order.paymentStatus,
             status: created.order.status,
-            statusEvent: 'confirmed',
-            statusNote: `Order placed via ${input.paymentMethod.toUpperCase()}`,
+            statusEvent: 'pending_confirmation',
+            statusNote: `Order placed (Pending Restaurant Confirmation) via ${input.paymentMethod.toUpperCase()}`,
             etaMinutes: created.order.estimatedMinutes,
             createdAt: created.order.createdAt,
             paymentSplitMode: created.order.paymentSplitMode,
@@ -3032,13 +3248,23 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
         ownerEmail: ownerEmailRows[0]?.email || null,
         customerName: created.order.customerName,
         customerPhone: created.order.customerPhone,
+        customerEmail: resolvedCustomerEmail || null,
         deliveryArea: created.order.deliveryArea,
         deliveryAddress: created.order.deliveryAddress,
+        specialInstructions: created.order.deliveryInstructions || '',
+        deliveryMode: created.order.deliveryMode,
+        pricingMode: created.pricingMode || 'commission_deduct',
+        paymentSplitMode: created.order.paymentSplitMode,
+        subtotal: created.order.subtotal,
+        affiliateBaseSubtotal: created.order.affiliateBaseSubtotal,
+        platformCommission: created.order.platformCommission,
+        restaurantEarnings: created.order.restaurantEarnings,
+        deliveryFee: created.order.deliveryFee,
         totalAmount: created.order.totalAmount,
         paymentMethod: created.order.paymentMethod,
         paymentStatus: created.order.paymentStatus,
         status: created.order.status,
-        statusNote: `Order placed via ${input.paymentMethod.toUpperCase()}`,
+        statusNote: `New FOODRON order submitted via ${input.paymentMethod.toUpperCase()}`,
         items: created.order.itemsSnapshotJson,
       }).catch(() => []),
     ]);
@@ -3075,18 +3301,557 @@ app.post('/api/orders', requireAuth, async (req: AuthRequest, res) => {
     broadcastNotificationEvent({
       recipientUid: created.order.customerUid,
       roleTarget: 'customer',
-      title: `Order ${created.order.orderNumber} Confirmed`,
-      message: `Your order from ${created.order.restaurantName} has been received.`,
+      title: `Order ${created.order.orderNumber} Received`,
+      message: `Your order has been sent to ${created.order.restaurantName} for confirmation.`,
       type: 'order',
       relatedOrderId: created.order.id,
     });
 
-    res.status(201).json({ ...created, emailLog, emailTransport });
+    res.status(201).json({ ...created, emailLog, merchantEmailLogs, emailTransport });
   } catch (error: any) {
     console.error('Order creation failed:', error);
-    res.status(400).json({ error: error.message || 'Could not place order' });
+    const statusCode = Number(error?.statusCode) >= 400 && Number(error?.statusCode) < 500 ? Number(error.statusCode) : 400;
+    res.status(statusCode).json({ error: error.message || 'Could not place order' });
   }
 });
+
+// Post-Delivery bKash Payment (Customer pays on-site via bKash after restaurant self-delivery finishes)
+app.post('/api/orders/:id/complete-bkash-delivery-payment', optionalAuth, async (req: AuthRequest, res) => {
+  const orderId = parsePositiveIntId(req.params.id);
+  if (!orderId) {
+    return res.status(400).json({ error: 'Invalid order ID' });
+  }
+
+  const schema = z.object({
+    transactionId: z.string().trim().min(3).max(120).optional(),
+    trackingToken: z.string().trim().min(6).max(160).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid bKash payment payload' });
+  }
+
+  try {
+    const orderRows = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (orderRows.length === 0) return res.status(404).json({ error: 'Order not found' });
+    const order = orderRows[0];
+
+    const isAdmin = req.user?.role === 'super_admin' || req.user?.role === 'admin';
+    const isOrderOwner = Boolean(
+      req.user &&
+        (req.user.uid === order.customerUid ||
+          (req.user.email && doesEmailMatchOrder(order.customerEmail, req.user.email)))
+    );
+    const providedTrackingToken =
+      parsed.data.trackingToken ||
+      (typeof req.query.token === 'string' ? req.query.token.trim() : '');
+    const hasValidTrackingToken = Boolean(
+      providedTrackingToken &&
+        order.trackingToken &&
+        constantTimeEqualStrings(providedTrackingToken, order.trackingToken)
+    );
+
+    if (!isAdmin && !isOrderOwner && !hasValidTrackingToken) {
+      if (!req.user && !providedTrackingToken) {
+        return res.status(401).json({ error: 'Authentication or valid tracking token required.' });
+      }
+      return res.status(403).json({
+        error: 'Forbidden: Only the order owner, valid tracking link, or Admin can complete this payment.',
+      });
+    }
+
+    const evalCheck = evaluatePostDeliveryBkashPayment({
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      paymentSplitMode: order.paymentSplitMode,
+      totalAmount: order.totalAmount,
+    });
+    if (!evalCheck.eligible) {
+      return res.status(order.paymentStatus === 'paid' ? 409 : 400).json({ error: evalCheck.reason });
+    }
+
+    const gatewayRows = await ensureDefaultPaymentGateways();
+    const bkashGateway = gatewayRows.find((g) => normalizeGatewayCode(g.code) === 'bkash');
+    if (!bkashGateway || !bkashGateway.isActive) {
+      return res.status(400).json({ error: 'bKash gateway is currently disabled.' });
+    }
+
+    const providedTx = parsed.data.transactionId?.trim();
+    const candidateTxId =
+      providedTx ||
+      initiatePaymentSession('bkash', order.orderNumber, evalCheck.payableAmount, bkashGateway)
+        .transactionId;
+    const verification = verifyPaymentServerSide(
+      'bkash',
+      candidateTxId,
+      evalCheck.payableAmount,
+      bkashGateway
+    );
+    if (!verification.verified) {
+      return res.status(400).json({ error: verification.message || 'bKash verification failed.' });
+    }
+
+    const updated = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(orders)
+        .set({
+          paymentMethod: 'bkash',
+          paymentStatus: 'paid',
+          paymentTxId: verification.transactionId,
+          onlineFoodPaidAmount: evalCheck.payableAmount,
+          cashDueToRider: 0,
+          cashCollectionStatus: 'collected',
+          updatedAt: new Date(),
+        })
+        .where(and(eq(orders.id, order.id), ne(orders.paymentStatus, 'paid')))
+        .returning();
+      if (rows.length === 0) return null;
+
+      const foodPayKey = `food_pay:${order.orderNumber}`;
+      const existingTx = await tx
+        .select()
+        .from(paymentTransactions)
+        .where(eq(paymentTransactions.idempotencyKey, foodPayKey))
+        .limit(1);
+      if (existingTx.length > 0) {
+        await tx
+          .update(paymentTransactions)
+          .set({
+            paymentMethod: 'bkash',
+            amount: evalCheck.payableAmount,
+            status: 'succeeded',
+            gatewayTxId: verification.transactionId,
+            note: `Post-delivery bKash payment completed (${verification.transactionId})`,
+            updatedAt: new Date(),
+          })
+          .where(eq(paymentTransactions.idempotencyKey, foodPayKey));
+      } else {
+        await tx
+          .insert(paymentTransactions)
+          .values({
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            txKind: 'food_payment',
+            idempotencyKey: foodPayKey,
+            payerRole: 'customer',
+            recipientRole: 'platform_restaurant',
+            paymentMethod: 'bkash',
+            amount: evalCheck.payableAmount,
+            status: 'succeeded',
+            gatewayTxId: verification.transactionId,
+            note: `Post-delivery bKash payment completed (${verification.transactionId})`,
+          })
+          .onConflictDoNothing({ target: paymentTransactions.idempotencyKey });
+      }
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        status: order.status,
+        note: `Customer paid ৳${evalCheck.payableAmount} via bKash after delivery (${verification.transactionId})`,
+        actorUid: req.user?.uid || `customer_token:${order.id}`,
+      });
+
+      return rows[0];
+    });
+
+    if (!updated) {
+      return res.status(409).json({ error: 'Order payment was already completed.' });
+    }
+
+    const restRowsForBroadcast = await db
+      .select({ ownerUid: restaurants.ownerUid })
+      .from(restaurants)
+      .where(eq(restaurants.id, updated.restaurantId))
+      .limit(1);
+
+    const customerEmail = await resolveCustomerEmailForOrder(updated.customerEmail, updated.customerUid);
+    if (customerEmail) {
+      await sendAndLogOrderTrackingEmail({
+        origin: getRequestOrigin(req),
+        orderId: updated.id,
+        orderNumber: updated.orderNumber,
+        trackingToken: updated.trackingToken,
+        customerName: updated.customerName,
+        customerEmail,
+        restaurantName: updated.restaurantName,
+        deliveryArea: updated.deliveryArea,
+        deliveryAddress: updated.deliveryAddress,
+        subtotal: updated.subtotal,
+        discountAmount: updated.discountAmount,
+        couponCode: updated.couponCode,
+        deliveryFee: updated.deliveryFee,
+        serviceFee: updated.serviceFee,
+        taxAmount: updated.taxAmount,
+        totalAmount: updated.totalAmount,
+        paymentMethod: updated.paymentMethod,
+        paymentStatus: updated.paymentStatus,
+        paymentSplitMode: updated.paymentSplitMode,
+        onlineFoodPaidAmount: updated.onlineFoodPaidAmount,
+        cashDueToRider: updated.cashDueToRider,
+        status: updated.status,
+        statusEvent: 'bkash_payment_completed',
+        statusNote: `Post-delivery bKash payment confirmed (${verification.transactionId})`,
+        riderName: updated.riderName,
+        etaMinutes: updated.estimatedMinutes,
+        createdAt: updated.createdAt,
+        items: updated.itemsSnapshotJson,
+      }).catch(() => null);
+    }
+
+    await db.insert(notifications).values([
+      {
+        recipientUid: updated.customerUid,
+        roleTarget: 'customer',
+        title: `bKash Paid · ${updated.orderNumber}`,
+        message: `৳${evalCheck.payableAmount} bKash payment confirmed (${verification.transactionId}).`,
+        type: 'payment',
+        relatedOrderId: updated.id,
+      },
+      {
+        recipientUid: 'role-super_admin',
+        roleTarget: 'super_admin',
+        title: `Post-Delivery bKash Paid · ${updated.orderNumber}`,
+        message: `৳${evalCheck.payableAmount} paid via bKash (Commission earned: ৳${updated.platformCommission}).`,
+        type: 'payment',
+        relatedOrderId: updated.id,
+      },
+    ]);
+
+    broadcastOrderEvent('order:updated', {
+      orderId: updated.id,
+      orderNumber: updated.orderNumber,
+      restaurantId: updated.restaurantId,
+      restaurantName: updated.restaurantName,
+      restaurantOwnerUid: restRowsForBroadcast[0]?.ownerUid || null,
+      customerUid: updated.customerUid,
+      riderUid: updated.riderUid,
+      riderName: updated.riderName,
+      status: updated.status,
+      deliveryMode: updated.deliveryMode,
+      deliveryArea: updated.deliveryArea,
+      totalAmount: updated.totalAmount,
+    });
+
+    res.json({
+      verified: true,
+      order: updated,
+      transactionId: verification.transactionId,
+      message: `bKash payment of ৳${evalCheck.payableAmount} completed successfully!`,
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Could not complete post-delivery bKash payment.' });
+  }
+});
+
+// Safe Gmail One-Click Action Confirmation Page (GET never mutates DB!)
+app.get('/api/affiliate/order-action', async (req, res) => {
+  const token = typeof req.query.token === 'string' ? req.query.token : '';
+  const verified = verifyAffiliateOrderActionToken(token);
+  if (!verified) {
+    return res.status(400).send(`<!doctype html><html><body style="font-family:system-ui,sans-serif;background:#f8fafc;padding:32px;color:#0f172a;"><div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;"><h2 style="margin:0 0 8px;color:#b91c1c;">Invalid or Expired Order Link</h2><p style="margin:0;color:#475569;font-size:14px;">This restaurant email action link has expired or could not be verified. Please log in to your Vendor Portal or ask Platform Admin for a fresh link.</p></div></body></html>`);
+  }
+
+  try {
+    const orderRows = await db.select().from(orders).where(eq(orders.id, verified.orderId)).limit(1);
+    if (orderRows.length === 0) {
+      return res.status(404).send(`<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:32px;"><h2>Order not found</h2></body></html>`);
+    }
+    const order = orderRows[0];
+    const actionLabels: Record<AffiliateOrderActionKind, { title: string; btn: string; nextStatus: string; color: string }> = {
+      accept: {
+        title: 'Accept Order & Prepare Restaurant Self-Delivery',
+        btn: 'Confirm & Accept Order',
+        nextStatus: 'accepted',
+        color: '#047857',
+      },
+      reject: {
+        title: 'Reject Customer Order',
+        btn: 'Confirm & Reject Order',
+        nextStatus: 'rejected',
+        color: '#b91c1c',
+      },
+      on_the_way: {
+        title: 'Dispatch Order via Restaurant Rider',
+        btn: 'Confirm Out for Self-Delivery',
+        nextStatus: 'on_the_way',
+        color: '#0f172a',
+      },
+      delivered: {
+        title: 'Complete Delivery & Mark Delivered',
+        btn: 'Confirm Delivered',
+        nextStatus: 'delivered',
+        color: '#047857',
+      },
+    };
+    const meta = actionLabels[verified.action];
+    const itemsHtml = (order.itemsSnapshotJson || [])
+      .map(
+        (item) =>
+          `<li style="margin:6px 0;"><strong>${escapeHtmlText(item.name)}</strong> × ${item.quantity} — ৳${item.lineTotal}</li>`
+      )
+      .join('');
+
+    res.send(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtmlText(order.orderNumber)} · FOODRON Order Action</title></head>
+<body style="margin:0;background:#f8fafc;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
+  <div style="max-width:580px;margin:24px auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(15,23,42,0.06);">
+    <div style="background:${meta.color};padding:22px 24px;color:#ffffff;">
+      <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;opacity:.9;">FOODRON Restaurant Action</div>
+      <h1 style="margin:6px 0 0;font-size:20px;font-weight:800;">${escapeHtmlText(meta.title)}</h1>
+    </div>
+    <div style="padding:24px;">
+      <p style="margin:0 0 12px;font-size:14px;color:#334155;">Restaurant: <strong>${escapeHtmlText(order.restaurantName)}</strong> · Order: <strong>#${escapeHtmlText(order.orderNumber)}</strong> · Current Status: <strong>${escapeHtmlText(order.status.toUpperCase())}</strong></p>
+      <p style="margin:0 0 14px;font-size:14px;color:#334155;">Customer: <strong>${escapeHtmlText(order.customerName)}</strong> (${escapeHtmlText(order.customerPhone)})${order.customerEmail ? ` · ${escapeHtmlText(order.customerEmail)}` : ''}<br />Address: ${escapeHtmlText(order.deliveryAddress)}, ${escapeHtmlText(order.deliveryArea)}${order.deliveryInstructions ? `<br /><strong>Instructions:</strong> ${escapeHtmlText(order.deliveryInstructions)}` : ''}</p>
+      <ul style="padding-left:18px;margin:0 0 16px;font-size:13px;color:#1e293b;">${itemsHtml}</ul>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:13px;">
+        <div><strong>Order Total:</strong> ৳${order.totalAmount}</div>
+        <div><strong>Restaurant Net Payout Base:</strong> ৳${order.restaurantEarnings}</div>
+      </div>
+      <form method="POST" action="/api/affiliate/order-action" style="margin:0;">
+        <input type="hidden" name="token" value="${escapeHtmlText(token)}" />
+        ${verified.action === 'reject' ? `<label style="display:block;font-size:12px;font-weight:700;margin-bottom:6px;color:#334155;">Reason for rejection (optional)</label><input type="text" name="reason" placeholder="e.g. Item unavailable or kitchen closed" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;margin-bottom:14px;font-size:13px;" />` : ''}
+        <button type="submit" style="width:100%;padding:14px 18px;border:none;border-radius:12px;background:${meta.color};color:#ffffff;font-size:15px;font-weight:700;cursor:pointer;">${escapeHtmlText(meta.btn)}</button>
+      </form>
+    </div>
+  </div>
+</body>
+</html>`);
+  } catch (error: any) {
+    res.status(500).send(`<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:32px;"><h2>Error loading order</h2><p>${escapeHtmlText(error?.message || 'Unexpected error')}</p></body></html>`);
+  }
+});
+
+// Mutating POST Handler for Restaurant Gmail Order Action Links
+app.post(
+  '/api/affiliate/order-action',
+  express.urlencoded({ extended: false }),
+  async (req, res) => {
+    const token = String(req.body?.token || req.query?.token || '').trim();
+    const verified = verifyAffiliateOrderActionToken(token);
+    const wantsJson =
+      req.headers.accept?.includes('application/json') ||
+      req.headers['content-type']?.includes('application/json');
+
+    if (!verified) {
+      if (wantsJson) return res.status(400).json({ error: 'Invalid or expired email action token.' });
+      return res.status(400).send(`<!doctype html><html><body style="font-family:system-ui,sans-serif;padding:32px;"><h2>Invalid or expired action link.</h2></body></html>`);
+    }
+
+    const actionToStatus: Record<AffiliateOrderActionKind, OrderStatus> = {
+      accept: 'accepted',
+      reject: 'rejected',
+      on_the_way: 'on_the_way',
+      delivered: 'delivered',
+    };
+    const nextStatus = actionToStatus[verified.action];
+
+    try {
+      const orderRows = await db.select().from(orders).where(eq(orders.id, verified.orderId)).limit(1);
+      if (orderRows.length === 0) {
+        if (wantsJson) return res.status(404).json({ error: 'Order not found' });
+        return res.status(404).send('Order not found');
+      }
+      const order = orderRows[0];
+      if (order.status === 'cancelled' || (order.status === 'rejected' && nextStatus !== 'rejected')) {
+        if (wantsJson) return res.status(409).json({ error: `Order is already ${order.status}.` });
+        return res.status(409).send(`Order is already ${order.status}.`);
+      }
+
+      const restRows = await db
+        .select()
+        .from(restaurants)
+        .where(eq(restaurants.id, order.restaurantId))
+        .limit(1);
+      const rest = restRows[0];
+      const reasonInput = sanitizeNoteText(req.body?.reason, 240);
+
+      const noteMap: Record<AffiliateOrderActionKind, string> = {
+        accept: `${order.restaurantName} accepted order via FOODRON email confirmation link`,
+        reject: reasonInput
+          ? `${order.restaurantName} rejected order: ${reasonInput}`
+          : `${order.restaurantName} rejected order via FOODRON email link`,
+        on_the_way: `${order.restaurantName}'s delivery rider is out for delivery`,
+        delivered: `${order.restaurantName} completed delivery.`,
+      };
+
+      let updatedOrder = order;
+      if (order.status !== nextStatus) {
+        const updated = await db.transaction(async (tx) => {
+          const rows = await tx
+            .update(orders)
+            .set({
+              status: nextStatus,
+              cancelReason:
+                nextStatus === 'rejected'
+                  ? reasonInput || 'Rejected by restaurant'
+                  : order.cancelReason,
+              paymentStatus:
+                nextStatus === 'rejected'
+                  ? order.paymentStatus === 'paid'
+                    ? 'refunded'
+                    : 'failed'
+                  : order.paymentStatus,
+              updatedAt: new Date(),
+            })
+            .where(and(eq(orders.id, order.id), eq(orders.status, order.status)))
+            .returning();
+          if (rows.length === 0) return null;
+
+          await tx.insert(orderStatusHistory).values({
+            orderId: order.id,
+            status: nextStatus,
+            note: noteMap[verified.action],
+            actorUid: rest?.ownerUid || `partner_email:${order.restaurantId}`,
+          });
+
+          if (nextStatus === 'rejected') {
+            await reverseOrderSplitFinancialsTx(
+              tx,
+              order,
+              reasonInput || 'Rejected by restaurant'
+            );
+          }
+
+          return rows[0];
+        });
+        if (!updated) {
+          if (wantsJson) return res.status(409).json({ error: 'Order status changed concurrently.' });
+          return res.status(409).send('Order status changed concurrently. Refresh and retry.');
+        }
+        updatedOrder = updated;
+
+        if (nextStatus === 'delivered') {
+          await settleOrderCommissionIdempotent(order.id);
+        }
+
+        await db.insert(notifications).values([
+          {
+            recipientUid: updatedOrder.customerUid,
+            roleTarget: 'customer',
+            title:
+              nextStatus === 'accepted'
+                ? `Order ${updatedOrder.orderNumber} Accepted!`
+                : nextStatus === 'rejected'
+                ? `Order ${updatedOrder.orderNumber} Rejected`
+                : nextStatus === 'delivered'
+                ? `Order ${updatedOrder.orderNumber} Delivered!`
+                : `${updatedOrder.restaurantName} · ${nextStatus.replace(/_/g, ' ')}`,
+            message: noteMap[verified.action],
+            type: 'order',
+            relatedOrderId: updatedOrder.id,
+          },
+          {
+            recipientUid: 'role-super_admin',
+            roleTarget: 'super_admin',
+            title: `Restaurant Action · ${updatedOrder.orderNumber}`,
+            message: `${updatedOrder.restaurantName} set status to ${nextStatus.replace(/_/g, ' ')} via email.`,
+            type: 'order',
+            relatedOrderId: updatedOrder.id,
+          },
+        ]);
+
+        const customerRecipient = await resolveCustomerEmailForOrder(
+          updatedOrder.customerEmail,
+          updatedOrder.customerUid
+        );
+        if (customerRecipient) {
+          await sendAndLogOrderTrackingEmail({
+            origin: getRequestOrigin(req),
+            orderId: updatedOrder.id,
+            orderNumber: updatedOrder.orderNumber,
+            trackingToken: updatedOrder.trackingToken,
+            customerName: updatedOrder.customerName,
+            customerEmail: customerRecipient,
+            restaurantName: updatedOrder.restaurantName,
+            deliveryArea: updatedOrder.deliveryArea,
+            deliveryAddress: updatedOrder.deliveryAddress,
+            subtotal: updatedOrder.subtotal,
+            discountAmount: updatedOrder.discountAmount,
+            couponCode: updatedOrder.couponCode,
+            deliveryFee: updatedOrder.deliveryFee,
+            serviceFee: updatedOrder.serviceFee,
+            taxAmount: updatedOrder.taxAmount,
+            totalAmount: updatedOrder.totalAmount,
+            paymentMethod: updatedOrder.paymentMethod,
+            paymentStatus: updatedOrder.paymentStatus,
+            paymentSplitMode: updatedOrder.paymentSplitMode,
+            onlineFoodPaidAmount: updatedOrder.onlineFoodPaidAmount,
+            cashDueToRider: updatedOrder.cashDueToRider,
+            status: updatedOrder.status,
+            statusEvent: nextStatus,
+            statusNote: noteMap[verified.action],
+            riderName: updatedOrder.riderName,
+            etaMinutes: updatedOrder.estimatedMinutes,
+            createdAt: updatedOrder.createdAt,
+            items: updatedOrder.itemsSnapshotJson,
+          }).catch(() => null);
+        }
+
+        broadcastOrderEvent('order:updated', {
+          orderId: updatedOrder.id,
+          orderNumber: updatedOrder.orderNumber,
+          restaurantId: updatedOrder.restaurantId,
+          restaurantName: updatedOrder.restaurantName,
+          restaurantOwnerUid: rest?.ownerUid || null,
+          customerUid: updatedOrder.customerUid,
+          riderUid: updatedOrder.riderUid,
+          riderName: updatedOrder.riderName,
+          status: updatedOrder.status,
+          deliveryMode: updatedOrder.deliveryMode,
+          deliveryArea: updatedOrder.deliveryArea,
+          totalAmount: updatedOrder.totalAmount,
+        });
+      }
+
+      if (wantsJson) {
+        return res.json({ ok: true, order: updatedOrder, message: noteMap[verified.action] });
+      }
+
+      const origin = getRequestOrigin(req);
+      const trackingUrl = `${origin}/?order=${updatedOrder.id}${
+        updatedOrder.trackingToken
+          ? `&token=${encodeURIComponent(updatedOrder.trackingToken)}`
+          : ''
+      }`;
+      const nextActionButtons: string[] = [];
+      if (updatedOrder.status === 'accepted') {
+        const dispatchUrl = `${origin}/api/affiliate/order-action?token=${encodeURIComponent(
+          createAffiliateOrderActionToken(updatedOrder.id, 'on_the_way')
+        )}`;
+        nextActionButtons.push(
+          `<a href="${escapeHtmlText(dispatchUrl)}" style="display:inline-block;padding:12px 18px;border-radius:10px;background:#2563eb;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;margin-right:8px;margin-bottom:8px;">Out for Self-Delivery</a>`
+        );
+      }
+      if (updatedOrder.status === 'accepted' || updatedOrder.status === 'on_the_way') {
+        const deliverUrl = `${origin}/api/affiliate/order-action?token=${encodeURIComponent(
+          createAffiliateOrderActionToken(updatedOrder.id, 'delivered')
+        )}`;
+        nextActionButtons.push(
+          `<a href="${escapeHtmlText(deliverUrl)}" style="display:inline-block;padding:12px 18px;border-radius:10px;background:#047857;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;margin-right:8px;margin-bottom:8px;">Mark Delivered (Trigger bKash)</a>`
+        );
+      }
+      return res.send(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>Updated ${escapeHtmlText(updatedOrder.orderNumber)}</title></head>
+<body style="margin:0;background:#f8fafc;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
+  <div style="max-width:540px;margin:24px auto;background:#ffffff;border:1px solid #d1fae5;border-radius:16px;padding:28px;box-shadow:0 8px 24px rgba(15,23,42,0.06);">
+    <div style="font-size:12px;font-weight:800;color:#047857;text-transform:uppercase;letter-spacing:.08em;">Updated Successfully</div>
+    <h1 style="margin:8px 0 10px;font-size:22px;color:#0f172a;">Order ${escapeHtmlText(updatedOrder.orderNumber)} is now ${escapeHtmlText(updatedOrder.status.replace(/_/g, ' ').toUpperCase())}</h1>
+    <p style="margin:0 0 18px;font-size:14px;color:#475569;line-height:1.6;">${escapeHtmlText(noteMap[verified.action])}</p>
+    <div>
+      ${nextActionButtons.join('')}
+      <a href="${escapeHtmlText(trackingUrl)}" style="display:inline-block;padding:12px 18px;border-radius:10px;background:#e21b70;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;margin-bottom:8px;">View Live Order Status</a>
+    </div>
+  </div>
+</body>
+</html>`);
+    } catch (error: any) {
+      if (wantsJson) return res.status(500).json({ error: error.message });
+      return res.status(500).send(`Error updating order: ${escapeHtmlText(error?.message || 'Unknown error')}`);
+    }
+  }
+);
 
 // Server-side Payment Verification (idempotent + ownership-checked)
 app.post('/api/payments/verify', requireAuth, async (req: AuthRequest, res) => {
@@ -3616,6 +4381,7 @@ app.post('/api/restaurants/register', requireAuth, async (req: AuthRequest, res)
     deliveryFee: z.number().int().min(0).max(300).default(49),
     minOrder: z.number().int().min(50).max(5000).default(150),
     deliveryMode: z.enum(['platform', 'restaurant', 'third_party']).default('platform'),
+    storeType: z.enum(['restaurant', 'shop']).optional().default('restaurant'),
   });
 
   const parsed = schema.safeParse(req.body);
@@ -3671,6 +4437,7 @@ app.post('/api/restaurants/register', requireAuth, async (req: AuthRequest, res)
         name: parsed.data.name,
         nameBn: parsed.data.nameBn,
         slug,
+        storeType: parsed.data.storeType,
         description: parsed.data.description,
         cuisine: parsed.data.cuisine,
         area: parsed.data.area,
@@ -3680,7 +4447,9 @@ app.post('/api/restaurants/register', requireAuth, async (req: AuthRequest, res)
         phone: phoneCheck.normalized,
         email: parsed.data.email,
         logoUrl: parsed.data.logoUrl?.trim() || '',
-        coverUrl: parsed.data.coverUrl?.trim() || IMG_BANGLA,
+        coverUrl:
+          parsed.data.coverUrl?.trim() ||
+          (parsed.data.storeType === 'shop' ? IMG_SHOP_BANNER : IMG_BANGLA),
         tradeLicense: tradeCheck.normalized,
         nidNumber: nidCheck.normalized,
         payoutMethod: parsed.data.payoutMethod,
@@ -3700,10 +4469,17 @@ app.post('/api/restaurants/register', requireAuth, async (req: AuthRequest, res)
         .where(eq(users.uid, req.user!.uid));
     }
 
+    const isShopReg = parsed.data.storeType === 'shop';
     await db.insert(notifications).values({
       recipientUid: 'demo-admin-uid',
       roleTarget: 'super_admin',
-      title: isOwnerAdmin ? 'Owner Store Launched' : 'New Restaurant Application',
+      title: isOwnerAdmin
+        ? isShopReg
+          ? 'Owner Shop Launched'
+          : 'Owner Store Launched'
+        : isShopReg
+        ? 'New Shop Application'
+        : 'New Restaurant Application',
       message: isOwnerAdmin
         ? `${parsed.data.name} (${parsed.data.area}) launched directly by Platform Owner.`
         : `${parsed.data.name} (${parsed.data.area}) submitted documents for approval.`,
@@ -3803,6 +4579,7 @@ app.post(
           name: branchNames.name,
           nameBn: branchNames.nameBn,
           slug,
+          storeType: primary.storeType,
           description: primary.description,
           cuisine: primary.cuisine,
           area: parsed.data.area,
@@ -3812,7 +4589,9 @@ app.post(
           phone: branchPhoneCheck.normalized,
           email: primary.email,
           logoUrl: primary.logoUrl || '',
-          coverUrl: primary.coverUrl || IMG_BANGLA,
+          coverUrl:
+            primary.coverUrl ||
+            (primary.storeType === 'shop' ? IMG_SHOP_BANNER : IMG_BANGLA),
           tradeLicense: primary.tradeLicense || '',
           nidNumber: primary.nidNumber || '',
           payoutMethod: primary.payoutMethod,
@@ -3869,7 +4648,7 @@ app.post(
       await db.insert(notifications).values({
         recipientUid: 'demo-admin-uid',
         roleTarget: 'super_admin',
-        title: 'New Restaurant Branch Added',
+        title: primary.storeType === 'shop' ? 'New Shop Branch Added' : 'New Restaurant Branch Added',
         message: `${createdBranch.name} (${createdBranch.area}) was added as a branch.`,
         type: 'system',
       });
@@ -4471,6 +5250,8 @@ app.patch(
       minOrder: z.number().int().min(0).max(5000).optional(),
       discountPct: z.number().int().min(0).max(90).optional(),
       deliveryMode: z.enum(['platform', 'restaurant', 'third_party']).optional(),
+      sourceWebsiteUrl: z.string().max(400).optional(),
+      pricingMode: z.enum(['commission_deduct', 'affiliate_markup']).optional(),
       logoUrl: z.string().optional(),
       coverUrl: z.string().optional(),
       description: z.string().optional(),
@@ -4481,6 +5262,12 @@ app.patch(
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid restaurant settings' });
+
+    if (parsed.data.sourceWebsiteUrl && parsed.data.sourceWebsiteUrl.trim()) {
+      if (!isSafeExternalMenuUrl(parsed.data.sourceWebsiteUrl.trim())) {
+        return res.status(400).json({ error: 'Please provide a valid public http/https website URL.' });
+      }
+    }
 
     try {
       const rows = await db
@@ -4507,6 +5294,11 @@ app.patch(
           minOrder: parsed.data.minOrder ?? rows[0].minOrder,
           discountPct: parsed.data.discountPct ?? rows[0].discountPct,
           deliveryMode: parsed.data.deliveryMode ?? rows[0].deliveryMode,
+          sourceWebsiteUrl:
+            parsed.data.sourceWebsiteUrl !== undefined
+              ? parsed.data.sourceWebsiteUrl.trim()
+              : rows[0].sourceWebsiteUrl,
+          pricingMode: parsed.data.pricingMode ?? rows[0].pricingMode,
           area: parsed.data.area !== undefined ? parsed.data.area.trim() : rows[0].area,
           address: parsed.data.address !== undefined ? parsed.data.address.trim() : rows[0].address,
           lat: parsed.data.lat !== undefined ? parsed.data.lat : rows[0].lat,
@@ -4542,6 +5334,270 @@ app.patch(
       res.json({ restaurant: updated[0] });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+async function syncRestaurantWebsiteMenuHelper(params: {
+  restaurant: typeof restaurants.$inferSelect;
+  sourceUrlOverride?: string;
+  rawFeedPayload?: string;
+  pricingModeOverride?: 'commission_deduct' | 'affiliate_markup';
+  useFallbackPreset?: boolean;
+  actorUid: string;
+}) {
+  const rest = params.restaurant;
+  const targetUrl = String(params.sourceUrlOverride ?? rest.sourceWebsiteUrl ?? '').trim();
+  const effectivePricingMode = normalizePricingMode(
+    params.pricingModeOverride ?? rest.pricingMode
+  );
+
+  let parsedDishes: ReturnType<typeof parseRestaurantWebsiteMenu> = [];
+  let sourceKind: 'live_url' | 'manual_feed' | 'partner_catalog' = 'live_url';
+  let liveFetchWarning = '';
+
+  const rawFeed = String(params.rawFeedPayload || '').trim();
+  if (rawFeed) {
+    sourceKind = 'manual_feed';
+    parsedDishes = parseRestaurantWebsiteMenu(rawFeed, {
+      sourceUrl: targetUrl || 'https://partner.foodron.bd',
+      fallbackImageUrl: rest.coverUrl || IMG_BANGLA,
+    });
+  } else if (targetUrl) {
+    if (!isSafeExternalMenuUrl(targetUrl)) {
+      throw new Error('Blocked unsafe or private website URL. Only public http/https URLs are allowed.');
+    }
+    try {
+      const response = await fetch(targetUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: AbortSignal.timeout(9000),
+        headers: {
+          'User-Agent': 'FoodronMenuSyncBot/1.0 (+https://foodron.bd)',
+          Accept: 'application/json,text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        },
+      });
+      if (response.url && !isSafeExternalMenuUrl(response.url)) {
+        throw new Error('Redirect target pointed to a blocked internal/private host.');
+      }
+      if (!response.ok) {
+        liveFetchWarning = `Website returned HTTP ${response.status}`;
+      } else {
+        const text = (await response.text()).slice(0, 1_500_000);
+        parsedDishes = parseRestaurantWebsiteMenu(text, {
+          sourceUrl: response.url || targetUrl,
+          fallbackImageUrl: rest.coverUrl || IMG_BANGLA,
+        });
+      }
+    } catch (err: any) {
+      liveFetchWarning = err?.message || 'Could not reach partner website directly';
+    }
+  }
+
+  const matchedFallback =
+    parsedDishes.length === 0 && params.useFallbackPreset !== false
+      ? matchPartnerWebsiteFeedFallback(`${targetUrl} ${rest.name}`.trim())
+      : null;
+
+  if (matchedFallback) {
+    sourceKind = 'partner_catalog';
+    parsedDishes = matchedFallback.items.map((item) => ({
+      name: item.name,
+      nameBn: item.nameBn,
+      category: item.category,
+      description: item.description,
+      basePrice: item.basePrice,
+      imageUrl: item.imageUrl || rest.coverUrl || IMG_BANGLA,
+      sourceItemUrl: targetUrl || matchedFallback.websiteUrl,
+      inStock: item.inStock,
+    }));
+  }
+
+  if (parsedDishes.length === 0) {
+    throw new Error(
+      liveFetchWarning
+        ? `No menu items could be parsed (${liveFetchWarning}). Try pasting the page JSON/HTML or choosing a valid menu URL.`
+        : 'No menu items with BDT prices were found on the provided website URL.'
+    );
+  }
+
+  const now = new Date();
+  const effectiveUrl =
+    targetUrl ||
+    matchedFallback?.websiteUrl ||
+    matchPartnerWebsiteFeedFallback(`${targetUrl} ${rest.name}`.trim())?.websiteUrl ||
+    rest.sourceWebsiteUrl ||
+    '';
+
+  const existingItems = await db
+    .select()
+    .from(foodItems)
+    .where(eq(foodItems.restaurantId, rest.id));
+
+  const existingByName = new Map(
+    existingItems.map((it) => [it.name.trim().toLowerCase(), it])
+  );
+
+  let insertedCount = 0;
+  let updatedCount = 0;
+  const syncedProducts: Array<typeof foodItems.$inferSelect> = [];
+
+  for (let i = 0; i < parsedDishes.length; i++) {
+    const dish = parsedDishes[i];
+    const cleanName = dish.name.trim().slice(0, 120);
+    if (!cleanName || dish.basePrice <= 0) continue;
+
+    const finalSitePrice = computeAffiliateMarkedUpPrice({
+      basePrice: dish.basePrice,
+      pricingMode: effectivePricingMode,
+      commissionType: rest.commissionType,
+      commissionRate: rest.commissionRate,
+      fixedCommission: rest.fixedCommission,
+    }).customerPrice;
+
+    const match = existingByName.get(cleanName.toLowerCase());
+    if (match) {
+      const nextImage =
+        dish.imageUrl &&
+        dish.imageUrl !== rest.coverUrl &&
+        (dish.imageUrl.startsWith('https://') || dish.imageUrl.startsWith('/'))
+          ? dish.imageUrl
+          : match.imageUrl;
+
+      const [updated] = await db
+        .update(foodItems)
+        .set({
+          category: dish.category || match.category,
+          nameBn: dish.nameBn || match.nameBn,
+          description: dish.description || match.description,
+          imageUrl: nextImage,
+          basePrice: dish.basePrice,
+          price: finalSitePrice,
+          sourceItemUrl: dish.sourceItemUrl || effectiveUrl,
+          inStock: dish.inStock,
+          isAvailable: true,
+          lastSyncedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(foodItems.id, match.id))
+        .returning();
+      if (updated) {
+        updatedCount++;
+        syncedProducts.push(updated);
+      }
+    } else {
+      const [inserted] = await db
+        .insert(foodItems)
+        .values({
+          restaurantId: rest.id,
+          category: dish.category || 'Chef Specials',
+          name: cleanName,
+          nameBn: dish.nameBn || cleanName,
+          description: dish.description || `${cleanName} synced from ${rest.name}`,
+          imageUrl: dish.imageUrl || rest.coverUrl || IMG_BANGLA,
+          basePrice: dish.basePrice,
+          price: finalSitePrice,
+          discountPrice: null,
+          sourceItemUrl: dish.sourceItemUrl || effectiveUrl,
+          lastSyncedAt: now,
+          variationsJson: [{ name: 'Regular', priceDelta: 0 }],
+          addonsJson: [],
+          inStock: dish.inStock,
+          isAvailable: true,
+          isVisibleOnStorefront: true,
+          isPopular: i < 2,
+        })
+        .returning();
+      if (inserted) {
+        insertedCount++;
+        syncedProducts.push(inserted);
+        existingByName.set(cleanName.toLowerCase(), inserted);
+      }
+    }
+  }
+
+  const [updatedRestaurant] = await db
+    .update(restaurants)
+    .set({
+      sourceWebsiteUrl: effectiveUrl,
+      pricingMode: effectivePricingMode,
+      lastSyncedAt: now,
+      updatedAt: now,
+    })
+    .where(eq(restaurants.id, rest.id))
+    .returning();
+
+  await db.insert(auditLogs).values({
+    actorUid: params.actorUid,
+    action: 'restaurant_menu_synced',
+    targetType: 'restaurant',
+    targetId: String(rest.id),
+    details: JSON.stringify({
+      sourceKind,
+      effectiveUrl,
+      pricingMode: effectivePricingMode,
+      insertedCount,
+      updatedCount,
+      liveFetchWarning: liveFetchWarning || undefined,
+    }),
+  });
+
+  return {
+    restaurant: updatedRestaurant ?? rest,
+    sourceKind,
+    effectiveUrl,
+    pricingMode: effectivePricingMode,
+    insertedCount,
+    updatedCount,
+    totalSynced: insertedCount + updatedCount,
+    liveFetchWarning: liveFetchWarning || null,
+    products: syncedProducts,
+  };
+}
+
+app.post(
+  '/api/vendor/menu/sync-website',
+  requireAuth,
+  requireRole(['restaurant_owner', 'admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const schema = z.object({
+      restaurantId: z.number().int().positive(),
+      sourceWebsiteUrl: z.string().max(400).optional(),
+      rawFeedPayload: z.string().max(1_000_000).optional(),
+      pricingMode: z.enum(['commission_deduct', 'affiliate_markup']).optional(),
+      useFallbackPreset: z.boolean().optional().default(true),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid menu sync payload' });
+    }
+
+    try {
+      const rows = await db
+        .select()
+        .from(restaurants)
+        .where(eq(restaurants.id, parsed.data.restaurantId))
+        .limit(1);
+      if (rows.length === 0) return res.status(404).json({ error: 'Restaurant not found' });
+
+      const canManage = canActorManageRestaurantOffer({
+        actorUid: req.user!.uid,
+        actorRole: req.user!.role,
+        restaurantOwnerUid: rows[0].ownerUid,
+      });
+      if (!canManage) return res.status(403).json({ error: 'Forbidden' });
+
+      const result = await syncRestaurantWebsiteMenuHelper({
+        restaurant: rows[0],
+        sourceUrlOverride: parsed.data.sourceWebsiteUrl,
+        rawFeedPayload: parsed.data.rawFeedPayload,
+        pricingModeOverride: parsed.data.pricingMode,
+        useFallbackPreset: parsed.data.useFallbackPreset,
+        actorUid: req.user!.uid,
+      });
+      res.json(result);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Menu website sync failed' });
     }
   }
 );
@@ -4925,7 +5981,7 @@ app.patch(
   async (req: AuthRequest, res) => {
     const orderId = parsePositiveIntId(req.params.id);
     const schema = z.object({
-      status: z.enum(['accepted', 'preparing', 'ready', 'on_the_way', 'delivered', 'cancelled']),
+      status: z.enum(['accepted', 'rejected', 'preparing', 'ready', 'on_the_way', 'delivered', 'cancelled']),
       note: z.string().trim().max(300).optional(),
     });
     const parsed = schema.safeParse(req.body);
@@ -4948,7 +6004,17 @@ app.patch(
         return res.status(403).json({ error: 'Forbidden: Order belongs to another restaurant' });
       }
 
-      if (!canTransitionOrderStatus(order.status as OrderStatus, parsed.data.status)) {
+      const allowSelfDeliveryTransition =
+        order.deliveryMode === 'restaurant' &&
+        ['pending_confirmation', 'confirmed', 'accepted', 'preparing', 'ready', 'on_the_way'].includes(order.status) &&
+        ['accepted', 'rejected', 'preparing', 'ready', 'on_the_way', 'delivered', 'cancelled'].includes(
+          parsed.data.status
+        );
+
+      if (
+        !allowSelfDeliveryTransition &&
+        !canTransitionOrderStatus(order.status as OrderStatus, parsed.data.status)
+      ) {
         return res.status(400).json({
           error: `Cannot transition order from ${order.status} to ${parsed.data.status}`,
         });
@@ -4968,7 +6034,7 @@ app.patch(
 
       const updated = await db.transaction(async (tx) => {
         const nextPaymentStatus =
-          parsed.data.status === 'cancelled'
+          parsed.data.status === 'cancelled' || parsed.data.status === 'rejected'
             ? order.paymentStatus === 'paid'
               ? 'refunded'
               : 'failed'
@@ -4979,8 +6045,8 @@ app.patch(
             status: parsed.data.status,
             paymentStatus: nextPaymentStatus,
             cancelReason:
-              parsed.data.status === 'cancelled'
-                ? cleanNote || 'Cancelled by restaurant'
+              parsed.data.status === 'cancelled' || parsed.data.status === 'rejected'
+                ? cleanNote || (parsed.data.status === 'rejected' ? 'Rejected by restaurant' : 'Cancelled by restaurant')
                 : order.cancelReason,
             updatedAt: new Date(),
           })
@@ -4997,11 +6063,15 @@ app.patch(
           actorUid: req.user!.uid,
         });
 
-        if (parsed.data.status === 'cancelled' && order.status !== 'cancelled') {
+        if (
+          (parsed.data.status === 'cancelled' || parsed.data.status === 'rejected') &&
+          order.status !== 'cancelled' &&
+          order.status !== 'rejected'
+        ) {
           await reverseOrderSplitFinancialsTx(
             tx,
             order,
-            cleanNote || 'Cancelled by restaurant'
+            cleanNote || (parsed.data.status === 'rejected' ? 'Rejected by restaurant' : 'Cancelled by restaurant')
           );
         }
 
@@ -5013,14 +6083,27 @@ app.patch(
 
       if (parsed.data.status === 'delivered') {
         await settleOrderCommissionIdempotent(order.id);
-        await recordRiderDeliveryWalletIdempotent(order.id, undefined, req.user!.uid);
+        if (order.deliveryMode === 'platform' || order.riderUid) {
+          await recordRiderDeliveryWalletIdempotent(order.id, undefined, req.user!.uid);
+        }
       }
 
       await db.insert(notifications).values({
         recipientUid: order.customerUid,
         roleTarget: 'customer',
-        title: `Order ${order.orderNumber}: ${parsed.data.status.replace('_', ' ')}`,
-        message: parsed.data.note || `${order.restaurantName} updated your order status.`,
+        title:
+          parsed.data.status === 'delivered' &&
+          order.paymentSplitMode === 'pay_after_delivery_bkash' &&
+          updated[0].paymentStatus !== 'paid'
+            ? `Delivered! Pay ৳${updated[0].totalAmount} via bKash`
+            : `Order ${order.orderNumber}: ${parsed.data.status.replace('_', ' ')}`,
+        message:
+          parsed.data.note ||
+          (parsed.data.status === 'delivered' &&
+          order.paymentSplitMode === 'pay_after_delivery_bkash' &&
+          updated[0].paymentStatus !== 'paid'
+            ? `${order.restaurantName} completed self-delivery. Open Order Tracking to pay ৳${updated[0].totalAmount} via bKash.`
+            : `${order.restaurantName} updated your order status.`),
         type: 'order',
         relatedOrderId: order.id,
       });
@@ -5074,6 +6157,14 @@ app.patch(
         customerPhone: updated[0].customerPhone,
         deliveryArea: updated[0].deliveryArea,
         deliveryAddress: updated[0].deliveryAddress,
+        deliveryMode: updated[0].deliveryMode,
+        pricingMode: restRows[0]?.pricingMode || 'commission_deduct',
+        paymentSplitMode: updated[0].paymentSplitMode,
+        subtotal: updated[0].subtotal,
+        affiliateBaseSubtotal: updated[0].affiliateBaseSubtotal,
+        platformCommission: updated[0].platformCommission,
+        restaurantEarnings: updated[0].restaurantEarnings,
+        deliveryFee: updated[0].deliveryFee,
         totalAmount: updated[0].totalAmount,
         paymentMethod: updated[0].paymentMethod,
         paymentStatus: updated[0].paymentStatus,
@@ -5634,6 +6725,7 @@ app.post(
       let nextRiderUid: string | null = order.riderUid || null;
       let nextRiderName: string | null = order.riderName || null;
       let assignedRiderPhone = '';
+      let assignedRiderEmail = '';
 
       if (parsed.data.autoAssignNearest) {
         const approvedRiders = await db
@@ -5661,6 +6753,7 @@ app.post(
         nextRiderUid = picked.rider.uid;
         nextRiderName = picked.rider.fullName;
         assignedRiderPhone = picked.rider.phone;
+        assignedRiderEmail = approvedRiders.find((r) => r.uid === picked.rider.uid)?.email || '';
       } else if (parsed.data.riderUid === null || parsed.data.riderUid === '') {
         nextRiderUid = null;
         nextRiderName = null;
@@ -5679,6 +6772,7 @@ app.post(
         nextRiderUid = riderRows[0].uid;
         nextRiderName = riderRows[0].fullName;
         assignedRiderPhone = riderRows[0].phone;
+        assignedRiderEmail = riderRows[0].email || '';
       }
 
       const shouldMoveToAssigned =
@@ -5772,6 +6866,33 @@ app.post(
           riderPhone: assignedRiderPhone || null,
           etaMinutes: updated[0].estimatedMinutes,
           createdAt: updated[0].createdAt,
+          items: updated[0].itemsSnapshotJson,
+        }).catch(() => null);
+      }
+
+      if (nextRiderUid && assignedRiderEmail && nextRiderName) {
+        await sendRiderAssignmentEmail({
+          origin: getRequestOrigin(req),
+          orderId: updated[0].id,
+          orderNumber: updated[0].orderNumber,
+          trackingToken: updated[0].trackingToken,
+          riderName: nextRiderName,
+          riderEmail: assignedRiderEmail,
+          riderPhone: assignedRiderPhone || null,
+          restaurantName: updated[0].restaurantName,
+          restaurantArea: rest.area,
+          restaurantAddress: rest.address,
+          customerName: updated[0].customerName,
+          customerPhone: updated[0].customerPhone,
+          deliveryArea: updated[0].deliveryArea,
+          deliveryAddress: updated[0].deliveryAddress,
+          paymentMethod: updated[0].paymentMethod,
+          paymentStatus: updated[0].paymentStatus,
+          paymentSplitMode: updated[0].paymentSplitMode,
+          totalAmount: updated[0].totalAmount,
+          cashDueToRider: updated[0].cashDueToRider,
+          riderEarningAmount: updated[0].riderEarningAmount,
+          etaMinutes: updated[0].estimatedMinutes,
           items: updated[0].itemsSnapshotJson,
         }).catch(() => null);
       }
@@ -7142,7 +8263,7 @@ app.post(
       });
 
       const restOwnerRows = await db
-        .select({ ownerUid: restaurants.ownerUid, email: restaurants.email })
+        .select({ ownerUid: restaurants.ownerUid, email: restaurants.email, area: restaurants.area, address: restaurants.address })
         .from(restaurants)
         .where(eq(restaurants.id, updated[0].restaurantId))
         .limit(1);
@@ -7183,6 +8304,33 @@ app.post(
           createdAt: updated[0].createdAt,
           items: updated[0].itemsSnapshotJson,
         });
+      }
+
+      if (riderRows[0]?.email) {
+        await sendRiderAssignmentEmail({
+          origin: getRequestOrigin(req),
+          orderId: updated[0].id,
+          orderNumber: updated[0].orderNumber,
+          trackingToken: updated[0].trackingToken,
+          riderName,
+          riderEmail: riderRows[0].email,
+          riderPhone: riderRows[0].phone || null,
+          restaurantName: updated[0].restaurantName,
+          restaurantArea: restOwnerRows[0]?.area || null,
+          restaurantAddress: restOwnerRows[0]?.address || null,
+          customerName: updated[0].customerName,
+          customerPhone: updated[0].customerPhone,
+          deliveryArea: updated[0].deliveryArea,
+          deliveryAddress: updated[0].deliveryAddress,
+          paymentMethod: updated[0].paymentMethod,
+          paymentStatus: updated[0].paymentStatus,
+          paymentSplitMode: updated[0].paymentSplitMode,
+          totalAmount: updated[0].totalAmount,
+          cashDueToRider: updated[0].cashDueToRider,
+          riderEarningAmount: updated[0].riderEarningAmount,
+          etaMinutes: updated[0].estimatedMinutes,
+          items: updated[0].itemsSnapshotJson,
+        }).catch(() => null);
       }
 
       await sendMerchantOrderAlertEmail({
@@ -7577,6 +8725,61 @@ app.get(
   }
 );
 
+app.patch(
+  '/api/admin/service-areas/:code',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const code = String(req.params.code || '').trim().toLowerCase();
+    if (!['gulshan', 'banani', 'bashundhara'].includes(code)) {
+      return res.status(400).json({ error: 'Only gulshan, banani, and bashundhara are supported FOODRON service areas.' });
+    }
+    const schema = z.object({
+      isActive: z.boolean().optional(),
+      deliveryFee: z.number().int().min(0).max(500).optional(),
+      minOrder: z.number().int().min(0).max(10000).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid service area update payload' });
+    }
+
+    try {
+      const existingRows = await db
+        .select()
+        .from(serviceAreas)
+        .where(eq(serviceAreas.code, code))
+        .limit(1);
+      if (existingRows.length === 0) {
+        return res.status(404).json({ error: 'Service area not found' });
+      }
+      const cur = existingRows[0];
+      const updated = await db
+        .update(serviceAreas)
+        .set({
+          isActive: parsed.data.isActive ?? cur.isActive,
+          deliveryFee: parsed.data.deliveryFee ?? cur.deliveryFee,
+          minOrder: parsed.data.minOrder ?? cur.minOrder,
+          updatedAt: new Date(),
+        })
+        .where(eq(serviceAreas.code, code))
+        .returning();
+
+      await db.insert(auditLogs).values({
+        actorUid: req.user!.uid,
+        action: 'service_area_updated',
+        targetType: 'service_area',
+        targetId: code,
+        details: JSON.stringify(parsed.data),
+      });
+
+      res.json({ serviceArea: updated[0] });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to update service area' });
+    }
+  }
+);
+
 app.post(
   '/api/admin/restaurants',
   requireAuth,
@@ -7585,6 +8788,7 @@ app.post(
     const schema = z.object({
       name: z.string().min(2),
       nameBn: z.string().min(1),
+      storeType: z.enum(['restaurant', 'shop']).optional().default('restaurant'),
       cuisine: z.string().min(2),
       area: z.string().min(2),
       address: z.string().min(3),
@@ -7595,18 +8799,32 @@ app.post(
       description: z.string().default(''),
       logoUrl: z.string().default(''),
       coverUrl: z.string().default(IMG_BANGLA),
-      deliveryFee: z.number().int().min(0).max(500).default(49),
-      minOrder: z.number().int().min(0).max(10000).default(150),
+      deliveryFee: z.number().int().min(0).max(500).default(60),
+      minOrder: z.number().int().min(0).max(10000).default(250),
       discountPct: z.number().int().min(0).max(90).default(0),
-      openingHours: z.string().default('10:00 AM - 11:30 PM'),
-      deliveryMode: z.enum(['platform', 'restaurant', 'third_party']).default('platform'),
+      openingHours: z.string().default('11:00 AM - 11:00 PM'),
+      openingTime: z.string().max(24).optional().default('11:00'),
+      closingTime: z.string().max(24).optional().default('23:00'),
+      orderingEnabled: z.boolean().optional().default(false),
+      availabilityOverride: z
+        .enum(['auto', 'open_now', 'closed', 'temporarily_unavailable', 'ordering_paused'])
+        .optional()
+        .default('auto'),
+      deliveryMode: z.enum(['platform', 'restaurant', 'third_party']).default('restaurant'),
+      sourceWebsiteUrl: z.string().max(400).optional().default(''),
+      pricingMode: z.enum(['commission_deduct', 'affiliate_markup']).optional().default('commission_deduct'),
       commissionRate: z.string().default('15.00'),
-      subscriptionPlan: z.enum(['free', 'basic', 'premium', 'enterprise']).default('basic'),
+      subscriptionPlan: z.enum(['free', 'basic', 'premium', 'enterprise']).default('free'),
       isSponsored: z.boolean().default(false),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid restaurant creation payload' });
+    }
+    if (parsed.data.sourceWebsiteUrl && parsed.data.sourceWebsiteUrl.trim()) {
+      if (!isSafeExternalMenuUrl(parsed.data.sourceWebsiteUrl.trim())) {
+        return res.status(400).json({ error: 'Please provide a valid public http/https website URL.' });
+      }
     }
     const adminRestPhoneCheck = validateContactPhone(parsed.data.phone);
     if (adminRestPhoneCheck.valid === false) {
@@ -7627,6 +8845,7 @@ app.post(
           name: parsed.data.name,
           nameBn: parsed.data.nameBn,
           slug,
+          storeType: parsed.data.storeType,
           description: parsed.data.description || `${parsed.data.name} in ${parsed.data.area}, Bangladesh.`,
           cuisine: parsed.data.cuisine,
           area: parsed.data.area,
@@ -7636,12 +8855,22 @@ app.post(
           phone: adminRestPhoneCheck.normalized,
           email: parsed.data.email,
           logoUrl: parsed.data.logoUrl?.trim() || '',
-          coverUrl: parsed.data.coverUrl || IMG_BANGLA,
+          coverUrl:
+            parsed.data.storeType === 'shop' && (!parsed.data.coverUrl || parsed.data.coverUrl === IMG_BANGLA)
+              ? IMG_SHOP_BANNER
+              : parsed.data.coverUrl || IMG_BANGLA,
           deliveryFee: parsed.data.deliveryFee,
           minOrder: parsed.data.minOrder,
           discountPct: parsed.data.discountPct,
           openingHours: parsed.data.openingHours,
+          openingTime: parsed.data.openingTime,
+          closingTime: parsed.data.closingTime,
+          orderingEnabled: parsed.data.orderingEnabled,
+          availabilityOverride: normalizeAvailabilityOverride(parsed.data.availabilityOverride),
+          menuVerifiedAt: new Date(),
           deliveryMode: parsed.data.deliveryMode,
+          sourceWebsiteUrl: parsed.data.sourceWebsiteUrl?.trim() || '',
+          pricingMode: parsed.data.pricingMode,
           commissionRate: parsed.data.commissionRate,
           subscriptionPlan: parsed.data.subscriptionPlan,
           isSponsored: parsed.data.isSponsored,
@@ -7673,6 +8902,9 @@ app.post(
   async (req: AuthRequest, res) => {
     const schema = z.object({
       presetSlugs: z.array(z.string().min(2)).max(40).optional().default([]),
+      useAffiliateMarkup: z.boolean().optional(),
+      useRestaurantSelfDelivery: z.boolean().optional(),
+      commissionRate: z.string().max(12).optional(),
       customRestaurants: z
         .array(
           z.object({
@@ -7682,6 +8914,8 @@ app.post(
             cuisine: z.string().min(2).max(60),
             address: z.string().min(3).max(220),
             phone: z.string().min(6).max(40),
+            email: z.string().email().optional(),
+            sourceWebsiteUrl: z.string().max(400).optional(),
             deliveryFee: z.number().int().min(0).max(500).optional().default(49),
             minOrder: z.number().int().min(0).max(10000).optional().default(180),
             coverUrl: z.string().max(900000).optional(),
@@ -7696,7 +8930,8 @@ app.post(
       return res.status(400).json({ error: 'Invalid bulk Dhaka restaurants payload' });
     }
 
-    const { presetSlugs, customRestaurants } = parsed.data;
+    const { presetSlugs, customRestaurants, useAffiliateMarkup, useRestaurantSelfDelivery, commissionRate } =
+      parsed.data;
     if (presetSlugs.length === 0 && customRestaurants.length === 0) {
       return res.status(400).json({ error: 'Select at least one restaurant or enter custom restaurants to import.' });
     }
@@ -7705,6 +8940,9 @@ app.post(
       const phoneCheck = validateContactPhone(item.phone);
       if (phoneCheck.valid === false) {
         return res.status(400).json({ error: `${item.name}: ${phoneCheck.reason}` });
+      }
+      if (item.sourceWebsiteUrl?.trim() && !isSafeExternalMenuUrl(item.sourceWebsiteUrl.trim())) {
+        return res.status(400).json({ error: `${item.name}: Invalid public website URL` });
       }
     }
 
@@ -7725,6 +8963,14 @@ app.post(
           continue;
         }
         const uniqueSlug = `${preset.slug}-${Date.now().toString(36).slice(-4)}`;
+        const resolvedPricingMode = useAffiliateMarkup
+          ? 'affiliate_markup'
+          : preset.pricingMode || 'commission_deduct';
+        const resolvedDeliveryMode = useRestaurantSelfDelivery
+          ? 'restaurant'
+          : preset.deliveryMode || 'platform';
+        const resolvedCommissionRate = commissionRate || preset.commissionRate || '15.00';
+
         const [inserted] = await db
           .insert(restaurants)
           .values({
@@ -7748,8 +8994,10 @@ app.post(
             priceTier: preset.priceTier,
             discountPct: 0,
             openingHours: preset.openingHours,
-            deliveryMode: 'platform',
-            commissionRate: '15.00',
+            deliveryMode: resolvedDeliveryMode,
+            sourceWebsiteUrl: preset.sourceWebsiteUrl || '',
+            pricingMode: resolvedPricingMode,
+            commissionRate: resolvedCommissionRate,
             subscriptionPlan: 'basic',
             isSponsored: preset.isSponsored,
             isNew: true,
@@ -7760,22 +9008,34 @@ app.post(
 
         if (inserted && preset.starterItems.length > 0) {
           await db.insert(foodItems).values(
-            preset.starterItems.map((item, idx) => ({
-              restaurantId: inserted.id,
-              category: item.category,
-              name: item.name,
-              nameBn: item.nameBn,
-              description: item.description,
-              imageUrl: item.imageUrl,
-              price: item.price,
-              discountPrice: null,
-              inStock: true,
-              isAvailable: true,
-              isVisibleOnStorefront: true,
-              isPopular: idx === 0,
-              variationsJson: [{ name: 'Regular', priceDelta: 0 }],
-              addonsJson: [],
-            }))
+            preset.starterItems.map((item, idx) => {
+              const basePrice = item.basePrice ?? item.price;
+              const finalPrice = computeAffiliateMarkedUpPrice({
+                basePrice,
+                pricingMode: resolvedPricingMode,
+                commissionType: 'percentage',
+                commissionRate: resolvedCommissionRate,
+                fixedCommission: 0,
+              }).customerPrice;
+              return {
+                restaurantId: inserted.id,
+                category: item.category,
+                name: item.name,
+                nameBn: item.nameBn,
+                description: item.description,
+                imageUrl: item.imageUrl,
+                price: finalPrice,
+                basePrice,
+                discountPrice: null,
+                sourceItemUrl: preset.sourceWebsiteUrl || '',
+                inStock: true,
+                isAvailable: true,
+                isVisibleOnStorefront: true,
+                isPopular: idx === 0,
+                variationsJson: [{ name: 'Regular', priceDelta: 0 }],
+                addonsJson: [],
+              };
+            })
           );
         }
 
@@ -7817,7 +9077,7 @@ app.post(
             lat: 23.7937,
             lng: 90.4066,
             phone: phoneCheck.normalized,
-            email: 'partner@foodora.bd',
+            email: custom.email?.trim() || 'partner@foodora.bd',
             logoUrl: '',
             coverUrl: custom.coverUrl?.trim() || getDefaultCoverForCuisine(custom.cuisine),
             deliveryTimeMin: 30,
@@ -7826,8 +9086,10 @@ app.post(
             priceTier: '৳৳',
             discountPct: 0,
             openingHours: '10:00 AM - 11:30 PM',
-            deliveryMode: 'platform',
-            commissionRate: '15.00',
+            deliveryMode: useRestaurantSelfDelivery ? 'restaurant' : 'platform',
+            sourceWebsiteUrl: custom.sourceWebsiteUrl?.trim() || '',
+            pricingMode: useAffiliateMarkup ? 'affiliate_markup' : 'commission_deduct',
+            commissionRate: commissionRate || '15.00',
             subscriptionPlan: 'basic',
             isSponsored: false,
             isNew: true,
@@ -7868,6 +9130,105 @@ app.post(
   }
 );
 
+app.post(
+  '/api/admin/restaurants/sync-all-menus',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    try {
+      const allRests = await db
+        .select()
+        .from(restaurants)
+        .where(eq(restaurants.status, 'approved'));
+      const results: Array<{
+        restaurantId: number;
+        name: string;
+        status: 'synced' | 'skipped' | 'error';
+        insertedCount?: number;
+        updatedCount?: number;
+        sourceKind?: string;
+        message?: string;
+      }> = [];
+
+      for (const rest of allRests) {
+        const hasSource = Boolean(rest.sourceWebsiteUrl?.trim());
+        const hasPreset = Boolean(
+          matchPartnerWebsiteFeedFallback(`${rest.sourceWebsiteUrl || ''} ${rest.name}`.trim())
+        );
+        if (!hasSource && !hasPreset) {
+          results.push({ restaurantId: rest.id, name: rest.name, status: 'skipped' });
+          continue;
+        }
+        try {
+          const synced = await syncRestaurantWebsiteMenuHelper({
+            restaurant: rest,
+            useFallbackPreset: true,
+            actorUid: req.user!.uid,
+          });
+          results.push({
+            restaurantId: rest.id,
+            name: rest.name,
+            status: 'synced',
+            insertedCount: synced.insertedCount,
+            updatedCount: synced.updatedCount,
+            sourceKind: synced.sourceKind,
+          });
+        } catch (err: any) {
+          results.push({
+            restaurantId: rest.id,
+            name: rest.name,
+            status: 'error',
+            message: err?.message || 'Sync error',
+          });
+        }
+      }
+
+      res.json({
+        syncedCount: results.filter((r) => r.status === 'synced').length,
+        results,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Bulk menu sync failed' });
+    }
+  }
+);
+
+app.post(
+  '/api/admin/restaurants/:id/sync-website-menu',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (req: AuthRequest, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid restaurant ID' });
+
+    const schema = z.object({
+      sourceWebsiteUrl: z.string().max(400).optional(),
+      rawFeedPayload: z.string().max(1_000_000).optional(),
+      pricingMode: z.enum(['commission_deduct', 'affiliate_markup']).optional(),
+      useFallbackPreset: z.boolean().optional().default(true),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid website sync payload' });
+
+    try {
+      const rows = await db.select().from(restaurants).where(eq(restaurants.id, id)).limit(1);
+      if (rows.length === 0) return res.status(404).json({ error: 'Restaurant not found' });
+
+      const result = await syncRestaurantWebsiteMenuHelper({
+        restaurant: rows[0],
+        sourceUrlOverride: parsed.data.sourceWebsiteUrl,
+        rawFeedPayload: parsed.data.rawFeedPayload,
+        pricingModeOverride: parsed.data.pricingMode,
+        useFallbackPreset: parsed.data.useFallbackPreset,
+        actorUid: req.user!.uid,
+      });
+      res.json(result);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message || 'Website menu sync failed' });
+    }
+  }
+);
+
 app.patch(
   '/api/admin/restaurants/:id',
   requireAuth,
@@ -7879,6 +9240,7 @@ app.patch(
     const schema = z.object({
       name: z.string().min(2).optional(),
       nameBn: z.string().min(1).optional(),
+      storeType: z.enum(['restaurant', 'shop']).optional(),
       cuisine: z.string().min(2).optional(),
       area: z.string().min(2).optional(),
       address: z.string().min(3).optional(),
@@ -7895,7 +9257,15 @@ app.patch(
       priceTier: z.string().min(1).max(10).optional(),
       discountPct: z.number().int().min(0).max(90).optional(),
       openingHours: z.string().optional(),
+      openingTime: z.string().max(24).optional(),
+      closingTime: z.string().max(24).optional(),
+      orderingEnabled: z.boolean().optional(),
+      availabilityOverride: z
+        .enum(['auto', 'open_now', 'closed', 'temporarily_unavailable', 'ordering_paused'])
+        .optional(),
       deliveryMode: z.enum(['platform', 'restaurant', 'third_party']).optional(),
+      sourceWebsiteUrl: z.string().max(400).optional(),
+      pricingMode: z.enum(['commission_deduct', 'affiliate_markup']).optional(),
       isOpen: z.boolean().optional(),
       isNew: z.boolean().optional(),
       status: z.enum(['pending', 'approved', 'rejected', 'suspended']).optional(),
@@ -7907,6 +9277,11 @@ app.patch(
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid admin restaurant update' });
+    if (parsed.data.sourceWebsiteUrl && parsed.data.sourceWebsiteUrl.trim()) {
+      if (!isSafeExternalMenuUrl(parsed.data.sourceWebsiteUrl.trim())) {
+        return res.status(400).json({ error: 'Please provide a valid public http/https website URL.' });
+      }
+    }
     let nextAdminRestPhone: string | undefined;
     if (parsed.data.phone !== undefined) {
       const pCheck = validateContactPhone(parsed.data.phone);
@@ -7926,6 +9301,7 @@ app.patch(
         .set({
           name: parsed.data.name ?? current.name,
           nameBn: parsed.data.nameBn ?? current.nameBn,
+          storeType: parsed.data.storeType ?? current.storeType,
           cuisine: parsed.data.cuisine ?? current.cuisine,
           area: parsed.data.area ?? current.area,
           address: parsed.data.address ?? current.address,
@@ -7942,7 +9318,19 @@ app.patch(
           priceTier: parsed.data.priceTier ?? current.priceTier,
           discountPct: parsed.data.discountPct ?? current.discountPct,
           openingHours: parsed.data.openingHours ?? current.openingHours,
+          openingTime: parsed.data.openingTime ?? current.openingTime,
+          closingTime: parsed.data.closingTime ?? current.closingTime,
+          orderingEnabled: parsed.data.orderingEnabled ?? current.orderingEnabled,
+          availabilityOverride:
+            parsed.data.availabilityOverride !== undefined
+              ? normalizeAvailabilityOverride(parsed.data.availabilityOverride)
+              : current.availabilityOverride,
           deliveryMode: parsed.data.deliveryMode ?? current.deliveryMode,
+          sourceWebsiteUrl:
+            parsed.data.sourceWebsiteUrl !== undefined
+              ? parsed.data.sourceWebsiteUrl.trim()
+              : current.sourceWebsiteUrl,
+          pricingMode: parsed.data.pricingMode ?? current.pricingMode,
           isOpen: parsed.data.isOpen ?? current.isOpen,
           isNew: parsed.data.isNew ?? current.isNew,
           status: parsed.data.status ?? current.status,
@@ -8019,6 +9407,7 @@ app.delete(
           await tx.delete(paymentTransactions).where(inArray(paymentTransactions.orderId, orderIds));
           await tx.delete(orderStatusHistory).where(inArray(orderStatusHistory.orderId, orderIds));
           await tx.delete(orderEmailLogs).where(inArray(orderEmailLogs.orderId, orderIds));
+          await tx.delete(orderItems).where(inArray(orderItems.orderId, orderIds));
         }
         await tx.delete(commissionLedger).where(eq(commissionLedger.restaurantId, id));
         await tx.delete(restaurantPayouts).where(eq(restaurantPayouts.restaurantId, id));
@@ -8063,6 +9452,7 @@ app.post(
       description: z.string().default(''),
       imageUrl: z.string().default(IMG_BANGLA),
       price: z.number().int().positive(),
+      basePrice: z.number().int().positive().nullable().optional(),
       discountPrice: z.number().int().positive().nullable().optional(),
       inStock: z.boolean().default(true),
       isAvailable: z.boolean().default(true),
@@ -8086,6 +9476,19 @@ app.post(
         .limit(1);
       if (restRows.length === 0) return res.status(404).json({ error: 'Restaurant not found' });
 
+      const rest = restRows[0];
+      const baseVal = parsed.data.basePrice ?? null;
+      const computedPrice =
+        baseVal && normalizePricingMode(rest.pricingMode) === 'affiliate_markup'
+          ? computeAffiliateMarkedUpPrice({
+              basePrice: baseVal,
+              pricingMode: rest.pricingMode,
+              commissionType: rest.commissionType,
+              commissionRate: rest.commissionRate,
+              fixedCommission: rest.fixedCommission,
+            }).customerPrice
+          : parsed.data.price;
+
       const inserted = await db
         .insert(foodItems)
         .values({
@@ -8094,8 +9497,9 @@ app.post(
           name: parsed.data.name.trim(),
           nameBn: parsed.data.nameBn.trim(),
           description: parsed.data.description,
-          imageUrl: parsed.data.imageUrl.trim() || restRows[0].coverUrl || IMG_BANGLA,
-          price: parsed.data.price,
+          imageUrl: parsed.data.imageUrl.trim() || rest.coverUrl || IMG_BANGLA,
+          price: computedPrice,
+          basePrice: baseVal,
           discountPrice: parsed.data.discountPrice ?? null,
           inStock: parsed.data.inStock,
           isAvailable: parsed.data.isAvailable,
@@ -8106,8 +9510,14 @@ app.post(
               ? parsed.data.variationsJson
               : [{ name: 'Regular', priceDelta: 0 }],
           addonsJson: parsed.data.addonsJson ?? [],
+          menuVerifiedAt: new Date(),
         })
         .returning();
+
+      await db
+        .update(restaurants)
+        .set({ menuVerifiedAt: new Date(), updatedAt: new Date() })
+        .where(eq(restaurants.id, parsed.data.restaurantId));
 
       await db.insert(auditLogs).values({
         actorUid: req.user!.uid,
@@ -8144,6 +9554,7 @@ app.patch(
       description: z.string().optional(),
       imageUrl: z.string().optional(),
       price: z.number().int().positive().optional(),
+      basePrice: z.number().int().positive().nullable().optional(),
       discountPrice: z.number().int().positive().nullable().optional(),
       inStock: z.boolean().optional(),
       isAvailable: z.boolean().optional(),
@@ -8164,16 +9575,38 @@ app.patch(
       if (existing.length === 0) return res.status(404).json({ error: 'Product not found' });
       const cur = existing[0];
 
+      const nextBasePrice =
+        parsed.data.basePrice === undefined ? cur.basePrice : parsed.data.basePrice;
+      const targetRestId = parsed.data.restaurantId ?? cur.restaurantId;
+      let nextPrice = parsed.data.price ?? cur.price;
+      if (parsed.data.basePrice !== undefined && parsed.data.basePrice !== null && parsed.data.price === undefined) {
+        const restRows = await db
+          .select()
+          .from(restaurants)
+          .where(eq(restaurants.id, targetRestId))
+          .limit(1);
+        if (restRows[0] && normalizePricingMode(restRows[0].pricingMode) === 'affiliate_markup') {
+          nextPrice = computeAffiliateMarkedUpPrice({
+            basePrice: parsed.data.basePrice,
+            pricingMode: restRows[0].pricingMode,
+            commissionType: restRows[0].commissionType,
+            commissionRate: restRows[0].commissionRate,
+            fixedCommission: restRows[0].fixedCommission,
+          }).customerPrice;
+        }
+      }
+
       const updated = await db
         .update(foodItems)
         .set({
-          restaurantId: parsed.data.restaurantId ?? cur.restaurantId,
+          restaurantId: targetRestId,
           category: parsed.data.category?.trim() || cur.category,
           name: parsed.data.name?.trim() || cur.name,
           nameBn: parsed.data.nameBn?.trim() || cur.nameBn,
           description: parsed.data.description ?? cur.description,
           imageUrl: parsed.data.imageUrl?.trim() || cur.imageUrl,
-          price: parsed.data.price ?? cur.price,
+          price: nextPrice,
+          basePrice: nextBasePrice,
           discountPrice:
             parsed.data.discountPrice === undefined ? cur.discountPrice : parsed.data.discountPrice,
           inStock: parsed.data.inStock ?? cur.inStock,
@@ -8183,10 +9616,16 @@ app.patch(
           isPopular: parsed.data.isPopular ?? cur.isPopular,
           variationsJson: parsed.data.variationsJson ?? cur.variationsJson,
           addonsJson: parsed.data.addonsJson ?? cur.addonsJson,
+          menuVerifiedAt: new Date(),
           updatedAt: new Date(),
         })
         .where(eq(foodItems.id, id))
         .returning();
+
+      await db
+        .update(restaurants)
+        .set({ menuVerifiedAt: new Date(), updatedAt: new Date() })
+        .where(eq(restaurants.id, targetRestId));
 
       const visibilityChanged =
         parsed.data.isVisibleOnStorefront !== undefined &&
@@ -8246,8 +9685,10 @@ app.patch(
     const orderId = parsePositiveIntId(req.params.id);
     const schema = z.object({
       status: z.enum([
+        'pending_confirmation',
         'confirmed',
         'accepted',
+        'rejected',
         'preparing',
         'ready',
         'rider_assigned',
@@ -8298,7 +9739,7 @@ app.patch(
         const nextPaymentStatus =
           parsed.data.status === 'delivered' && order.paymentMethod === 'cod'
             ? 'paid'
-            : parsed.data.status === 'cancelled'
+            : parsed.data.status === 'cancelled' || parsed.data.status === 'rejected'
             ? order.paymentStatus === 'paid'
               ? 'refunded'
               : 'failed'
@@ -8312,8 +9753,8 @@ app.patch(
             riderName: nextRiderName,
             paymentStatus: nextPaymentStatus,
             cancelReason:
-              parsed.data.status === 'cancelled'
-                ? cleanNote || 'Cancelled by Admin'
+              parsed.data.status === 'cancelled' || parsed.data.status === 'rejected'
+                ? cleanNote || (parsed.data.status === 'rejected' ? 'Rejected by Admin/Restaurant' : 'Cancelled by Admin')
                 : order.cancelReason,
             updatedAt: new Date(),
           })
@@ -8330,11 +9771,15 @@ app.patch(
           actorUid: req.user!.uid,
         });
 
-        if (parsed.data.status === 'cancelled' && order.status !== 'cancelled') {
+        if (
+          (parsed.data.status === 'cancelled' || parsed.data.status === 'rejected') &&
+          order.status !== 'cancelled' &&
+          order.status !== 'rejected'
+        ) {
           await reverseOrderSplitFinancialsTx(
             tx,
             order,
-            cleanNote || 'Cancelled by Admin'
+            cleanNote || (parsed.data.status === 'rejected' ? 'Rejected by Admin/Restaurant' : 'Cancelled by Admin')
           );
         }
 
@@ -8836,6 +10281,7 @@ app.delete(
         await tx.delete(reviews).where(eq(reviews.orderId, orderId));
         await tx.delete(orderStatusHistory).where(eq(orderStatusHistory.orderId, orderId));
         await tx.delete(orderEmailLogs).where(eq(orderEmailLogs.orderId, orderId));
+        await tx.delete(orderItems).where(eq(orderItems.orderId, orderId));
         await tx.delete(orders).where(eq(orders.id, orderId));
       });
 

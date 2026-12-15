@@ -342,8 +342,22 @@ export function CustomerDashboard({
                       {ord.paymentMethod} · {ord.paymentStatus}
                     </p>
                   </div>
+                  {ord.status === 'delivered' &&
+                    ord.paymentSplitMode === 'pay_after_delivery_bkash' &&
+                    ord.paymentStatus !== 'paid' && (
+                      <button
+                        type="button"
+                        onClick={() => onTrackOrder(ord.id)}
+                        className="px-3.5 py-2 rounded-xl border border-[#E21B70] bg-[#FFF0F6] hover:bg-[#FCE4EE] text-[#E21B70] text-xs font-bold cursor-pointer"
+                      >
+                        {lang === 'bn'
+                          ? `বিকাশে ${formatBdt(ord.totalAmount, lang)} পে করুন`
+                          : `Pay ${formatBdt(ord.totalAmount, lang)} via bKash`}
+                      </button>
+                    )}
                   {!['delivered', 'cancelled'].includes(ord.status) &&
                     ord.paymentSplitMode !== 'full_online' &&
+                    ord.paymentSplitMode !== 'pay_after_delivery_bkash' &&
                     ord.paymentMethod !== 'cod' &&
                     (ord.cashDueToRider ?? ord.deliveryFee) > 0 &&
                     ord.cashCollectionStatus !== 'collected' && (

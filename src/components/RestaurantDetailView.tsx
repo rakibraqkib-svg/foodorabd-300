@@ -1,8 +1,37 @@
-import React, { useMemo, useState } from 'react';
-import { AlertCircle, ArrowLeft, CheckCircle2, Clock, Heart, MapPin, Plus, Search, Star, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  buildRestaurantUnavailableMessage,
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Copy,
+  Heart,
+  Info,
+  MapPin,
+  Minus,
+  Phone,
+  Plus,
+  Search,
+  ShoppingBag,
+  Star,
+  Ticket,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  computeRestaurantLiveStatus,
+  FOODRON_MENU_VERIFIED_DATE,
+} from '../lib/foodron-directory-logic';
+import {
+  getStoreEntityCopy,
+  normalizeStoreType,
+} from '../lib/foodron-shops-logic';
+import {
   calculateCartItemUnitPrice,
+  calculateCartSubtotal,
   formatBdt,
   formatDurationEstimate,
   getDishStockStatusMeta,
@@ -10,7 +39,76 @@ import {
   type CartItemInput,
 } from '../lib/marketplace-logic';
 import { DhakaMapPicker } from './DhakaMapPicker';
-import type { FoodItem, Lang, Restaurant, ReviewItem } from '../types/marketplace';
+import { MobileCardSlider } from './MobileCardSlider';
+import type { Coupon, FoodItem, Lang, Restaurant, ReviewItem } from '../types/marketplace';
+
+interface ShopHorizontalShelfProps {
+  ariaLabel: string;
+  children: React.ReactNode;
+}
+
+function ShopHorizontalShelf({ ariaLabel, children }: ShopHorizontalShelfProps) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollBounds = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateScrollBounds();
+    const el = scrollerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => updateScrollBounds());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [children, updateScrollBounds]);
+
+  const scrollByDir = (dir: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const step = Math.max(260, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({ left: dir * step, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="relative group/shelf">
+      <div
+        ref={scrollerRef}
+        onScroll={updateScrollBounds}
+        role="region"
+        aria-label={ariaLabel}
+        className="flex items-stretch gap-3 overflow-x-auto scroll-smooth snap-x pb-1 no-scrollbar"
+      >
+        {children}
+      </div>
+      {canScrollLeft && (
+        <button
+          type="button"
+          aria-label={`Previous in ${ariaLabel}`}
+          onClick={() => scrollByDir(-1)}
+          className="hidden md:flex transition-opacity absolute left-1 top-[38%] -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-white border border-neutral-200 shadow-md items-center justify-center text-[#2E3138] hover:text-[#E21B70]"
+        >
+          <ChevronLeft className="w-4 h-4" />
+        </button>
+      )}
+      {canScrollRight && (
+        <button
+          type="button"
+          aria-label={`Next in ${ariaLabel}`}
+          onClick={() => scrollByDir(1)}
+          className="hidden md:flex transition-opacity absolute right-1 top-[38%] -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-white border border-neutral-200 shadow-md items-center justify-center text-[#2E3138] hover:text-[#E21B70]"
+        >
+          <ChevronRight className="w-4 h-4" />
+        </button>
+      )}
+    </div>
+  );
+}
 
 interface RestaurantDetailViewProps {
   restaurant: Restaurant;
@@ -22,6 +120,14 @@ interface RestaurantDetailViewProps {
   isFavorited: boolean;
   onToggleFavorite: (restaurantId: number) => void;
   onAddToCart: (item: CartItemInput) => void;
+  cartItems?: CartItemInput[];
+  cartRestaurant?: Restaurant | null;
+  serviceFee?: number;
+  coupons?: Coupon[];
+  onCopyCoupon?: (code: string) => void;
+  onUpdateCartQty?: (idx: number, delta: number) => void;
+  onRemoveCartItem?: (idx: number) => void;
+  onOpenCheckout?: () => void;
   onBack: () => void;
 }
 
@@ -35,11 +141,22 @@ export function RestaurantDetailView({
   isFavorited,
   onToggleFavorite,
   onAddToCart,
+  cartItems = [],
+  cartRestaurant = null,
+  serviceFee = 10,
+  coupons = [],
+  onCopyCoupon,
+  onUpdateCartQty,
+  onRemoveCartItem,
+  onOpenCheckout,
   onBack,
 }: RestaurantDetailViewProps) {
   const [menuSearch, setMenuSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [activeFood, setActiveFood] = useState<FoodItem | null>(null);
+  const [shopInfoOpen, setShopInfoOpen] = useState(false);
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
+  const [copiedVoucher, setCopiedVoucher] = useState<string | null>(null);
   const [routeSwapped, setRouteSwapped] = useState(false);
 
   // Customization modal state
@@ -48,9 +165,36 @@ export function RestaurantDetailView({
   const [qty, setQty] = useState(1);
   const [specialNote, setSpecialNote] = useState('');
 
-  const storeUnavailable = restaurant.status !== 'approved' || !restaurant.isOpen;
-  const unavailableBannerText = storeUnavailable
-    ? buildRestaurantUnavailableMessage(restaurant.name, restaurant.status, restaurant.isOpen, lang)
+  useEffect(() => {
+    if (!shopInfoOpen && !activeFood) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (activeFood) setActiveFood(null);
+        else if (shopInfoOpen) setShopInfoOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [shopInfoOpen, activeFood]);
+
+  const storeType = normalizeStoreType(restaurant.storeType);
+  const isShop = storeType === 'shop';
+  const storeCopy = getStoreEntityCopy(storeType, lang);
+  const liveStatus = computeRestaurantLiveStatus(restaurant);
+  const storeUnavailable = !liveStatus.canOrder;
+  const verifiedRaw = restaurant.menuVerifiedAt || restaurant.lastSyncedAt || FOODRON_MENU_VERIFIED_DATE;
+  const verifiedDateLabel = new Date(verifiedRaw).toLocaleDateString(
+    lang === 'bn' ? 'bn-BD' : 'en-GB',
+    { day: 'numeric', month: 'short', year: 'numeric' }
+  );
+  const unavailableBannerText = !liveStatus.orderingEnabled
+    ? lang === 'bn'
+      ? liveStatus.directoryNoticeBn
+      : liveStatus.directoryNoticeEn
+    : !liveStatus.isOpenNow
+    ? lang === 'bn'
+      ? `${restaurant.nameBn || restaurant.name} বর্তমানে ${liveStatus.labelBn}। খোলার সময়: ${restaurant.openingHours}।`
+      : `${restaurant.name} is currently ${liveStatus.labelEn}. Opening hours: ${restaurant.openingHours}.`
     : null;
 
   const categories = useMemo(() => {
@@ -66,12 +210,47 @@ export function RestaurantDetailView({
         return (
           item.name.toLowerCase().includes(q) ||
           item.nameBn.toLowerCase().includes(q) ||
-          item.description.toLowerCase().includes(q)
+          item.description.toLowerCase().includes(q) ||
+          item.category.toLowerCase().includes(q)
         );
       }
       return true;
     });
   }, [items, selectedCategory, menuSearch]);
+
+  const groupedSections = useMemo(() => {
+    if (selectedCategory !== 'All' || menuSearch.trim()) {
+      const catName =
+        selectedCategory !== 'All'
+          ? selectedCategory
+          : storeCopy.matchingSearch;
+      return filteredItems.length > 0 ? [{ category: catName, items: filteredItems }] : [];
+    }
+    const groups: Array<{ category: string; items: FoodItem[] }> = [];
+    const popularItems = filteredItems.filter((i) => i.isPopular);
+    if (popularItems.length > 0 && categories.length > 2) {
+      groups.push({
+        category: storeCopy.popularLabel,
+        items: popularItems,
+      });
+    }
+    const rawCats = categories.filter((c) => c !== 'All');
+    for (const cat of rawCats) {
+      const catItems = filteredItems.filter((i) => i.category === cat);
+      if (catItems.length > 0) {
+        groups.push({ category: cat, items: catItems });
+      }
+    }
+    return groups;
+  }, [filteredItems, selectedCategory, menuSearch, categories, lang]);
+
+  const applicableVouchers = useMemo(
+    () =>
+      coupons.filter(
+        (c) => c.isActive && (!c.restaurantId || c.restaurantId === restaurant.id)
+      ),
+    [coupons, restaurant.id]
+  );
 
   const openFoodModal = (food: FoodItem) => {
     setActiveFood(food);
@@ -79,6 +258,32 @@ export function RestaurantDetailView({
     setSelectedAddons([]);
     setQty(1);
     setSpecialNote('');
+  };
+
+  const handleQuickPlusClick = (food: FoodItem, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const stockMeta = getDishStockStatusMeta(food.inStock, food.isAvailable, lang);
+    if (!stockMeta.isOrderable || storeUnavailable) return;
+    const hasChoices =
+      (food.variationsJson && food.variationsJson.length > 1) ||
+      (food.addonsJson && food.addonsJson.length > 0);
+    if (hasChoices) {
+      openFoodModal(food);
+      return;
+    }
+    onAddToCart({
+      foodItemId: food.id,
+      restaurantId: restaurant.id,
+      name: food.name,
+      nameBn: food.nameBn,
+      imageUrl: food.imageUrl,
+      basePrice: food.price,
+      discountPrice: food.discountPrice,
+      variationName: food.variationsJson?.[0]?.name || undefined,
+      variationDelta: food.variationsJson?.[0]?.priceDelta || 0,
+      addons: [],
+      quantity: 1,
+    });
   };
 
   const activeVariationDelta = useMemo(() => {
@@ -114,99 +319,182 @@ export function RestaurantDetailView({
     setActiveFood(null);
   };
 
+  const handleCopyVoucher = (code: string) => {
+    navigator.clipboard?.writeText(code);
+    setCopiedVoucher(code);
+    onCopyCoupon?.(code);
+    window.setTimeout(() => {
+      setCopiedVoucher((prev) => (prev === code ? null : prev));
+    }, 2200);
+  };
+
+  // Cart sidebar calculations
+  const cartSubtotal = calculateCartSubtotal(cartItems);
+  const activeDeliveryFee = cartItems.length > 0 ? (cartRestaurant?.deliveryFee ?? restaurant.deliveryFee ?? 60) : 0;
+  const activeServiceFee = cartItems.length > 0 ? serviceFee : 0;
+  const cartGrandTotal = cartSubtotal + activeDeliveryFee + activeServiceFee;
+
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+    <div className="max-w-[1400px] mx-auto px-3.5 sm:px-6 pt-4 pb-24 lg:py-5">
       <button
         type="button"
         onClick={onBack}
         className="inline-flex items-center gap-2 text-sm font-medium text-neutral-600 hover:text-[#E21B70] mb-4 transition-colors"
       >
         <ArrowLeft className="w-4 h-4" />
-        <span>{lang === 'bn' ? 'সব রেস্টুরেন্টে ফিরে যান' : 'Back to all restaurants'}</span>
+        <span>{storeCopy.backLabel}</span>
       </button>
 
-      {/* Restaurant Hero Card */}
-      <div className="bg-white rounded-2xl border border-neutral-200 shadow-[0_1px_4px_rgba(0,0,0,0.05)] overflow-hidden mb-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-          <div className="lg:col-span-5 relative h-56 lg:h-auto min-h-[220px] bg-neutral-100">
+      {/* Top Store Banner (Shop mode matches Image 1 clean banner; Restaurant mode keeps Image 3 metadata card) */}
+      {isShop ? (
+        <div
+          data-testid="shop-top-banner"
+          className="relative h-36 sm:h-48 lg:h-52 rounded-2xl border border-neutral-200 shadow-[0_1px_4px_rgba(0,0,0,0.05)] overflow-hidden mb-5 bg-neutral-100"
+        >
+          <img
+            src={restaurant.coverUrl}
+            alt={restaurant.name}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent" />
+          <div className="absolute top-3 left-3 flex flex-wrap items-center gap-2">
+            <span
+              data-testid="restaurant-live-status-badge"
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold shadow-sm ${
+                liveStatus.code === 'open_now'
+                  ? 'bg-emerald-600 text-white'
+                  : liveStatus.code === 'closed'
+                  ? 'bg-neutral-900/90 text-white'
+                  : 'bg-amber-600 text-white'
+              }`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-white" />
+              <span>{lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}</span>
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-white/95 text-[#2E3138] text-xs font-bold shadow-sm">
+              {restaurant.area}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onToggleFavorite(restaurant.id)}
+            aria-label={isFavorited ? 'Remove from favorites' : 'Save shop'}
+            className={`absolute top-3 right-3 p-2.5 rounded-full bg-white/95 shadow-md transition-colors ${
+              isFavorited ? 'text-[#E21B70]' : 'text-neutral-600 hover:text-[#E21B70]'
+            }`}
+          >
+            <Heart className={`w-5 h-5 ${isFavorited ? 'fill-[#E21B70]' : ''}`} />
+          </button>
+        </div>
+      ) : (
+        <div className="bg-white rounded-2xl border border-neutral-200 shadow-[0_1px_4px_rgba(0,0,0,0.05)] overflow-hidden mb-6">
+          <div className="relative h-40 sm:h-52 bg-neutral-100">
             <img
               src={restaurant.coverUrl}
               alt={restaurant.name}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+
+            {/* Status & Favorite Overlays */}
+            <div className="absolute top-3 left-3 flex flex-wrap items-center gap-2">
+              <span
+                data-testid="restaurant-live-status-badge"
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold shadow-sm ${
+                  liveStatus.code === 'open_now'
+                    ? 'bg-emerald-600 text-white'
+                    : liveStatus.code === 'closed'
+                    ? 'bg-neutral-900/90 text-white'
+                    : 'bg-amber-600 text-white'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                <span>{lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}</span>
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-white/95 text-[#2E3138] text-xs font-bold shadow-sm">
+                {restaurant.area}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onToggleFavorite(restaurant.id)}
+              aria-label={isFavorited ? 'Remove from favorites' : 'Save restaurant'}
+              className={`absolute top-3 right-3 p-2.5 rounded-full bg-white/95 shadow-md transition-colors ${
+                isFavorited ? 'text-[#E21B70]' : 'text-neutral-600 hover:text-[#E21B70]'
+              }`}
+            >
+              <Heart className={`w-5 h-5 ${isFavorited ? 'fill-[#E21B70]' : ''}`} />
+            </button>
           </div>
 
-          <div className="lg:col-span-7 p-6 flex flex-col justify-between gap-4">
-            <div>
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex items-start gap-3.5 min-w-0">
-                  {restaurant.logoUrl && (
-                    <img
-                      src={restaurant.logoUrl}
-                      alt={`${restaurant.name} logo`}
-                      referrerPolicy="no-referrer"
-                      className="w-14 h-14 rounded-2xl object-cover border border-neutral-200 bg-white shadow-xs shrink-0 mt-0.5"
-                    />
-                  )}
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-neutral-500 mb-1">
-                      {restaurant.cuisine} · {restaurant.priceTier} · {restaurant.area}
-                    </p>
-                    <h1 className="text-2xl sm:text-3xl font-bold text-[#2E3138] tracking-tight">
-                      {lang === 'bn' ? restaurant.nameBn : restaurant.name}
-                    </h1>
-                    <p className="text-sm text-neutral-600 mt-1">{restaurant.description}</p>
-                  </div>
+          <div className="p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-2 min-w-0">
+              <div className="flex flex-wrap items-center gap-3">
+                {restaurant.logoUrl && (
+                  <img
+                    src={restaurant.logoUrl}
+                    alt={`${restaurant.name} logo`}
+                    referrerPolicy="no-referrer"
+                    className="w-12 h-12 rounded-xl object-cover border border-neutral-200 bg-white shadow-xs shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <h1 className="text-lg sm:text-2xl font-extrabold text-[#2E3138] tracking-tight leading-tight line-clamp-2">
+                    {lang === 'bn' ? restaurant.nameBn : restaurant.name}
+                  </h1>
+                  <p className="text-xs text-neutral-500 line-clamp-2 sm:truncate mt-0.5">
+                    {restaurant.cuisine} · {restaurant.priceTier} · {restaurant.address}
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleFavorite(restaurant.id)}
-                  aria-label={isFavorited ? 'Remove from favorites' : 'Save restaurant'}
-                  className={`p-2.5 rounded-full border transition-colors shrink-0 ${
-                    isFavorited
-                      ? 'bg-[#FFF0F6] border-[#E21B70] text-[#E21B70]'
-                      : 'border-neutral-200 text-neutral-500 hover:border-[#E21B70]'
-                  }`}
-                >
-                  <Heart className={`w-5 h-5 ${isFavorited ? 'fill-[#E21B70]' : ''}`} />
-                </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-4 text-sm text-neutral-700 tabular-nums">
-                <span className="inline-flex items-center gap-1 font-semibold text-[#2E3138]">
+              <div className="flex flex-wrap items-center gap-x-2.5 sm:gap-x-3 gap-y-1.5 text-xs sm:text-sm text-neutral-700 tabular-nums">
+                <span className="inline-flex items-center gap-1 font-bold text-[#2E3138]">
                   <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
                   {restaurant.rating} ({restaurant.reviewCount.toLocaleString()}+)
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1">
-                  <Clock className="w-4 h-4 text-neutral-500" />
+                  <Clock className="w-3.5 h-3.5 text-neutral-500" />
                   {formatDurationEstimate(restaurant.deliveryTimeMin, lang)}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  {lang === 'bn' ? 'ডেলিভারি ফি' : 'Delivery'}:{' '}
+                  {lang === 'bn' ? 'ডেলিভারি' : 'Delivery'}:{' '}
                   <strong className="text-[#E21B70]">{formatBdt(restaurant.deliveryFee, lang)}</strong>
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  {lang === 'bn' ? 'ন্যূনতম অর্ডার' : 'Min order'}: {formatBdt(restaurant.minOrder, lang)}
+                  {lang === 'bn' ? 'ন্যূনতম' : 'Min order'}: {formatBdt(restaurant.minOrder, lang)}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span
+                  data-testid="restaurant-menu-verified-date"
+                  className="text-xs text-neutral-500"
+                >
+                  {storeCopy.verifiedLabel} {verifiedDateLabel}
                 </span>
               </div>
             </div>
 
-            <div className="pt-4 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500">
-              <span className="inline-flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-[#E21B70]" />
-                {restaurant.address}
-              </span>
-              <span>
-                {lang === 'bn' ? 'খোলা থাকে:' : 'Hours:'} {restaurant.openingHours}
-              </span>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full lg:w-auto">
+              {/* Image 3: "Shop and fee information" button */}
+              <button
+                type="button"
+                data-testid="shop-fee-info-btn"
+                onClick={() => setShopInfoOpen(true)}
+                className="w-full sm:w-auto justify-center inline-flex items-center gap-2 px-4 py-2.5 sm:py-2 rounded-xl border border-neutral-300 bg-white hover:border-[#E21B70] hover:text-[#E21B70] text-xs font-bold text-[#2E3138] transition-colors shadow-2xs"
+              >
+                <Info className="w-4 h-4 text-[#E21B70]" />
+                <span>{storeCopy.infoBtnLabel}</span>
+              </button>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {unavailableBannerText && (
         <div
@@ -217,227 +505,807 @@ export function RestaurantDetailView({
           <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-0.5">
             <p className="font-bold">
-              {lang === 'bn'
+              {!liveStatus.orderingEnabled
+                ? lang === 'bn'
+                  ? 'অনলাইন অর্ডারিং বর্তমানে বন্ধ'
+                  : 'Ordering Currently Paused'
+                : lang === 'bn'
                 ? 'এই রেস্টুরেন্টটি এখন অর্ডার নিচ্ছে না'
-                : 'Restaurant Currently Unavailable for Orders'}
+                : `Restaurant ${liveStatus.labelEn}`}
             </p>
             <p className="text-amber-800">{unavailableBannerText}</p>
           </div>
         </div>
       )}
 
-      {/* Menu Controls & Grid + Map/Reviews Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        <div className="lg:col-span-8">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                    selectedCategory === cat
-                      ? 'bg-[#E21B70] text-white'
-                      : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
+      {/* Image 3: 3-Column Store Layout (Left Categories | Center Menu & Vouchers | Right Sticky Cart) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Column 1: Left Sticky Categories Sidebar (Desktop; in Shop mode includes Shop Name + Shop and fee information card matching Image 1) */}
+        <aside className="lg:col-span-2 lg:sticky lg:top-24 space-y-3">
+          {isShop && (
+            <div className="lg:hidden bg-white rounded-2xl border border-neutral-200 p-3.5 shadow-2xs flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h1 className="text-sm sm:text-base font-extrabold text-[#2E3138] truncate">
+                  {lang === 'bn' ? restaurant.nameBn : restaurant.name}
+                </h1>
+                <p className="text-[11px] text-neutral-500 truncate">
+                  {formatDurationEstimate(restaurant.deliveryTimeMin, lang)} ·{' '}
+                  {formatBdt(restaurant.deliveryFee, lang)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShopInfoOpen(true)}
+                className="px-3 py-1.5 rounded-lg border border-neutral-300 bg-white hover:border-[#E21B70] text-[11px] font-bold text-[#2E3138] shrink-0"
+              >
+                {storeCopy.infoBtnLabel}
+              </button>
             </div>
+          )}
 
-            <div className="relative min-w-[220px]">
-              <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={menuSearch}
-                onChange={(e) => setMenuSearch(e.target.value)}
-                placeholder={lang === 'bn' ? 'মেনুতে খুঁজুন...' : 'Search in menu...'}
-                className="w-full pl-9 pr-3 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:border-[#E21B70]"
-              />
+          <div className="hidden lg:block bg-white rounded-2xl border border-neutral-200 p-3 shadow-2xs space-y-3">
+            {isShop && (
+              <div className="space-y-2 pb-3 border-b border-neutral-100">
+                <h1 className="text-sm font-extrabold text-[#2E3138] leading-snug">
+                  {lang === 'bn' ? restaurant.nameBn : restaurant.name}
+                </h1>
+                <button
+                  type="button"
+                  data-testid="shop-fee-info-btn"
+                  onClick={() => setShopInfoOpen(true)}
+                  className="w-full py-1.5 px-2.5 rounded-lg border border-neutral-300 bg-white hover:border-[#E21B70] hover:text-[#E21B70] text-[11px] font-bold text-[#2E3138] text-center transition-colors"
+                >
+                  {storeCopy.infoBtnLabel}
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <h2 className="px-2 py-1 text-xs font-extrabold text-[#2E3138]">
+                {lang === 'bn' ? 'ক্যাটাগরি' : 'Categories'}
+              </h2>
+              <nav aria-label="Menu categories" className="space-y-0.5">
+                {categories.map((cat) => {
+                  const active = selectedCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat)}
+                      className={`w-full px-2.5 py-2 rounded-xl text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors ${
+                        active
+                          ? 'bg-[#FFF0F6] text-[#E21B70] font-bold'
+                          : 'text-[#2E3138] hover:bg-neutral-100'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {cat === 'All' && isShop ? (lang === 'bn' ? 'সব পণ্য' : 'All Products') : cat}
+                      </span>
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          active ? 'text-[#E21B70]' : 'text-neutral-400'
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+              </nav>
             </div>
           </div>
 
-          {filteredItems.length === 0 ? (
-            <div className="p-8 text-center border border-neutral-200 rounded-xl text-neutral-500 text-sm">
-              {lang === 'bn' ? 'এই ক্যাটাগরিতে কোনো খাবার পাওয়া যায়নি' : 'No dishes match your menu filter.'}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {filteredItems.map((food) => {
-                const effectivePrice = food.discountPrice || food.price;
-                const stockMeta = getDishStockStatusMeta(food.inStock, food.isAvailable, lang);
-                const itemDisabled = !stockMeta.isOrderable || storeUnavailable;
-                return (
-                  <div
-                    key={food.id}
-                    className={`flex justify-between gap-3 p-4 rounded-xl border border-neutral-200 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)] transition-all duration-200 ${
-                      itemDisabled ? 'opacity-75 bg-neutral-50/70' : 'hover:-translate-y-0.5 hover:shadow-md'
-                    }`}
-                  >
-                    <div className="flex-1 flex flex-col justify-between min-w-0">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5 mb-1">
-                          <p className="text-[11px] font-medium text-neutral-500">
-                            {food.category}
-                            {food.isPopular ? ` · ${lang === 'bn' ? 'জনপ্রিয়' : 'Popular'}` : ''}
+          {/* Mobile Category Strip */}
+          <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-3.5 py-2 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                  selectedCategory === cat
+                    ? 'bg-[#E21B70] text-white'
+                    : 'bg-white border border-neutral-200 text-neutral-700'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </aside>
+
+        {/* Column 2: Center Search Bar + Voucher Strip + Category Grids with "+" Quick-Add Cards */}
+        <div className="lg:col-span-7 space-y-6 min-w-0">
+          {/* Pill Menu Search Bar */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-neutral-400 absolute left-4 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={menuSearch}
+              onChange={(e) => setMenuSearch(e.target.value)}
+              placeholder={storeCopy.searchPlaceholder}
+              className="w-full pl-11 pr-4 py-2.5 text-sm bg-neutral-100/90 border border-neutral-200 rounded-full focus:outline-none focus:bg-white focus:border-[#E21B70] transition-colors"
+            />
+          </div>
+
+          {/* Image 1 & 3: "Apply a voucher at checkout!" Horizontal Strip */}
+          {applicableVouchers.length > 0 && liveStatus.orderingEnabled && (
+            <section
+              data-testid="menu-voucher-strip"
+              className="space-y-2.5"
+            >
+              <h2 className="text-sm sm:text-base font-extrabold text-[#2E3138]">
+                {lang === 'bn' ? 'চেকআউটে ভাউচার ব্যবহার করুন!' : 'Apply a voucher at checkout!'}
+              </h2>
+              {(() => {
+                const voucherCards = applicableVouchers.map((c) => {
+                  const isCopied = copiedVoucher === c.code;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => handleCopyVoucher(c.code)}
+                      className="min-w-[235px] max-w-[260px] shrink-0 snap-start text-left rounded-2xl border border-neutral-200 bg-white hover:border-[#E21B70] p-3 shadow-2xs transition-colors flex flex-col justify-between gap-2"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <span className="w-7 h-7 rounded-lg bg-[#E21B70] text-white flex items-center justify-center shrink-0">
+                          <Ticket className="w-3.5 h-3.5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-extrabold text-xs text-[#2E3138] truncate">
+                              {c.code}
+                            </span>
+                            <span className="text-[10px] font-bold text-[#E21B70] inline-flex items-center gap-0.5 shrink-0">
+                              {isCopied ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  {lang === 'bn' ? 'কপি' : 'Copied'}
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-2.5 h-2.5" />
+                                  {lang === 'bn' ? 'কপি' : 'Copy'}
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-semibold text-neutral-700 truncate mt-0.5">
+                            {c.title}
                           </p>
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-neutral-500 border-t border-dashed border-neutral-200 pt-1.5 tabular-nums">
+                        {lang === 'bn'
+                          ? `ন্যূনতম অর্ডার ${formatBdt(c.minOrder, lang)}`
+                          : `Min. order ${formatBdt(c.minOrder, lang)}`}
+                      </p>
+                    </button>
+                  );
+                });
+                return isShop ? (
+                  <ShopHorizontalShelf ariaLabel="Shop vouchers">
+                    {voucherCards}
+                  </ShopHorizontalShelf>
+                ) : (
+                  <div className="flex items-stretch gap-3 overflow-x-auto pb-1">
+                    {voucherCards}
+                  </div>
+                );
+              })()}
+            </section>
+          )}
+
+          {/* Menu / Shop Product Sections */}
+          {groupedSections.length === 0 ? (
+            <div className="p-10 bg-white text-center border border-neutral-200 rounded-2xl text-neutral-500 text-sm">
+              {storeCopy.emptySearch}
+            </div>
+          ) : isShop ? (
+            <div className="space-y-7" data-testid="shop-detail-sections">
+              {selectedCategory !== 'All' && !menuSearch.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategory('All')}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#E21B70] hover:underline"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'সব ক্যাটাগরিতে ফিরুন' : 'All categories'}</span>
+                </button>
+              )}
+
+              {groupedSections.map((group) => {
+                const useHorizontalCarousel =
+                  selectedCategory === 'All' && !menuSearch.trim();
+                const shopCards = group.items.map((food) => {
+                  const effectivePrice = food.discountPrice || food.price;
+                  const stockMeta = getDishStockStatusMeta(food.inStock, food.isAvailable, lang);
+                  const itemDisabled = !stockMeta.isOrderable || storeUnavailable;
+                  const discountPercent =
+                    food.discountPrice && food.discountPrice < food.price
+                      ? Math.round(((food.price - food.discountPrice) / food.price) * 100)
+                      : 0;
+
+                  return (
+                    <div
+                      key={`${group.category}-${food.id}`}
+                      onClick={() => openFoodModal(food)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter' || ev.key === ' ') {
+                          ev.preventDefault();
+                          openFoodModal(food);
+                        }
+                      }}
+                      className={`${
+                        useHorizontalCarousel
+                          ? 'w-[140px] sm:w-[152px] shrink-0 snap-start'
+                          : ''
+                      } group text-left flex flex-col cursor-pointer ${
+                        !stockMeta.isOrderable ? 'opacity-65' : ''
+                      }`}
+                    >
+                      <div className="relative aspect-square rounded-xl bg-white border border-neutral-200/80 overflow-hidden p-1.5 group-hover:border-[#E21B70]/50 group-hover:shadow-sm transition-all">
+                        <img
+                          src={food.imageUrl}
+                          alt={food.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover rounded-lg group-hover:scale-105 transition-transform duration-300"
+                        />
+
+                        {!stockMeta.isOrderable && (
                           <span
                             data-testid={`dish-stock-badge-${food.id}`}
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                              stockMeta.isOrderable
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
-                                : 'bg-red-50 text-red-700 border border-red-200/80'
-                            }`}
+                            className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-extrabold shadow-2xs"
                           >
-                            {stockMeta.isOrderable ? (
-                              <CheckCircle2 className="w-2.5 h-2.5" />
-                            ) : (
-                              <X className="w-2.5 h-2.5" />
-                            )}
+                            <X className="w-2.5 h-2.5" />
                             <span>{stockMeta.label}</span>
                           </span>
-                        </div>
-                        <h3 className="font-semibold text-[#2E3138] text-base leading-snug truncate">
-                          {lang === 'bn' ? food.nameBn : food.name}
-                        </h3>
-                        <p className="text-xs text-neutral-500 mt-1 line-clamp-2">
-                          {food.description}
-                        </p>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={itemDisabled}
+                          onClick={(e) => handleQuickPlusClick(food, e)}
+                          aria-label={`Add ${food.name}`}
+                          className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-white shadow-md border border-neutral-200 flex items-center justify-center text-[#2E3138] hover:bg-[#E21B70] hover:text-white hover:border-[#E21B70] disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-[#2E3138] transition-colors"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
                       </div>
 
-                      <div className="flex items-center justify-between mt-3">
-                        <div className="flex items-baseline gap-2 tabular-nums">
-                          <span className="font-bold text-[#2E3138]">
+                      <div className="pt-2 px-0.5 space-y-1">
+                        <div className="flex flex-wrap items-baseline gap-1.5 tabular-nums">
+                          <span className="font-extrabold text-[13px] text-[#E21B70]">
                             {formatBdt(effectivePrice, lang)}
                           </span>
                           {food.discountPrice && food.discountPrice < food.price && (
-                            <span className="text-xs text-neutral-400 line-through">
+                            <span className="text-[11px] text-neutral-400 line-through">
                               {formatBdt(food.price, lang)}
                             </span>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          disabled={itemDisabled}
-                          onClick={() => openFoodModal(food)}
-                          aria-label={`Add ${food.name}`}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FFF0F6] text-[#E21B70] hover:bg-[#E21B70] hover:text-white disabled:opacity-50 disabled:bg-neutral-100 disabled:text-neutral-500 transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>
-                            {storeUnavailable
-                              ? lang === 'bn'
-                                ? 'বন্ধ'
-                                : 'Closed'
-                              : !stockMeta.isOrderable
-                              ? stockMeta.label
-                              : lang === 'bn'
-                              ? 'যোগ করুন'
-                              : 'Add'}
-                          </span>
-                        </button>
+
+                        {discountPercent > 0 && (
+                          <div>
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-[#FFF0F6] text-[#E21B70] text-[10px] font-bold">
+                              {discountPercent}% off
+                            </span>
+                          </div>
+                        )}
+
+                        <h3 className="font-medium text-xs text-[#2E3138] leading-snug line-clamp-2">
+                          {lang === 'bn' ? food.nameBn : food.name}
+                        </h3>
                       </div>
                     </div>
+                  );
+                });
 
-                    <div className="w-24 h-24 rounded-lg overflow-hidden bg-neutral-100 shrink-0">
-                      <img
-                        src={food.imageUrl}
-                        alt={food.name}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
+                return (
+                  <section key={group.category} className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-base sm:text-lg font-extrabold text-[#2E3138]">
+                        {group.category}
+                      </h2>
+                      {selectedCategory === 'All' && categories.includes(group.category) && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCategory(group.category)}
+                          className="text-xs font-bold text-[#E21B70] hover:underline"
+                        >
+                          {lang === 'bn' ? 'সব দেখুন' : 'View All'}
+                        </button>
+                      )}
                     </div>
+
+                    {useHorizontalCarousel ? (
+                      <ShopHorizontalShelf ariaLabel={group.category}>
+                        {shopCards}
+                      </ShopHorizontalShelf>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3">
+                        {shopCards}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-7">
+              {groupedSections.map((group) => (
+                <section key={group.category} className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-base sm:text-lg font-extrabold text-[#2E3138]">
+                      {group.category}
+                    </h2>
+                    {selectedCategory === 'All' && categories.includes(group.category) && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCategory(group.category)}
+                        className="text-xs font-bold text-[#E21B70] hover:underline"
+                      >
+                        {lang === 'bn' ? 'সব দেখুন' : 'View All'}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Compact Image-3 Product Grid with Bottom-Right "+" Circular Quick-Add (Slider on Mobile for Popular) */}
+                  {(() => {
+                    const isPopularSlider =
+                      group.category === storeCopy.popularLabel && group.items.length > 1;
+                    const cards = group.items.map((food) => {
+                      const effectivePrice = food.discountPrice || food.price;
+                      const stockMeta = getDishStockStatusMeta(food.inStock, food.isAvailable, lang);
+                      const itemDisabled = !stockMeta.isOrderable || storeUnavailable;
+                      const discountPercent =
+                        food.discountPrice && food.discountPrice < food.price
+                          ? Math.round(((food.price - food.discountPrice) / food.price) * 100)
+                          : 0;
+
+                      return (
+                        <div
+                          key={`${group.category}-${food.id}`}
+                          onClick={() => openFoodModal(food)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(ev) => {
+                            if (ev.key === 'Enter' || ev.key === ' ') {
+                              ev.preventDefault();
+                              openFoodModal(food);
+                            }
+                          }}
+                          className={`${
+                            isPopularSlider
+                              ? 'w-[62vw] max-w-[230px] shrink-0 snap-start md:w-auto md:max-w-none '
+                              : ''
+                          }group text-left bg-white rounded-2xl border border-neutral-200/90 p-2.5 flex flex-col justify-between transition-all cursor-pointer ${
+                            !stockMeta.isOrderable
+                              ? 'opacity-70 bg-neutral-50'
+                              : 'hover:border-[#E21B70]/50 hover:shadow-sm'
+                          }`}
+                        >
+                          <div>
+                            <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-neutral-100 mb-2.5">
+                              <img
+                                src={food.imageUrl}
+                                alt={food.name}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                              <span
+                                data-testid={`dish-stock-badge-${food.id}`}
+                                className={`absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold shadow-2xs ${
+                                  stockMeta.isOrderable
+                                    ? 'bg-white/95 text-emerald-700'
+                                    : 'bg-red-600 text-white'
+                                }`}
+                              >
+                                {stockMeta.isOrderable ? (
+                                  <CheckCircle2 className="w-2.5 h-2.5" />
+                                ) : (
+                                  <X className="w-2.5 h-2.5" />
+                                )}
+                                <span>{stockMeta.label}</span>
+                              </span>
+
+                              {/* Circular "+" Quick-Add / Customize Button matching Image 3 */}
+                              <button
+                                type="button"
+                                disabled={itemDisabled}
+                                onClick={(e) => handleQuickPlusClick(food, e)}
+                                aria-label={`Add ${food.name}`}
+                                className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-white shadow-md border border-neutral-200 flex items-center justify-center text-[#2E3138] hover:bg-[#E21B70] hover:text-white hover:border-[#E21B70] disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-[#2E3138] transition-colors"
+                              >
+                                <Plus className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-baseline gap-1.5 tabular-nums">
+                                <span className="font-extrabold text-sm text-[#E21B70]">
+                                  {formatBdt(effectivePrice, lang)}
+                                </span>
+                                {food.discountPrice && food.discountPrice < food.price && (
+                                  <span className="text-[11px] text-neutral-400 line-through">
+                                    {formatBdt(food.price, lang)}
+                                  </span>
+                                )}
+                              </div>
+
+                              {discountPercent > 0 && (
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-[#FFF0F6] text-[#E21B70] text-[10px] font-extrabold">
+                                  {discountPercent}% off
+                                </span>
+                              )}
+
+                              <h3 className="font-bold text-xs sm:text-[13px] text-[#2E3138] leading-snug line-clamp-2">
+                                {lang === 'bn' ? food.nameBn : food.name}
+                              </h3>
+                              <p className="text-[11px] text-neutral-500 line-clamp-1">
+                                {food.description}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    });
+
+                    return isPopularSlider ? (
+                      <MobileCardSlider
+                        breakpoint="md"
+                        desktopGridClassName="md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 md:gap-3.5"
+                        ariaLabel={group.category}
+                      >
+                        {cards}
+                      </MobileCardSlider>
+                    ) : (
+                      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                        {cards}
+                      </div>
+                    );
+                  })()}
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Column 3: Right Sticky "Your cart" Sidebar matching Image 3 */}
+        <aside
+          data-testid="menu-sticky-cart-sidebar"
+          className="hidden lg:block lg:col-span-3 lg:sticky lg:top-24 bg-white rounded-2xl border border-neutral-200 p-5 shadow-xs space-y-4"
+        >
+          <h2 className="text-base font-extrabold text-[#2E3138] text-center">
+            {lang === 'bn' ? 'আপনার কার্ট' : 'Your cart'}
+          </h2>
+
+          {cartItems.length === 0 ? (
+            <div className="py-10 text-center space-y-2 border-y border-neutral-100">
+              <ShoppingBag className="w-8 h-8 text-neutral-300 mx-auto" />
+              <p className="text-xs font-medium text-neutral-500">
+                {lang === 'bn'
+                  ? 'আপনার কার্টে খাবার যোগ করুন'
+                  : 'Start adding items to your cart'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3 border-y border-neutral-100 py-3 max-h-[290px] overflow-y-auto pr-1">
+              {cartRestaurant && cartRestaurant.id !== restaurant.id && (
+                <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  {lang === 'bn'
+                    ? `বর্তমান কার্ট: ${cartRestaurant.nameBn || cartRestaurant.name}`
+                    : `Active cart from: ${cartRestaurant.name}`}
+                </p>
+              )}
+              {cartItems.map((it, idx) => {
+                const unitPrice = calculateCartItemUnitPrice(it);
+                return (
+                  <div
+                    key={`${it.foodItemId}-${idx}`}
+                    className="flex items-start justify-between gap-2 text-xs pb-2.5 border-b border-neutral-100 last:border-b-0 last:pb-0"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="font-bold text-[#2E3138] truncate">
+                        {lang === 'bn' ? it.nameBn : it.name}
+                      </p>
+                      {it.variationName && (
+                        <p className="text-[10px] text-neutral-500 truncate">{it.variationName}</p>
+                      )}
+                      {it.addons.length > 0 && (
+                        <p className="text-[10px] text-neutral-500 truncate">
+                          +{it.addons.map((a) => a.name).join(', ')}
+                        </p>
+                      )}
+                      <div className="flex items-center gap-1.5 pt-1">
+                        {onUpdateCartQty && (
+                          <div className="inline-flex items-center border border-neutral-200 rounded-full bg-neutral-50">
+                            <button
+                              type="button"
+                              aria-label={`Decrease quantity of ${it.name}`}
+                              onClick={() => onUpdateCartQty(idx, -1)}
+                              className="w-6 h-6 flex items-center justify-center text-neutral-700 hover:text-[#E21B70]"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <span className="px-2 text-[11px] font-bold tabular-nums">
+                              {it.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Increase quantity of ${it.name}`}
+                              onClick={() => onUpdateCartQty(idx, 1)}
+                              className="w-6 h-6 flex items-center justify-center text-neutral-700 hover:text-[#E21B70]"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+                        {onRemoveCartItem && (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${it.name}`}
+                            onClick={() => onRemoveCartItem(idx)}
+                            className="p-1 text-neutral-400 hover:text-red-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <span className="font-bold text-[#2E3138] tabular-nums shrink-0">
+                      {formatBdt(unitPrice * it.quantity, lang)}
+                    </span>
                   </div>
                 );
               })}
             </div>
           )}
-        </div>
 
-        {/* Right Sidebar: Google Maps Location + Verified Reviews */}
-        <div className="lg:col-span-4 space-y-6">
-          <div className="p-4 rounded-xl border border-neutral-200 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-            <h2 className="text-sm font-bold text-[#2E3138] mb-3">
-              {lang === 'bn' ? 'রেস্টুরেন্টের অবস্থান' : 'Restaurant Location'}
-            </h2>
-            <DhakaMapPicker
-              mapsApiKey={mapsApiKey}
-              lang={lang}
-              center={
-                routeSwapped && selectedArea
-                  ? { lat: selectedArea.lat, lng: selectedArea.lng }
-                  : { lat: restaurant.lat, lng: restaurant.lng }
-              }
-              markerLabel={
-                routeSwapped && selectedArea
-                  ? lang === 'bn'
-                    ? selectedArea.nameBn || selectedArea.name
-                    : selectedArea.name
-                  : lang === 'bn'
-                  ? restaurant.nameBn || restaurant.name
-                  : restaurant.name
-              }
-              originPoint={
-                selectedArea
-                  ? routeSwapped
-                    ? {
-                        lat: restaurant.lat,
-                        lng: restaurant.lng,
-                        label: lang === 'bn' ? restaurant.nameBn || restaurant.name : restaurant.name,
-                      }
-                    : {
-                        lat: selectedArea.lat,
-                        lng: selectedArea.lng,
-                        label: lang === 'bn' ? selectedArea.nameBn || selectedArea.name : selectedArea.name,
-                      }
-                  : undefined
-              }
-              onSwapInteractiveRoute={
-                selectedArea ? () => setRouteSwapped((prev) => !prev) : undefined
-              }
-              pinType={routeSwapped ? 'user' : 'vendor'}
-              restaurantName={restaurant.name}
-              showTraffic
-              showDirectionsSummary
-              heightClass="h-[240px]"
-            />
-            <p className="text-xs text-neutral-500 mt-2.5">{restaurant.address}</p>
+          {/* Fee Breakdown matching Image 3 */}
+          <div className="space-y-1.5 text-xs text-neutral-600 tabular-nums">
+            <div className="flex items-center justify-between">
+              <span>{lang === 'bn' ? 'সাবটোটাল' : 'Subtotal'}</span>
+              <span className="font-semibold text-[#2E3138]">{formatBdt(cartSubtotal, lang)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>{lang === 'bn' ? 'প্ল্যাটফর্ম ফি' : 'Platform Fee'}</span>
+              <span>{formatBdt(activeServiceFee, lang)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>{lang === 'bn' ? 'ডেলিভারি ফি' : 'Delivery Fee'}</span>
+              <span>{formatBdt(activeDeliveryFee, lang)}</span>
+            </div>
           </div>
 
-          <div className="p-4 rounded-xl border border-neutral-200 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-            <h2 className="text-sm font-bold text-[#2E3138] mb-3">
-              {lang === 'bn' ? 'ক্রেতাদের রিভিউ' : 'Verified Reviews'} ({reviews.length})
-            </h2>
-            {reviews.length === 0 ? (
-              <p className="text-xs text-neutral-500">
-                {lang === 'bn' ? 'এখনও কোনো রিভিউ নেই।' : 'No reviews yet for this restaurant.'}
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {reviews.slice(0, 5).map((rev) => (
-                  <div key={rev.id} className="pb-3 border-b border-neutral-100 last:border-b-0 last:pb-0">
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="font-semibold text-[#2E3138]">{rev.customerName}</span>
-                      <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600 tabular-nums">
-                        <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
-                        {rev.rating}.0
-                      </span>
-                    </div>
-                    <p className="text-xs text-neutral-600 leading-relaxed">{rev.comment}</p>
-                  </div>
-                ))}
+          <div className="pt-2 border-t border-neutral-200 space-y-1.5">
+            <div className="flex items-baseline justify-between gap-2 tabular-nums">
+              <span className="text-sm font-extrabold text-[#2E3138]">
+                {lang === 'bn' ? 'মোট' : 'Total'}{' '}
+                <span className="text-[11px] font-normal text-neutral-500">
+                  {lang === 'bn' ? '(ফি সহ)' : '(incl. fees and tax)'}
+                </span>
+              </span>
+              <span className="text-base font-extrabold text-[#2E3138]">
+                {formatBdt(cartGrandTotal, lang)}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSummaryExpanded((v) => !v)}
+              className="text-xs font-bold text-[#2E3138] underline decoration-neutral-400 underline-offset-2 hover:text-[#E21B70]"
+            >
+              {lang === 'bn' ? 'সারাংশ দেখুন' : 'See summary'}
+            </button>
+
+            {summaryExpanded && (
+              <div className="p-2.5 rounded-xl bg-neutral-50 border border-neutral-200 text-[11px] text-neutral-600 space-y-1">
+                <p>
+                  {lang === 'bn'
+                    ? `ন্যূনতম অর্ডার: ${formatBdt(restaurant.minOrder, lang)}`
+                    : `Minimum order: ${formatBdt(restaurant.minOrder, lang)}`}
+                </p>
+                <p>
+                  {lang === 'bn'
+                    ? 'ডেলিভারি এলাকা: গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকা'
+                    : 'Delivery zones: Gulshan, Banani & Bashundhara R/A only'}
+                </p>
               </div>
             )}
           </div>
-        </div>
+
+          <button
+            type="button"
+            data-testid="menu-go-to-checkout-btn"
+            disabled={cartItems.length === 0 || (storeUnavailable && (!cartRestaurant || cartRestaurant.id === restaurant.id))}
+            onClick={() => onOpenCheckout?.()}
+            className={`w-full py-3 rounded-xl text-xs sm:text-sm font-extrabold transition-colors ${
+              cartItems.length === 0 || (storeUnavailable && (!cartRestaurant || cartRestaurant.id === restaurant.id))
+                ? 'bg-neutral-200 text-neutral-500 cursor-not-allowed'
+                : 'bg-[#E21B70] hover:bg-[#C4135E] text-white shadow-sm'
+            }`}
+          >
+            {!liveStatus.orderingEnabled && cartItems.length === 0
+              ? lang === 'bn'
+                ? 'অর্ডার বর্তমানে বন্ধ'
+                : 'Ordering Paused'
+              : lang === 'bn'
+              ? 'চেকআউটে যান'
+              : 'Go to checkout'}
+          </button>
+        </aside>
       </div>
 
-      {/* Food Customization Modal */}
+      {/* "Shop and fee information" Modal (Hours, Phone, Address, Fees, Live Map & Verified Reviews) */}
+      {shopInfoOpen && (
+        <div
+          onClick={() => setShopInfoOpen(false)}
+          className="fixed inset-0 z-[480] bg-black/50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Shop and fee information"
+            data-testid="shop-fee-info-modal"
+            className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl max-h-[90vh] flex flex-col"
+          >
+            <div className="px-5 py-4 border-b border-neutral-200 flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <h2 className="text-base sm:text-lg font-extrabold text-[#2E3138]">
+                  {storeCopy.infoModalTitle}
+                </h2>
+                <p className="text-xs text-neutral-500">
+                  {lang === 'bn' ? restaurant.nameBn : restaurant.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close shop information"
+                onClick={() => setShopInfoOpen(false)}
+                className="p-2 rounded-full hover:bg-neutral-100 text-neutral-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-5">
+              {/* Verified Details Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 space-y-1.5">
+                  <p className="font-bold text-neutral-500 uppercase text-[10px]">
+                    {lang === 'bn' ? 'ঠিকানা ও সময়সূচি' : 'Address & Opening Hours'}
+                  </p>
+                  <p className="font-semibold text-[#2E3138] flex items-start gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[#E21B70] shrink-0 mt-0.5" />
+                    <span>{restaurant.address}</span>
+                  </p>
+                  <p className="text-neutral-700 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                    <span>{restaurant.openingHours}</span>
+                  </p>
+                  {restaurant.phone && (
+                    <p className="text-neutral-700 flex items-center gap-1.5 tabular-nums">
+                      <Phone className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                      <span>{restaurant.phone}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 space-y-1.5 tabular-nums">
+                  <p className="font-bold text-neutral-500 uppercase text-[10px]">
+                    {lang === 'bn' ? 'ফি এবং যাচাই তথ্য' : 'Fees & Verification'}
+                  </p>
+                  <div className="flex justify-between">
+                    <span>{lang === 'bn' ? 'ডেলিভারি ফি:' : 'Delivery fee:'}</span>
+                    <span className="font-bold text-[#E21B70]">{formatBdt(restaurant.deliveryFee, lang)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>{lang === 'bn' ? 'প্ল্যাটফর্ম ফি:' : 'Service fee:'}</span>
+                    <span className="font-bold">{formatBdt(serviceFee, lang)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>{lang === 'bn' ? 'ন্যূনতম অর্ডার:' : 'Minimum order:'}</span>
+                    <span className="font-bold">{formatBdt(restaurant.minOrder, lang)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>{lang === 'bn' ? 'মেনু যাচাই:' : 'Menu last verified:'}</span>
+                    <span className="font-semibold">{verifiedDateLabel}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Interactive Map Location */}
+              <div>
+                <h3 className="text-sm font-bold text-[#2E3138] mb-2">
+                  {storeCopy.mapSectionTitle}
+                </h3>
+                <DhakaMapPicker
+                  mapsApiKey={mapsApiKey}
+                  lang={lang}
+                  center={
+                    routeSwapped && selectedArea
+                      ? { lat: selectedArea.lat, lng: selectedArea.lng }
+                      : { lat: restaurant.lat, lng: restaurant.lng }
+                  }
+                  markerLabel={
+                    routeSwapped && selectedArea
+                      ? lang === 'bn'
+                        ? selectedArea.nameBn || selectedArea.name
+                        : selectedArea.name
+                      : lang === 'bn'
+                      ? restaurant.nameBn || restaurant.name
+                      : restaurant.name
+                  }
+                  originPoint={
+                    selectedArea
+                      ? routeSwapped
+                        ? {
+                            lat: restaurant.lat,
+                            lng: restaurant.lng,
+                            label: lang === 'bn' ? restaurant.nameBn || restaurant.name : restaurant.name,
+                          }
+                        : {
+                            lat: selectedArea.lat,
+                            lng: selectedArea.lng,
+                            label: lang === 'bn' ? selectedArea.nameBn || selectedArea.name : selectedArea.name,
+                          }
+                      : undefined
+                  }
+                  onSwapInteractiveRoute={
+                    selectedArea ? () => setRouteSwapped((prev) => !prev) : undefined
+                  }
+                  pinType={routeSwapped ? 'user' : 'vendor'}
+                  restaurantName={restaurant.name}
+                  showTraffic
+                  showDirectionsSummary
+                  heightClass="h-[220px]"
+                />
+              </div>
+
+              {/* Verified Reviews */}
+              <div>
+                <h3 className="text-sm font-bold text-[#2E3138] mb-2">
+                  {lang === 'bn' ? 'ক্রেতাদের রিভিউ' : 'Verified Reviews'} ({reviews.length})
+                </h3>
+                {reviews.length === 0 ? (
+                  <p className="text-xs text-neutral-500">{storeCopy.noReviews}</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {reviews.slice(0, 5).map((rev) => (
+                      <div
+                        key={rev.id}
+                        className="p-3 rounded-xl border border-neutral-100 bg-neutral-50/70"
+                      >
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="font-semibold text-[#2E3138]">{rev.customerName}</span>
+                          <span className="inline-flex items-center gap-0.5 font-semibold text-amber-600 tabular-nums">
+                            <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
+                            {rev.rating}.0
+                          </span>
+                        </div>
+                        <p className="text-xs text-neutral-600 leading-relaxed">{rev.comment}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Food Customization / Details Modal */}
       {activeFood && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-xl max-h-[90vh] flex flex-col">
+        <div
+          onClick={() => setActiveFood(null)}
+          className="fixed inset-0 z-[490] bg-black/50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-xl max-h-[90vh] flex flex-col"
+          >
             <div className="relative h-48 bg-neutral-100 shrink-0">
               <img
                 src={activeFood.imageUrl}
@@ -578,10 +1446,25 @@ export function RestaurantDetailView({
 
               <button
                 type="button"
+                disabled={
+                  storeUnavailable ||
+                  !getDishStockStatusMeta(activeFood.inStock, activeFood.isAvailable, lang).isOrderable
+                }
                 onClick={handleConfirmAdd}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white font-semibold text-sm transition-colors tabular-nums"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] disabled:bg-neutral-200 disabled:text-neutral-500 text-white font-semibold text-sm transition-colors tabular-nums"
               >
-                {lang === 'bn' ? 'কার্টে যোগ করুন' : 'Add to Cart'} · {formatBdt(modalUnitPrice * qty, lang)}
+                {storeUnavailable
+                  ? !liveStatus.orderingEnabled
+                    ? lang === 'bn'
+                      ? 'অর্ডার বর্তমানে বন্ধ'
+                      : 'Ordering Paused'
+                    : lang === 'bn'
+                    ? liveStatus.labelBn
+                    : liveStatus.labelEn
+                  : `${lang === 'bn' ? 'কার্টে যোগ করুন' : 'Add to Cart'} · ${formatBdt(
+                      modalUnitPrice * qty,
+                      lang
+                    )}`}
               </button>
             </div>
           </div>
