@@ -89,6 +89,7 @@ import {
   AI_PROVIDER_PRESETS,
   buildMessengerUrl,
   buildWhatsAppSupportUrl,
+  buildXProfileUrl,
   extractAiReplyText,
   coerceSafeErrorText,
   sanitizeAiChatHistory,
@@ -1879,6 +1880,13 @@ test('buildMessengerUrl, buildWhatsAppSupportUrl, and StorefrontConfig defaults 
     buildWhatsAppSupportUrl('+880 1712-345678', 'Hello Foodora'),
     'https://wa.me/8801712345678?text=Hello%20Foodora'
   );
+
+  assert.equal(
+    buildXProfileUrl(DEFAULT_STOREFRONT_CONFIG.xUrl),
+    'https://x.com/MrRH16400648'
+  );
+  assert.equal(buildXProfileUrl(''), 'https://x.com/MrRH16400648');
+  assert.equal(buildXProfileUrl('@MrRH16400648'), 'https://x.com/MrRH16400648');
 
   const supportReply = generateFoodoraOwnAiReply({
     message: 'WhatsApp or Messenger support link kothay?',

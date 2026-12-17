@@ -17,6 +17,7 @@ import { apiFetch } from '../lib/api';
 import {
   buildMessengerUrl,
   buildWhatsAppSupportUrl,
+  buildXProfileUrl,
   coerceSafeErrorText,
   extractAiReplyText,
   sanitizeAiChatHistory,
@@ -40,6 +41,7 @@ interface AiHelpWidgetProps {
   activeOrderNumber?: string;
   accentColor?: string;
   messengerUrl?: string;
+  xUrl?: string;
   whatsappNumber?: string;
   supportEmail?: string;
 }
@@ -137,6 +139,7 @@ function AiHelpWidgetInner({
   activeOrderNumber,
   accentColor = '#E21B70',
   messengerUrl,
+  xUrl,
   whatsappNumber,
   supportEmail = 'support@foodronbd.com',
 }: AiHelpWidgetProps) {
@@ -154,6 +157,8 @@ function AiHelpWidgetInner({
     () => buildMessengerUrl(messengerUrl),
     [messengerUrl]
   );
+
+  const resolvedXUrl = useMemo(() => buildXProfileUrl(xUrl), [xUrl]);
 
   const whatsappPrefill = useMemo(() => {
     const orderPart = activeOrderNumber ? ` (Order: ${activeOrderNumber})` : '';
@@ -528,6 +533,16 @@ function AiHelpWidgetInner({
                       >
                         <Mail className="w-3 h-3" />
                         <span>{supportEmail}</span>
+                      </a>
+                      <a
+                        href={resolvedXUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="x-panel-link"
+                        className="inline-flex items-center gap-1 font-semibold text-neutral-700 hover:text-[#E21B70]"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>X (@MrRH16400648)</span>
                       </a>
                     </div>
                   </div>

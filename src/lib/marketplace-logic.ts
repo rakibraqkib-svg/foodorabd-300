@@ -4063,6 +4063,22 @@ export function buildMessengerUrl(rawUrl?: string): string {
   }
 }
 
+export function buildXProfileUrl(rawUrl?: string): string {
+  const clean = String(rawUrl || '').trim();
+  const fallback = 'https://x.com/MrRH16400648';
+  if (!clean) return fallback;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return fallback;
+  } catch {
+    const handle = clean.replace(/^@/, '').replace(/^\/+/, '');
+    return handle ? `https://x.com/${encodeURIComponent(handle)}` : fallback;
+  }
+}
+
 export function buildWhatsAppSupportUrl(rawPhone?: string, prefillText?: string): string {
   const digitsRaw = String(rawPhone || '').replace(/[^\d]/g, '');
   let normalized = digitsRaw || '8801712345678';

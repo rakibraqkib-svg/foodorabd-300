@@ -107,6 +107,7 @@ import {
   buildReorderCartPayload,
   buildRestaurantUnavailableMessage,
   buildWhatsAppSupportUrl,
+  buildXProfileUrl,
   calculateCartSubtotal,
   canAddToSingleRestaurantCart,
   type CartItemInput,
@@ -3673,7 +3674,7 @@ function MarketplaceApp() {
                 return (
                   <div
                     data-testid="active-rider-shortcut-bar"
-                    className="p-3 sm:px-4 sm:py-3 rounded-2xl bg-gradient-to-r from-[#FFF0F6] via-white to-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 shadow-xs"
+                    className="p-3 sm:px-4 sm:py-3 rounded-2xl samsung-edge-glitter-banner flex flex-wrap items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
@@ -4523,7 +4524,7 @@ function MarketplaceApp() {
                   <h2 className="text-xl font-extrabold text-[#2E3138] tracking-tight">
                     {t(lang, isShopsMode ? 'shopCategoryRibbon' : 'favCuisines')}
                   </h2>
-                  <div className="flex gap-4 overflow-x-auto pt-2 pb-2 no-scrollbar">
+                  <div className="flex gap-3.5 overflow-x-auto py-2 px-1 no-scrollbar">
                     {(isShopsMode ? SHOP_CATEGORIES : CUISINE_CATEGORIES).map((c) => {
                       const active = selectedCuisine === c.id;
                       return (
@@ -4532,13 +4533,11 @@ function MarketplaceApp() {
                           type="button"
                           data-testid={`category-tile-${c.id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                           onClick={() => setSelectedCuisine(c.id)}
-                          className="shrink-0 w-20 sm:w-24 text-center group"
+                          className="shrink-0 w-[94px] sm:w-[110px] p-1.5 rounded-2xl samsung-edge-glitter-border text-center group transition-transform duration-200 hover:-translate-y-0.5"
                         >
                           <div
-                            className={`w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-neutral-100 mx-auto mb-2 transition-all duration-200 ${
-                              active
-                                ? 'ring-2 ring-[#E21B70] ring-offset-2'
-                                : 'group-hover:-translate-y-0.5 group-hover:shadow-md'
+                            className={`w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-neutral-100 mx-auto mb-1.5 transition-all duration-200 ${
+                              active ? 'ring-2 ring-[#E21B70] ring-offset-1' : ''
                             }`}
                           >
                             <img
@@ -4549,7 +4548,7 @@ function MarketplaceApp() {
                             />
                           </div>
                           <p
-                            className={`text-xs font-bold truncate ${
+                            className={`text-xs font-bold truncate px-0.5 ${
                               active ? 'text-[#E21B70]' : 'text-[#2E3138]'
                             }`}
                           >
@@ -4832,7 +4831,7 @@ function MarketplaceApp() {
                           key={rest.id}
                           data-testid={`restaurant-card-${rest.slug}`}
                           onClick={() => openRestaurant(rest.slug)}
-                          className="w-[70vw] max-w-[260px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col"
+                          className="w-[70vw] max-w-[260px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col rounded-2xl p-2 samsung-edge-glitter-border transition-transform duration-200 hover:-translate-y-0.5"
                         >
                           <div className="relative aspect-[16/10] rounded-xl bg-neutral-100 border border-neutral-200/70 overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
                             <img
@@ -4938,7 +4937,7 @@ function MarketplaceApp() {
                           key={rest.id}
                           data-testid={`restaurant-card-${rest.slug}`}
                           onClick={() => openRestaurant(rest.slug)}
-                          className="w-[76vw] max-w-[295px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col"
+                          className="w-[76vw] max-w-[295px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col rounded-2xl p-2.5 samsung-edge-glitter-border transition-transform duration-200 hover:-translate-y-0.5"
                         >
                           <div className="relative aspect-[16/10] rounded-xl bg-neutral-100 overflow-hidden shadow-[0_1px_4px_rgba(0,0,0,0.06)]">
                             <img
@@ -5390,6 +5389,22 @@ function MarketplaceApp() {
               >
                 <Phone className="w-3.5 h-3.5 shrink-0 text-[#16A34A]" />
                 <span>WhatsApp: {sc.whatsappNumber || '+8801712345678'}</span>
+              </a>
+              <a
+                href={buildXProfileUrl(sc.xUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="footer-x-link"
+                className="flex items-center gap-1.5 font-semibold text-neutral-700 hover:text-[#E21B70] transition-colors"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-3.5 h-3.5 shrink-0 fill-current text-[#2E3138]"
+                  aria-hidden="true"
+                >
+                  <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                </svg>
+                <span>{lang === 'bn' ? 'X (Twitter) পেজ ও আপডেট' : 'X (Twitter) · @MrRH16400648'}</span>
               </a>
               <p className="text-[11px] text-neutral-500 pt-1">
                 bKash · Nagad · SSLCommerz · COD · Foodron &amp; Pathao
@@ -7161,6 +7176,7 @@ function MarketplaceApp() {
           activeOrderNumber={lastTrackedOrder?.orderNumber}
           accentColor={sc.accentColor}
           messengerUrl={sc.messengerUrl}
+          xUrl={sc.xUrl}
           whatsappNumber={sc.whatsappNumber}
           supportEmail={sc.supportEmail}
         />

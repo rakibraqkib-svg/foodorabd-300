@@ -10403,6 +10403,7 @@ var DEFAULT_STOREFRONT_CONFIG = {
   googleTagManagerId: "",
   metaPixelId: "",
   messengerUrl: "https://www.facebook.com/messages/t/mdrakib.roni.1",
+  xUrl: "https://x.com/MrRH16400648",
   whatsappNumber: "+8801712345678",
   supportEmail: "support@foodronbd.com"
 };

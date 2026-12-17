@@ -6001,6 +6001,20 @@ export function AdminDashboard({
                   </div>
                   <div>
                     <label className="block font-semibold text-neutral-700 mb-1">
+                      X (Twitter) Profile / Support URL
+                    </label>
+                    <input
+                      type="url"
+                      value={storefrontForm.xUrl}
+                      onChange={(e) =>
+                        setStorefrontForm({ ...storefrontForm, xUrl: e.target.value })
+                      }
+                      placeholder="https://x.com/MrRH16400648"
+                      className="w-full px-3 py-2 border border-neutral-200 rounded-lg font-mono-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-neutral-700 mb-1">
                       WhatsApp Contact &amp; Support Number
                     </label>
                     <input

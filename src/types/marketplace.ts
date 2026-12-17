@@ -380,6 +380,7 @@ export interface StorefrontConfig {
   googleTagManagerId: string;
   metaPixelId: string;
   messengerUrl: string;
+  xUrl: string;
   whatsappNumber: string;
   supportEmail: string;
 }
