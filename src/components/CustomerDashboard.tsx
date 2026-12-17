@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Bell, Heart, MapPin, Package, Plus, RotateCcw, Star, User, Volume2, VolumeX, X } from 'lucide-react';
 import { apiFetch, getAuthToken } from '../lib/api';
 import { BANGLADESH_AREAS, getBangladeshAreaSelectPresets } from '../lib/i18n';
+import { formatDhakaDateTimeStatus } from '../lib/foodron-directory-logic';
 import {
   detectOrderBatchChanges,
   formatBdt,
@@ -324,7 +325,9 @@ export function CustomerDashboard({
                       {ord.status.replace(/_/g, ' ')}
                     </span>
                     <span>·</span>
-                    <span>{new Date(ord.createdAt).toLocaleString()}</span>
+                    <span>
+                      {formatDhakaDateTimeStatus(ord.createdAt, lang, { includeSeconds: false }).fullLabel}
+                    </span>
                   </div>
                   <h3 className="font-bold text-[#2E3138] text-base">{ord.restaurantName}</h3>
                   <p className="text-xs text-neutral-600">

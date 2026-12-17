@@ -14,6 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { LottieIcon } from './LottieIcon';
+import foodBagAnimation from '../assets/lottie/foodBag.json';
 import {
   computeRestaurantLiveStatus,
   FOODRON_SERVICE_AREAS,
@@ -580,7 +582,7 @@ export function CartCheckoutDrawer({
 
         {cartItems.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <ShoppingBag className="w-12 h-12 text-neutral-300 mb-3" />
+            <LottieIcon animationData={foodBagAnimation} className="w-28 h-28 mb-2" />
             <p className="font-semibold text-[#2E3138]">
               {lang === 'bn' ? 'আপনার কার্ট খালি' : 'Your cart is empty'}
             </p>

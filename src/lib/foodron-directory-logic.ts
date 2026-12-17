@@ -168,6 +168,164 @@ export function formatDhakaClockTime(nowDate: Date = new Date()): string {
   }
 }
 
+const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'] as const;
+
+function toBnDigits(input: string | number): string {
+  return String(input).replace(/\d/g, (d) => BN_DIGITS[Number(d)] ?? d);
+}
+
+const WEEKDAY_META: Record<
+  string,
+  { en: string; enShort: string; bn: string; bnShort: string }
+> = {
+  Sun: { en: 'Sunday', enShort: 'Sun', bn: 'রবিবার', bnShort: 'রবি' },
+  Mon: { en: 'Monday', enShort: 'Mon', bn: 'সোমবার', bnShort: 'সোম' },
+  Tue: { en: 'Tuesday', enShort: 'Tue', bn: 'মঙ্গলবার', bnShort: 'মঙ্গল' },
+  Wed: { en: 'Wednesday', enShort: 'Wed', bn: 'বুধবার', bnShort: 'বুধ' },
+  Thu: { en: 'Thursday', enShort: 'Thu', bn: 'বৃহস্পতিবার', bnShort: 'বৃহঃ' },
+  Fri: { en: 'Friday', enShort: 'Fri', bn: 'শুক্রবার', bnShort: 'শুক্র' },
+  Sat: { en: 'Saturday', enShort: 'Sat', bn: 'শনিবার', bnShort: 'শনি' },
+};
+
+const EN_MONTHS_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+const BN_MONTHS_FULL = [
+  'জানুয়ারি',
+  'ফেব্রুয়ারি',
+  'মার্চ',
+  'এপ্রিল',
+  'মে',
+  'জুন',
+  'জুলাই',
+  'আগস্ট',
+  'সেপ্টেম্বর',
+  'অক্টোবর',
+  'নভেম্বর',
+  'ডিসেম্বর',
+] as const;
+
+function getBanglaDayPeriod(hour24: number): string {
+  if (hour24 >= 4 && hour24 < 6) return 'ভোর';
+  if (hour24 >= 6 && hour24 < 12) return 'সকাল';
+  if (hour24 >= 12 && hour24 < 15) return 'দুপুর';
+  if (hour24 >= 15 && hour24 < 18) return 'বিকাল';
+  if (hour24 >= 18 && hour24 < 20) return 'সন্ধ্যা';
+  return 'রাত';
+}
+
+export interface DhakaDateTimeDisplay {
+  weekday: string;
+  weekdayShort: string;
+  date: string;
+  time: string;
+  fullLabel: string;
+  compactLabel: string;
+}
+
+export function formatDhakaDateTimeStatus(
+  input: Date | string | number = new Date(),
+  lang: 'en' | 'bn' = 'en',
+  options?: { includeSeconds?: boolean }
+): DhakaDateTimeDisplay {
+  const dateObj = input instanceof Date ? input : new Date(input);
+  const safeDate = Number.isNaN(dateObj.getTime()) ? new Date() : dateObj;
+  const includeSeconds = options?.includeSeconds ?? true;
+
+  let weekdayKey = 'Sat';
+  let year = 2026;
+  let monthIndex = 0;
+  let day = 1;
+  let hour24 = 0;
+  let minute = 0;
+  let second = 0;
+
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Dhaka',
+      weekday: 'short',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(safeDate);
+    const getPart = (t: string) => parts.find((p) => p.type === t)?.value;
+    weekdayKey = getPart('weekday') || weekdayKey;
+    year = Number(getPart('year')) || year;
+    monthIndex = Math.max(0, Math.min(11, (Number(getPart('month')) || 1) - 1));
+    day = Number(getPart('day')) || day;
+    hour24 = Number(getPart('hour'));
+    if (hour24 === 24) hour24 = 0;
+    if (!Number.isFinite(hour24)) hour24 = 0;
+    minute = Number(getPart('minute')) || 0;
+    second = Number(getPart('second')) || 0;
+  } catch {
+    const dhakaMs = safeDate.getTime() + 6 * 60 * 60 * 1000;
+    const d = new Date(dhakaMs);
+    const dayKeys = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    weekdayKey = dayKeys[d.getUTCDay()] || 'Sat';
+    year = d.getUTCFullYear();
+    monthIndex = d.getUTCMonth();
+    day = d.getUTCDate();
+    hour24 = d.getUTCHours();
+    minute = d.getUTCMinutes();
+    second = d.getUTCSeconds();
+  }
+
+  const wd = WEEKDAY_META[weekdayKey] || WEEKDAY_META.Sat;
+  const h12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  const minPadded = String(minute).padStart(2, '0');
+  const secPadded = String(second).padStart(2, '0');
+
+  if (lang === 'bn') {
+    const dateStr = `${toBnDigits(day)} ${BN_MONTHS_FULL[monthIndex]} ${toBnDigits(year)}`;
+    const compactDateStr = `${toBnDigits(day)} ${BN_MONTHS_FULL[monthIndex]}`;
+    const period = getBanglaDayPeriod(hour24);
+    const timeDigits = includeSeconds
+      ? `${toBnDigits(h12)}:${toBnDigits(minPadded)}:${toBnDigits(secPadded)}`
+      : `${toBnDigits(h12)}:${toBnDigits(minPadded)}`;
+    const timeStr = `${period} ${timeDigits}`;
+    return {
+      weekday: wd.bn,
+      weekdayShort: wd.bnShort,
+      date: dateStr,
+      time: timeStr,
+      fullLabel: `${wd.bn}, ${dateStr} · ${timeStr}`,
+      compactLabel: `${wd.bn}, ${compactDateStr} · ${timeStr}`,
+    };
+  }
+
+  const dateStr = `${String(day).padStart(2, '0')} ${EN_MONTHS_SHORT[monthIndex]} ${year}`;
+  const compactDateStr = `${String(day).padStart(2, '0')} ${EN_MONTHS_SHORT[monthIndex]}`;
+  const ampm = hour24 >= 12 ? 'PM' : 'AM';
+  const timeStr = includeSeconds
+    ? `${h12}:${minPadded}:${secPadded} ${ampm}`
+    : `${h12}:${minPadded} ${ampm}`;
+  return {
+    weekday: wd.en,
+    weekdayShort: wd.enShort,
+    date: dateStr,
+    time: timeStr,
+    fullLabel: `${wd.en}, ${dateStr} · ${timeStr}`,
+    compactLabel: `${wd.enShort}, ${compactDateStr} · ${timeStr}`,
+  };
+}
+
 export function formatMinutesAsClock12h(totalMins: number): string {
   const normalized = ((Math.round(totalMins) % 1440) + 1440) % 1440;
   const h24 = Math.floor(normalized / 60);

@@ -5,6 +5,7 @@ import {
   DIRECTORY_ONLY_NOTICE_EN,
   FOODRON_15_RESTAURANTS,
   FOODRON_SERVICE_AREAS,
+  formatDhakaDateTimeStatus,
   getFoodronOrderStatusLabel,
   isWithinOpeningWindow,
   normalizeFoodronServiceArea,
@@ -200,4 +201,23 @@ test('Order status labels cover all 8 FOODRON lifecycle states', () => {
   assert.equal(getFoodronOrderStatusLabel('on_the_way', 'en'), 'Out for Delivery');
   assert.equal(getFoodronOrderStatusLabel('delivered', 'en'), 'Delivered');
   assert.equal(getFoodronOrderStatusLabel('cancelled', 'en'), 'Cancelled');
+});
+
+test('formatDhakaDateTimeStatus formats Asia/Dhaka weekday, date, and time in English and Bangla', () => {
+  // 2026-12-17 19:25:09 Asia/Dhaka (Thursday) = 2026-12-17T13:25:09.000Z
+  const sample = new Date('2026-12-17T13:25:09.000Z');
+  const en = formatDhakaDateTimeStatus(sample, 'en');
+  assert.equal(en.weekday, 'Thursday');
+  assert.equal(en.date, '17 Dec 2026');
+  assert.equal(en.time, '7:25:09 PM');
+  assert.equal(en.fullLabel, 'Thursday, 17 Dec 2026 · 7:25:09 PM');
+
+  const bn = formatDhakaDateTimeStatus(sample, 'bn');
+  assert.equal(bn.weekday, 'বৃহস্পতিবার');
+  assert.equal(bn.date, '১৭ ডিসেম্বর ২০২৬');
+  assert.equal(bn.time, 'সন্ধ্যা ৭:২৫:০৯');
+  assert.equal(bn.fullLabel, 'বৃহস্পতিবার, ১৭ ডিসেম্বর ২০২৬ · সন্ধ্যা ৭:২৫:০৯');
+
+  const enNoSec = formatDhakaDateTimeStatus(sample, 'en', { includeSeconds: false });
+  assert.equal(enNoSec.time, '7:25 PM');
 });

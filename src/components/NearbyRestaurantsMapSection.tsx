@@ -32,6 +32,8 @@ import {
 } from '../lib/marketplace-logic';
 import type { Coupon, DhakaZoneCoverageItem, Lang, Restaurant } from '../types/marketplace';
 import { DhakaMapPicker, type NearbyRestaurantMapPin } from './DhakaMapPicker';
+import { LottieIcon } from './LottieIcon';
+import locationRadarAnimation from '../assets/lottie/locationRadar.json';
 
 interface NearbyRestaurantsMapSectionProps {
   lang: Lang;
@@ -456,24 +458,21 @@ export function NearbyRestaurantsMapSection({
             </div>
           </div>
 
-          {/* Right Decorative Pink FOODRON Map Pins matching Image 1 */}
+          {/* Right Decorative Pink FOODRON Map Pins with Live Radar Lottie */}
           <div className="hidden sm:flex items-center gap-5 pr-4 lg:pr-12 select-none pointer-events-none">
-            <div className="relative w-36 h-20">
-              <div className="absolute left-1 top-8 flex flex-col items-center">
-                <div className="w-8 h-8 rounded-full bg-[#E21B70] border-2 border-white shadow-md flex items-center justify-center">
-                  <div className="w-2.5 h-2.5 rounded-full bg-white" />
+            <div className="relative w-40 h-24">
+              <div className="absolute left-0 top-9 flex flex-col items-center">
+                <div className="w-7 h-7 rounded-full bg-[#E21B70] border-2 border-white shadow-md flex items-center justify-center">
+                  <div className="w-2 h-2 rounded-full bg-white" />
                 </div>
                 <div className="w-1.5 h-1.5 rounded-full bg-[#E21B70]/40 mt-0.5" />
               </div>
-              <div className="absolute left-12 top-1 flex flex-col items-center">
-                <div className="w-9 h-9 rounded-full bg-[#E21B70] border-2 border-white shadow-md flex items-center justify-center">
-                  <div className="w-3 h-3 rounded-full bg-white" />
-                </div>
-                <div className="w-1.5 h-1.5 rounded-full bg-[#E21B70]/40 mt-0.5" />
+              <div className="absolute left-9 -top-1 flex items-center justify-center">
+                <LottieIcon animationData={locationRadarAnimation} className="w-24 h-24" />
               </div>
-              <div className="absolute right-2 top-6 flex flex-col items-center">
-                <div className="w-8 h-8 rounded-full bg-[#E21B70] border-2 border-white shadow-md flex items-center justify-center">
-                  <div className="w-2.5 h-2.5 rounded-full bg-white" />
+              <div className="absolute right-0 top-7 flex flex-col items-center">
+                <div className="w-7 h-7 rounded-full bg-[#E21B70] border-2 border-white shadow-md flex items-center justify-center">
+                  <div className="w-2 h-2 rounded-full bg-white" />
                 </div>
                 <div className="w-1.5 h-1.5 rounded-full bg-[#E21B70]/40 mt-0.5" />
               </div>

@@ -4,6 +4,7 @@ import {
   Bell,
   BellRing,
   Bike,
+  Calendar,
   Check,
   ChevronDown,
   CloudRain,
@@ -48,7 +49,11 @@ import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { CustomerDashboard } from './components/CustomerDashboard';
 import { DhakaMapPicker, type NearbyRestaurantMapPin } from './components/DhakaMapPicker';
 import { DesktopMegaMenuPanel, MobileMegaMenuDrawer } from './components/MegaMenu';
+import { LottieIcon } from './components/LottieIcon';
 import { NearbyRestaurantsMapSection } from './components/NearbyRestaurantsMapSection';
+import deliveryRiderAnimation from './assets/lottie/deliveryRider.json';
+import foodBagAnimation from './assets/lottie/foodBag.json';
+import hotFoodClocheAnimation from './assets/lottie/hotFoodCloche.json';
 import { MobileCardSlider } from './components/MobileCardSlider';
 import { OrderTrackingView } from './components/OrderTrackingView';
 import { RestaurantDetailView } from './components/RestaurantDetailView';
@@ -65,6 +70,7 @@ import {
 } from './lib/i18n';
 import {
   computeRestaurantLiveStatus,
+  formatDhakaDateTimeStatus,
   normalizeFoodronServiceArea,
 } from './lib/foodron-directory-logic';
 import {
@@ -431,6 +437,17 @@ function MarketplaceApp() {
     isRaining: boolean;
     rainBufferMin: number;
   } | null>(null);
+  const [nowClock, setNowClock] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowClock(new Date());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const dhakaDateTime = useMemo(
+    () => formatDhakaDateTimeStatus(nowClock, lang, { includeSeconds: true }),
+    [nowClock, lang]
+  );
   const [locatingGps, setLocatingGps] = useState(false);
   const [pendingAdminRedirect, setPendingAdminRedirect] = useState(false);
   const [pendingVendorRedirect, setPendingVendorRedirect] = useState(false);
@@ -3136,10 +3153,18 @@ function MarketplaceApp() {
                     </span>
                   </span>
                 )}
+
+                <span
+                  data-testid="desktop-live-datetime"
+                  className="hidden xl:inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 samsung-edge-glitter-border text-xs font-semibold text-[#2E3138] tabular-nums whitespace-nowrap shrink-0"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
+                  <span>{dhakaDateTime.fullLabel}</span>
+                </span>
               </div>
 
               <div className="flex items-center gap-3 xl:gap-4">
-                <div className="w-56 xl:w-96">
+                <div className="w-56 xl:w-72 2xl:w-96">
                   <SearchBarWithDropdown
                     value={searchQuery}
                     onChange={setSearchQuery}
@@ -3677,8 +3702,8 @@ function MarketplaceApp() {
                     className="p-3 sm:px-4 sm:py-3 rounded-2xl samsung-edge-glitter-banner flex flex-wrap items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                        <Bike className="w-4 h-4" />
+                      <span className="w-11 h-11 rounded-xl bg-white/95 border border-emerald-200 flex items-center justify-center shrink-0 shadow-2xs">
+                        <LottieIcon animationData={deliveryRiderAnimation} className="w-10 h-10" />
                       </span>
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-[#2E3138] flex items-center gap-1.5 flex-wrap">
@@ -3719,8 +3744,27 @@ function MarketplaceApp() {
                 );
               })()}
 
-              {/* Mobile Mode Switcher + Weather + Filters */}
+              {/* Mobile Mode Switcher + Date/Time + Weather + Filters */}
               <div className="lg:hidden space-y-2.5">
+                <div
+                  data-testid="mobile-live-datetime"
+                  className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 samsung-edge-glitter-border text-[11px] font-semibold text-[#2E3138] tabular-nums"
+                >
+                  <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                    <Calendar className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
+                    <span className="truncate">{dhakaDateTime.fullLabel}</span>
+                  </span>
+                  {weather && (
+                    <span className="inline-flex items-center gap-1 text-neutral-600 shrink-0 whitespace-nowrap">
+                      {weather.isRaining ? (
+                        <CloudRain className="w-3.5 h-3.5 text-[#E21B70]" />
+                      ) : (
+                        <CloudSun className="w-3.5 h-3.5 text-[#E21B70]" />
+                      )}
+                      <span>{weather.tempC}°C</span>
+                    </span>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="inline-flex rounded-lg border border-neutral-200 p-0.5 bg-[#F7F7F7]">
                     <button
@@ -4220,23 +4264,26 @@ function MarketplaceApp() {
                   <div>
                     <h2
                       id="homepage-products-heading"
-                      className="text-xl font-extrabold text-[#2E3138] tracking-tight scroll-mt-32 lg:scroll-mt-28"
+                      className="text-xl font-extrabold text-[#2E3138] tracking-tight scroll-mt-32 lg:scroll-mt-28 flex items-center gap-2 flex-wrap"
                     >
-                      {searchQuery.trim()
-                        ? isShopsMode
+                      <LottieIcon animationData={hotFoodClocheAnimation} className="w-9 h-9" />
+                      <span>
+                        {searchQuery.trim()
+                          ? isShopsMode
+                            ? lang === 'bn'
+                              ? `“${searchQuery.trim()}” — মিলে যাওয়া পণ্য`
+                              : `Matching Products for “${searchQuery.trim()}”`
+                            : lang === 'bn'
+                            ? `“${searchQuery.trim()}” — মিলে যাওয়া খাবার`
+                            : `Matching Dishes for “${searchQuery.trim()}”`
+                          : isShopsMode
                           ? lang === 'bn'
-                            ? `“${searchQuery.trim()}” — মিলে যাওয়া পণ্য`
-                            : `Matching Products for “${searchQuery.trim()}”`
+                            ? 'জনপ্রিয় শপ ও গ্রোসারি পণ্য'
+                            : 'Popular Shop Products'
                           : lang === 'bn'
-                          ? `“${searchQuery.trim()}” — মিলে যাওয়া খাবার`
-                          : `Matching Dishes for “${searchQuery.trim()}”`
-                        : isShopsMode
-                        ? lang === 'bn'
-                          ? 'জনপ্রিয় শপ ও গ্রোসারি পণ্য'
-                          : 'Popular Shop Products'
-                        : lang === 'bn'
-                        ? 'জনপ্রিয় খাবার — ১ ক্লিকে অর্ডার করুন'
-                        : 'Order Popular Food Now'}{' '}
+                          ? 'জনপ্রিয় খাবার — ১ ক্লিকে অর্ডার করুন'
+                          : 'Order Popular Food Now'}
+                      </span>{' '}
                       <span className="text-sm font-semibold text-neutral-400 tabular-nums">
                         ({filteredProducts.length})
                       </span>
@@ -4767,7 +4814,8 @@ function MarketplaceApp() {
                     ))}
                   </div>
                 ) : filteredRestaurants.length === 0 ? (
-                  <div className="bg-white rounded-2xl border border-neutral-200 p-12 text-center">
+                  <div className="bg-white rounded-2xl border border-neutral-200 p-10 sm:p-12 text-center">
+                    <LottieIcon animationData={foodBagAnimation} className="w-24 h-24 mx-auto mb-2" />
                     <p className="font-bold text-[#2E3138]">
                       {t(lang, isShopsMode ? 'noShopsResults' : 'noResults')}
                     </p>

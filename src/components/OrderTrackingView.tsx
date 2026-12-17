@@ -49,6 +49,9 @@ import {
 import { playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
 import { getFoodronOrderStatusLabel } from '../lib/foodron-directory-logic';
 import { DhakaMapPicker } from './DhakaMapPicker';
+import { LottieIcon } from './LottieIcon';
+import deliveryRiderAnimation from '../assets/lottie/deliveryRider.json';
+import hotFoodClocheAnimation from '../assets/lottie/hotFoodCloche.json';
 import type {
   Lang,
   OrderEmailLog,
@@ -496,7 +499,23 @@ export function OrderTrackingView({
       {/* Order Header & Online Payment Verification Action */}
       <div className="bg-white rounded-2xl border border-neutral-200 p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
+          <div className="flex items-start gap-3.5 min-w-0">
+            {!isRejected && order.status !== 'cancelled' && (
+              <div className="w-14 h-14 rounded-2xl bg-[#FFF7FA] border border-[#E21B70]/20 flex items-center justify-center shrink-0">
+                <LottieIcon
+                  animationData={
+                    order.status === 'on_the_way' ||
+                    order.status === 'picked_up' ||
+                    order.status === 'rider_assigned' ||
+                    order.status === 'delivered'
+                      ? deliveryRiderAnimation
+                      : hotFoodClocheAnimation
+                  }
+                  className="w-12 h-12"
+                />
+              </div>
+            )}
+            <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-xs font-mono-nums text-neutral-500">
                 {order.orderNumber} · {order.deliveryProvider}
@@ -519,6 +538,7 @@ export function OrderTrackingView({
             <p className="text-sm text-neutral-600 mt-1">
               {lang === 'bn' ? 'ডেলিভারি ঠিকানা:' : 'Delivering to:'} {order.deliveryAddress}
             </p>
+            </div>
           </div>
 
           <div className="text-right tabular-nums">
