@@ -44,14 +44,14 @@ export const DEFAULT_STOREFRONT_CONFIG: StorefrontConfig = {
   maintenanceMode: false,
   maintenanceMessage:
     'Scheduled kitchen & courier maintenance is in progress. Ordering will resume shortly.',
-  seoTitleEn: 'Foodron BD — Order Food Online in Dhaka & Bangladesh',
-  seoTitleBn: 'ফুডরন বিডি | ঢাকায় অনলাইনে খাবার অর্ডার করুন — দ্রুত ডেলিভারি',
+  seoTitleEn: 'Foodron BD — Food & Grocery Delivery in Dhaka & Bangladesh',
+  seoTitleBn: 'ফুডরন বিডি — ঢাকায় অনলাইন খাবার ও গ্রোসারি ডেলিভারি',
   seoDescriptionEn:
-    'Order kacchi biriyani, burgers, pizza & kababs online across Dhaka & Bangladesh on Foodron BD with fast delivery, bKash & Nagad.',
+    'Order kacchi biriyani, burgers, pizza & fresh groceries across Dhaka & Bangladesh on Foodron BD. Fast delivery with bKash, Nagad & live tracking.',
   seoDescriptionBn:
-    'গুলশান, বনানী, ধানমন্ডি, উত্তরা ও মিরপুরের সেরা রেস্টুরেন্ট থেকে বিকাশ, নগদ ও কার্ডে দ্রুত খাবার অর্ডার করুন।',
+    'ঢাকা ও বাংলাদেশের সেরা রেস্টুরেন্ট ও শপ থেকে খাবার, কাঁচাবাজার ও গ্রোসারি অর্ডার করুন। দ্রুত ডেলিভারি, বিকাশ, নগদ ও লাইভ রাইডার ট্র্যাকিং।',
   seoKeywords:
-    'food delivery dhaka, online food order bangladesh, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh, foodronbd, foodron bd',
+    'food delivery dhaka, online food order bangladesh, grocery delivery dhaka, kacha bazar online dhaka, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh, foodronbd, foodron bd',
   googleSiteVerification: 'EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU',
   googleAnalyticsId: '',
   googleTagManagerId: '',

@@ -76,6 +76,9 @@ async function runCreateTablesIfMissing(): Promise<void> {
       ALTER TABLE food_items
       ADD COLUMN IF NOT EXISTS is_visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE,
       ADD COLUMN IF NOT EXISTS base_price INTEGER,
+      ADD COLUMN IF NOT EXISTS stock_unit TEXT NOT NULL DEFAULT 'pcs',
+      ADD COLUMN IF NOT EXISTS unit_measure DOUBLE PRECISION,
+      ADD COLUMN IF NOT EXISTS stock_quantity DOUBLE PRECISION,
       ADD COLUMN IF NOT EXISTS source_item_url TEXT DEFAULT '',
       ADD COLUMN IF NOT EXISTS last_synced_at TIMESTAMP,
       ADD COLUMN IF NOT EXISTS menu_verified_at TIMESTAMP NOT NULL DEFAULT NOW();
@@ -234,6 +237,9 @@ async function createMissingTables(existingSet: Set<string>): Promise<void> {
         variations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
         addons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
         in_stock BOOLEAN NOT NULL DEFAULT TRUE,
+        stock_unit TEXT NOT NULL DEFAULT 'pcs',
+        unit_measure DOUBLE PRECISION,
+        stock_quantity DOUBLE PRECISION,
         is_available BOOLEAN NOT NULL DEFAULT TRUE,
         is_popular BOOLEAN NOT NULL DEFAULT FALSE,
         is_visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE,

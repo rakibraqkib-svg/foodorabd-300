@@ -34,10 +34,10 @@ import {
   calculateCartSubtotal,
   formatBdt,
   formatDurationEstimate,
-  getDishStockStatusMeta,
   type CartAddon,
   type CartItemInput,
 } from '../lib/marketplace-logic';
+import { getProductStockDisplayMeta } from '../lib/product-stock-logic';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { MobileCardSlider } from './MobileCardSlider';
 import type { Coupon, FoodItem, Lang, Restaurant, ReviewItem } from '../types/marketplace';
@@ -262,7 +262,15 @@ export function RestaurantDetailView({
 
   const handleQuickPlusClick = (food: FoodItem, e: React.MouseEvent) => {
     e.stopPropagation();
-    const stockMeta = getDishStockStatusMeta(food.inStock, food.isAvailable, lang);
+    const stockMeta = getProductStockDisplayMeta({
+      inStock: food.inStock,
+      isAvailable: food.isAvailable,
+      stockQuantity: food.stockQuantity,
+      stockUnit: food.stockUnit,
+      unitMeasure: food.unitMeasure,
+      productName: food.name,
+      lang,
+    });
     if (!stockMeta.isOrderable || storeUnavailable) return;
     const hasChoices =
       (food.variationsJson && food.variationsJson.length > 1) ||
@@ -717,7 +725,15 @@ export function RestaurantDetailView({
                   selectedCategory === 'All' && !menuSearch.trim();
                 const shopCards = group.items.map((food) => {
                   const effectivePrice = food.discountPrice || food.price;
-                  const stockMeta = getDishStockStatusMeta(food.inStock, food.isAvailable, lang);
+                  const stockMeta = getProductStockDisplayMeta({
+                    inStock: food.inStock,
+                    isAvailable: food.isAvailable,
+                    stockQuantity: food.stockQuantity,
+                    stockUnit: food.stockUnit,
+                    unitMeasure: food.unitMeasure,
+                    productName: food.name,
+                    lang,
+                  });
                   const itemDisabled = !stockMeta.isOrderable || storeUnavailable;
                   const discountPercent =
                     food.discountPrice && food.discountPrice < food.price
@@ -752,13 +768,24 @@ export function RestaurantDetailView({
                           className="w-full h-full object-cover rounded-lg group-hover:scale-105 transition-transform duration-300"
                         />
 
-                        {!stockMeta.isOrderable && (
+                        {!stockMeta.isOrderable ? (
                           <span
                             data-testid={`dish-stock-badge-${food.id}`}
                             className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-extrabold shadow-2xs"
                           >
                             <X className="w-2.5 h-2.5" />
                             <span>{stockMeta.label}</span>
+                          </span>
+                        ) : stockMeta.tone === 'low_stock' ? (
+                          <span
+                            data-testid={`dish-stock-badge-${food.id}`}
+                            className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-extrabold shadow-2xs tabular-nums"
+                          >
+                            <span>{stockMeta.label}</span>
+                          </span>
+                        ) : (
+                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-white/95 border border-neutral-200 text-[#2E3138] text-[9px] font-bold shadow-2xs tabular-nums">
+                            {stockMeta.packLabel}
                           </span>
                         )}
 
@@ -856,7 +883,15 @@ export function RestaurantDetailView({
                       group.category === storeCopy.popularLabel && group.items.length > 1;
                     const cards = group.items.map((food) => {
                       const effectivePrice = food.discountPrice || food.price;
-                      const stockMeta = getDishStockStatusMeta(food.inStock, food.isAvailable, lang);
+                      const stockMeta = getProductStockDisplayMeta({
+                        inStock: food.inStock,
+                        isAvailable: food.isAvailable,
+                        stockQuantity: food.stockQuantity,
+                        stockUnit: food.stockUnit,
+                        unitMeasure: food.unitMeasure,
+                        productName: food.name,
+                        lang,
+                      });
                       const itemDisabled = !stockMeta.isOrderable || storeUnavailable;
                       const discountPercent =
                         food.discountPrice && food.discountPrice < food.price
@@ -895,10 +930,12 @@ export function RestaurantDetailView({
                               />
                               <span
                                 data-testid={`dish-stock-badge-${food.id}`}
-                                className={`absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold shadow-2xs ${
-                                  stockMeta.isOrderable
-                                    ? 'bg-white/95 text-emerald-700'
-                                    : 'bg-red-600 text-white'
+                                className={`absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold shadow-2xs tabular-nums ${
+                                  !stockMeta.isOrderable
+                                    ? 'bg-red-600 text-white'
+                                    : stockMeta.tone === 'low_stock'
+                                    ? 'bg-amber-500 text-white'
+                                    : 'bg-white/95 text-emerald-700'
                                 }`}
                               >
                                 {stockMeta.isOrderable ? (
@@ -1325,6 +1362,37 @@ export function RestaurantDetailView({
 
             <div className="p-5 overflow-y-auto space-y-5">
               <div>
+                <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                  {(() => {
+                    const modalStock = getProductStockDisplayMeta({
+                      inStock: activeFood.inStock,
+                      isAvailable: activeFood.isAvailable,
+                      stockQuantity: activeFood.stockQuantity,
+                      stockUnit: activeFood.stockUnit,
+                      unitMeasure: activeFood.unitMeasure,
+                      productName: activeFood.name,
+                      lang,
+                    });
+                    return (
+                      <>
+                        <span className="px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-xs font-bold text-[#2E3138] tabular-nums">
+                          {modalStock.packLabel}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md border text-xs font-bold tabular-nums ${
+                            modalStock.tone === 'out_of_stock'
+                              ? 'bg-red-50 text-red-700 border-red-200'
+                              : modalStock.tone === 'low_stock'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          {modalStock.label}
+                        </span>
+                      </>
+                    );
+                  })()}
+                </div>
                 <h2 className="text-xl font-bold text-[#2E3138]">
                   {lang === 'bn' ? activeFood.nameBn : activeFood.name}
                 </h2>
@@ -1448,7 +1516,15 @@ export function RestaurantDetailView({
                 type="button"
                 disabled={
                   storeUnavailable ||
-                  !getDishStockStatusMeta(activeFood.inStock, activeFood.isAvailable, lang).isOrderable
+                  !getProductStockDisplayMeta({
+                    inStock: activeFood.inStock,
+                    isAvailable: activeFood.isAvailable,
+                    stockQuantity: activeFood.stockQuantity,
+                    stockUnit: activeFood.stockUnit,
+                    unitMeasure: activeFood.unitMeasure,
+                    productName: activeFood.name,
+                    lang,
+                  }).isOrderable
                 }
                 onClick={handleConfirmAdd}
                 className="flex-1 py-2.5 px-4 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] disabled:bg-neutral-200 disabled:text-neutral-500 text-white font-semibold text-sm transition-colors tabular-nums"

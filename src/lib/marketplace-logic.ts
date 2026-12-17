@@ -1027,6 +1027,8 @@ export function buildRobotsTxt(origin: string): string {
     'Disallow: /api/admin/',
     'Disallow: /api/vendor/',
     'Disallow: /api/auth/',
+    'Disallow: /*?order=*',
+    'Disallow: /*token=*',
     `Sitemap: ${cleanOrigin}/sitemap.xml`,
     '',
   ].join('\n');
@@ -1035,7 +1037,12 @@ export function buildRobotsTxt(origin: string): string {
 export function buildSitemapXml(
   origin: string,
   restaurants: Array<{ slug: string; updatedAt?: string | Date | null }>,
-  options?: { areas?: string[]; cuisines?: string[] }
+  options?: {
+    areas?: string[];
+    cuisines?: string[];
+    includeShops?: boolean;
+    shopCategories?: string[];
+  }
 ): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const today = new Date().toISOString().slice(0, 10);
@@ -1047,6 +1054,15 @@ export function buildSitemapXml(
       priority: '1.0',
     },
   ];
+
+  if (options?.includeShops) {
+    urls.push({
+      loc: `${cleanOrigin}/?tab=shops`,
+      lastmod: today,
+      changefreq: 'daily',
+      priority: '0.9',
+    });
+  }
 
   const seenSlugs = new Set<string>();
   for (const r of restaurants) {
@@ -1087,6 +1103,17 @@ export function buildSitemapXml(
       lastmod: today,
       changefreq: 'weekly',
       priority: '0.7',
+    });
+  }
+
+  for (const shopCat of options?.shopCategories || []) {
+    const clean = String(shopCat || '').trim();
+    if (!clean) continue;
+    urls.push({
+      loc: `${cleanOrigin}/?tab=shops&cuisine=${encodeURIComponent(clean)}`,
+      lastmod: today,
+      changefreq: 'weekly',
+      priority: '0.8',
     });
   }
 
@@ -7896,6 +7923,7 @@ export function buildDefaultSeoJsonLdGraph(params: {
   restaurants?: Array<{
     name: string;
     slug: string;
+    storeType?: string | null;
     cuisine: string;
     area: string;
     address?: string | null;
@@ -7908,11 +7936,11 @@ export function buildDefaultSeoJsonLdGraph(params: {
 }): Record<string, unknown>[] {
   const cleanOrigin = String(params.origin || 'https://foodron.vercel.app').replace(/\/+$/, '');
   const brand = String(params.brandName || 'Foodron BD').trim() || 'Foodron BD';
-  const restaurantNodes = (params.restaurants || []).slice(0, 12).map((r) => ({
-    '@type': 'Restaurant',
+  const restaurantNodes = (params.restaurants || []).slice(0, 14).map((r) => ({
+    '@type': r.storeType === 'shop' ? 'GroceryStore' : 'Restaurant',
     name: r.name,
     url: `${cleanOrigin}/?restaurant=${encodeURIComponent(r.slug)}`,
-    servesCuisine: r.cuisine,
+    ...(r.storeType === 'shop' ? {} : { servesCuisine: r.cuisine }),
     priceRange: r.priceTier || '৳৳',
     telephone: r.phone || '+8801710000000',
     image: resolveAbsoluteSeoUrl(cleanOrigin, r.coverUrl, '/og-banner.jpg'),
@@ -7951,6 +7979,13 @@ export function buildDefaultSeoJsonLdGraph(params: {
       url: `${cleanOrigin}/`,
       logo: `${cleanOrigin}/foodron-logo-crest.jpg`,
       image: params.ogImageUrl,
+      contactPoint: {
+        '@type': 'ContactPoint',
+        telephone: '+8801712345678',
+        contactType: 'customer service',
+        areaServed: 'BD',
+        availableLanguage: ['English', 'Bengali'],
+      },
       areaServed: {
         '@type': 'Country',
         name: 'Bangladesh',
@@ -7976,14 +8011,33 @@ export function buildDefaultSeoJsonLdGraph(params: {
       description: params.description,
     },
     {
+      '@type': 'GroceryStore',
+      name: `${brand} Shops`,
+      url: `${cleanOrigin}/?tab=shops`,
+      image: params.ogImageUrl,
+      telephone: '+8801712345678',
+      priceRange: '৳৳',
+      address: {
+        '@type': 'PostalAddress',
+        streetAddress: 'Gulshan Avenue, Gulshan 2',
+        addressLocality: 'Dhaka',
+        addressRegion: 'Dhaka',
+        postalCode: '1212',
+        addressCountry: 'BD',
+      },
+      areaServed: 'Bangladesh',
+      description:
+        'Order fresh groceries, kacha bazar, meat, fish, dairy, pharmacy, and daily essentials online across Dhaka & Bangladesh.',
+    },
+    {
       '@type': 'FAQPage',
       mainEntity: [
         {
           '@type': 'Question',
-          name: 'How does food delivery work on Foodron BD?',
+          name: 'How does food and grocery delivery work on Foodron BD?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Choose dishes from Dhaka or any Bangladesh restaurant, review your cart with instant Pathao Food, Foodron Express Rider, Steadfast, or RedX delivery fee calculation, and pay via bKash, Nagad, SSLCommerz, or Cash on Delivery.',
+            text: 'Choose dishes from top Dhaka restaurants or groceries and essentials from Foodron Shops, review your cart with instant delivery calculation, and pay via bKash, Nagad, SSLCommerz, or Cash on Delivery.',
           },
         },
         {
@@ -7991,7 +8045,7 @@ export function buildDefaultSeoJsonLdGraph(params: {
           name: 'Which areas in Bangladesh does Foodron BD deliver to?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Foodron BD delivers across Gulshan, Banani, Dhanmondi, Uttara, Mirpur, Bashundhara R/A, Motijheel, Chattogram, Sylhet, Rajshahi, Khulna, and nationwide districts in Bangladesh.',
+            text: 'Foodron BD delivers across Gulshan, Banani, Bashundhara R/A, Dhanmondi, Uttara, Mirpur, Motijheel, Chattogram, Sylhet, Rajshahi, Khulna, and nationwide districts in Bangladesh.',
           },
         },
       ],
@@ -8225,6 +8279,21 @@ export function injectDynamicSeoHead(
   );
   out = upsertHeadTag(
     out,
+    /<meta\b[^>]*property\s*=\s*["']og:image:width["'][^>]*\/?>/i,
+    `<meta property="og:image:width" content="1200" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:image:height["'][^>]*\/?>/i,
+    `<meta property="og:image:height" content="630" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:image:alt["'][^>]*\/?>/i,
+    `<meta property="og:image:alt" content="${safeTitle}" />`
+  );
+  out = upsertHeadTag(
+    out,
     /<meta\b[^>]*name\s*=\s*["']twitter:url["'][^>]*\/?>/i,
     `<meta name="twitter:url" content="${safeCanonical}" />`
   );
@@ -8242,6 +8311,26 @@ export function injectDynamicSeoHead(
     out,
     /<meta\b[^>]*name\s*=\s*["']twitter:image["'][^>]*\/?>/i,
     `<meta name="twitter:image" content="${safeImage}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']twitter:image:alt["'][^>]*\/?>/i,
+    `<meta name="twitter:image:alt" content="${safeTitle}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<link\b[^>]*rel\s*=\s*["']alternate["'][^>]*hreflang\s*=\s*["']en-BD["'][^>]*\/?>/i,
+    `<link rel="alternate" hreflang="en-BD" href="${safeCanonical}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<link\b[^>]*rel\s*=\s*["']alternate["'][^>]*hreflang\s*=\s*["']bn-BD["'][^>]*\/?>/i,
+    `<link rel="alternate" hreflang="bn-BD" href="${safeCanonical}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<link\b[^>]*rel\s*=\s*["']alternate["'][^>]*hreflang\s*=\s*["']x-default["'][^>]*\/?>/i,
+    `<link rel="alternate" hreflang="x-default" href="${safeCanonical}" />`
   );
 
   if (Array.isArray(params.jsonLdGraph) && params.jsonLdGraph.length > 0) {
@@ -8270,6 +8359,123 @@ export function injectDynamicSeoHead(
   }
 
   return out;
+}
+
+export interface SeoAuditCheckItem {
+  key: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface SeoAuditReport {
+  score: number;
+  grade: 'Excellent' | 'Good' | 'Needs Attention';
+  checks: SeoAuditCheckItem[];
+}
+
+export const RECOMMENDED_BANGLADESH_SEO_PRESET = {
+  seoTitleEn: 'Foodron BD — Food & Grocery Delivery in Dhaka & Bangladesh',
+  seoTitleBn: 'ফুডরন বিডি — ঢাকায় অনলাইন খাবার ও গ্রোসারি ডেলিভারি',
+  seoDescriptionEn:
+    'Order kacchi biriyani, burgers, pizza & fresh groceries across Dhaka & Bangladesh on Foodron BD. Fast delivery with bKash, Nagad & live tracking.',
+  seoDescriptionBn:
+    'ঢাকা ও বাংলাদেশের সেরা রেস্টুরেন্ট ও শপ থেকে খাবার, কাঁচাবাজার ও গ্রোসারি অর্ডার করুন। দ্রুত ডেলিভারি, বিকাশ, নগদ ও লাইভ রাইডার ট্র্যাকিং।',
+  seoKeywords:
+    'food delivery dhaka, online food order bangladesh, grocery delivery dhaka, kacha bazar online dhaka, kacchi biriyani delivery, bkash food order, restaurant delivery bangladesh, foodronbd, foodron bd',
+} as const;
+
+export function buildSeoAuditReport(params: {
+  origin: string;
+  titleEn: string;
+  descriptionEn: string;
+  keywords: string;
+  indexedUrls: number;
+  robotsOk: boolean;
+  googleVerificationConfigured: boolean;
+  googleAnalyticsId?: string | null;
+  googleTagManagerId?: string | null;
+  approvedStoresCount: number;
+  menuItemsCount: number;
+}): SeoAuditReport {
+  const titleLen = String(params.titleEn || '').trim().length;
+  const descLen = String(params.descriptionEn || '').trim().length;
+  const kwCount = String(params.keywords || '')
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean).length;
+  const hasGa = Boolean(
+    normalizeGoogleAnalyticsId(params.googleAnalyticsId) ||
+      normalizeGoogleTagManagerId(params.googleTagManagerId)
+  );
+  const isHttpsPublic = /^https:\/\//i.test(params.origin) && !/localhost|127\.0\.0\.1/i.test(params.origin);
+
+  const checks: SeoAuditCheckItem[] = [
+    {
+      key: 'title',
+      label: 'Google Search Title (30–60 chars)',
+      status: titleLen >= 30 && titleLen <= 62 ? 'pass' : titleLen > 0 ? 'warn' : 'fail',
+      detail:
+        titleLen >= 30 && titleLen <= 62
+          ? `Optimal length (${titleLen} chars)`
+          : `Currently ${titleLen} chars (aim for 30–60 chars)`,
+    },
+    {
+      key: 'description',
+      label: 'Meta Description (120–160 chars)',
+      status: descLen >= 115 && descLen <= 165 ? 'pass' : descLen > 0 ? 'warn' : 'fail',
+      detail:
+        descLen >= 115 && descLen <= 165
+          ? `Optimal snippet length (${descLen} chars)`
+          : `Currently ${descLen} chars (aim for 120–160 chars)`,
+    },
+    {
+      key: 'keywords',
+      label: 'Local Bangladesh Keywords',
+      status: kwCount >= 4 ? 'pass' : kwCount >= 1 ? 'warn' : 'fail',
+      detail: `${kwCount} target search terms configured`,
+    },
+    {
+      key: 'sitemap_robots',
+      label: 'Sitemap.xml & Robots.txt',
+      status: params.robotsOk && params.indexedUrls >= 2 ? 'pass' : 'fail',
+      detail: `${params.indexedUrls} indexable URLs (${params.approvedStoresCount} stores, ${params.menuItemsCount} items)`,
+    },
+    {
+      key: 'verification',
+      label: 'Google Search Console Verification',
+      status: params.googleVerificationConfigured ? 'pass' : 'warn',
+      detail: params.googleVerificationConfigured
+        ? 'Verification meta tag active in HTML head'
+        : 'Paste Google Search Console verification code & save',
+    },
+    {
+      key: 'analytics',
+      label: 'Google Analytics / Tag Manager',
+      status: hasGa ? 'pass' : 'warn',
+      detail: hasGa
+        ? 'Live traffic & conversion tracking connected'
+        : 'Add GA4 ID (G-...) to measure Google search clicks',
+    },
+    {
+      key: 'https',
+      label: 'Public HTTPS Canonical Domain',
+      status: isHttpsPublic ? 'pass' : 'warn',
+      detail: isHttpsPublic
+        ? `Canonical set to ${params.origin}`
+        : 'Publish on your live HTTPS domain so Googlebot can crawl it',
+    },
+  ];
+
+  const earned = checks.reduce(
+    (sum, c) => sum + (c.status === 'pass' ? 100 : c.status === 'warn' ? 55 : 0),
+    0
+  );
+  const score = Math.round(earned / checks.length);
+  const grade: SeoAuditReport['grade'] =
+    score >= 85 ? 'Excellent' : score >= 65 ? 'Good' : 'Needs Attention';
+
+  return { score, grade, checks };
 }
 
 export interface ReorderSnapshotItemInput {

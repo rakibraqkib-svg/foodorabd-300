@@ -13,7 +13,7 @@ import fs2 from "node:fs";
 import crypto4 from "node:crypto";
 import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
-import { and as and2, asc as asc2, desc as desc3, eq as eq6, inArray as inArray4, isNull, ne, notInArray, or as or2, sql as sql3 } from "drizzle-orm";
+import { and as and3, asc as asc2, desc as desc3, eq as eq6, inArray as inArray4, isNull as isNull2, ne, notInArray, or as or2, sql as sql3 } from "drizzle-orm";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { z } from "zod";
 
@@ -168,6 +168,10 @@ var foodItems = pgTable("food_items", {
   variationsJson: jsonb("variations_json").$type().notNull().default([]),
   addonsJson: jsonb("addons_json").$type().notNull().default([]),
   inStock: boolean("in_stock").notNull().default(true),
+  stockUnit: text("stock_unit").notNull().default("pcs"),
+  // kg | g | liter | ml | pcs | pack | dozen | box
+  unitMeasure: doublePrecision("unit_measure"),
+  stockQuantity: doublePrecision("stock_quantity"),
   isAvailable: boolean("is_available").notNull().default(true),
   isPopular: boolean("is_popular").notNull().default(false),
   isVisibleOnStorefront: boolean("is_visible_on_storefront").notNull().default(true),
@@ -689,6 +693,9 @@ async function runCreateTablesIfMissing() {
       ALTER TABLE food_items
       ADD COLUMN IF NOT EXISTS is_visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE,
       ADD COLUMN IF NOT EXISTS base_price INTEGER,
+      ADD COLUMN IF NOT EXISTS stock_unit TEXT NOT NULL DEFAULT 'pcs',
+      ADD COLUMN IF NOT EXISTS unit_measure DOUBLE PRECISION,
+      ADD COLUMN IF NOT EXISTS stock_quantity DOUBLE PRECISION,
       ADD COLUMN IF NOT EXISTS source_item_url TEXT DEFAULT '',
       ADD COLUMN IF NOT EXISTS last_synced_at TIMESTAMP,
       ADD COLUMN IF NOT EXISTS menu_verified_at TIMESTAMP NOT NULL DEFAULT NOW();
@@ -841,6 +848,9 @@ async function createMissingTables(existingSet) {
         variations_json JSONB NOT NULL DEFAULT '[]'::jsonb,
         addons_json JSONB NOT NULL DEFAULT '[]'::jsonb,
         in_stock BOOLEAN NOT NULL DEFAULT TRUE,
+        stock_unit TEXT NOT NULL DEFAULT 'pcs',
+        unit_measure DOUBLE PRECISION,
+        stock_quantity DOUBLE PRECISION,
         is_available BOOLEAN NOT NULL DEFAULT TRUE,
         is_popular BOOLEAN NOT NULL DEFAULT FALSE,
         is_visible_on_storefront BOOLEAN NOT NULL DEFAULT TRUE,
@@ -1271,7 +1281,7 @@ async function createMissingTables(existingSet) {
 }
 
 // src/db/seed.ts
-import { count, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray, isNull } from "drizzle-orm";
 
 // src/lib/foodron-directory-logic.ts
 var FOODRON_SERVICE_AREAS = [
@@ -2620,6 +2630,628 @@ var FOODRON_15_RESTAURANTS = [
   }
 ];
 
+// src/lib/order-security.ts
+function isPositiveIntId(val) {
+  return typeof val === "number" && Number.isInteger(val) && val > 0 && Number.isSafeInteger(val);
+}
+function parsePositiveIntId(raw) {
+  if (typeof raw === "number") {
+    return isPositiveIntId(raw) ? raw : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const num = Number(trimmed);
+    return isPositiveIntId(num) ? num : null;
+  }
+  return null;
+}
+var BENGALI_TO_ASCII_DIGITS = {
+  "\u09E6": "0",
+  "\u09E7": "1",
+  "\u09E8": "2",
+  "\u09E9": "3",
+  "\u09EA": "4",
+  "\u09EB": "5",
+  "\u09EC": "6",
+  "\u09ED": "7",
+  "\u09EE": "8",
+  "\u09EF": "9"
+};
+function toAsciiDigits(raw) {
+  if (typeof raw !== "string" && typeof raw !== "number") return "";
+  return String(raw).replace(/[০-৯]/g, (ch) => BENGALI_TO_ASCII_DIGITS[ch] ?? ch);
+}
+function isTrivialSequentialDigits(digits) {
+  if (digits.length < 6) return false;
+  let asc3 = true;
+  let desc4 = true;
+  for (let i = 1; i < digits.length; i += 1) {
+    const prev = digits.charCodeAt(i - 1) - 48;
+    const cur = digits.charCodeAt(i) - 48;
+    if ((prev + 1) % 10 !== cur) asc3 = false;
+    if ((prev + 9) % 10 !== cur) desc4 = false;
+    if (!asc3 && !desc4) return false;
+  }
+  return true;
+}
+function isBicycleVehicleTypeOrderSecurity(vehicleType) {
+  const clean = String(vehicleType || "").trim().toLowerCase();
+  if (!clean) return false;
+  return clean === "bicycle" || clean === "cycle" || clean === "bycicle" || clean === "bycikel" || clean.includes("bicycle") || clean.includes("pushbike") || clean.includes("\u09B8\u09BE\u0987\u0995\u09C7\u09B2");
+}
+function validateContactPhone(raw, options) {
+  if (typeof raw !== "string") {
+    return { valid: false, reason: "Please enter a valid contact phone number." };
+  }
+  const trimmed = toAsciiDigits(raw).trim().replace(/\s+/g, " ");
+  if (!trimmed || trimmed.length > 25) {
+    return { valid: false, reason: "Phone number must be between 11 and 25 characters." };
+  }
+  if (!/^[+\d\s\-()]+$/.test(trimmed)) {
+    return {
+      valid: false,
+      reason: "Phone number can only contain digits, +, spaces, hyphens, or parentheses."
+    };
+  }
+  const compact = trimmed.replace(/[\s\-()]/g, "");
+  const digitsOnly = compact.replace(/\D/g, "");
+  if (digitsOnly.length < 8 || digitsOnly.length > 15) {
+    return {
+      valid: false,
+      reason: "Please enter a valid phone number (e.g. 017XXXXXXXX or +88017XXXXXXXX)."
+    };
+  }
+  if (/^(\d)\1+$/.test(digitsOnly) || isTrivialSequentialDigits(digitsOnly)) {
+    return {
+      valid: false,
+      reason: "Please enter a real reachable phone number (repeated/sequential digits are invalid)."
+    };
+  }
+  const withoutPlusOrZeroZero = compact.startsWith("+") ? compact.slice(1) : compact.startsWith("00") ? compact.slice(2) : compact;
+  const looksLikeBangladesh = compact.startsWith("0") || withoutPlusOrZeroZero.startsWith("880") || withoutPlusOrZeroZero.startsWith("8801");
+  if (looksLikeBangladesh) {
+    const bdLocal = withoutPlusOrZeroZero.startsWith("880") ? `0${withoutPlusOrZeroZero.slice(3)}` : withoutPlusOrZeroZero.startsWith("88") ? withoutPlusOrZeroZero.slice(2) : withoutPlusOrZeroZero;
+    if (/^01[3-9]\d{8}$/.test(bdLocal)) {
+      return { valid: true, normalized: trimmed, e164: `+88${bdLocal}` };
+    }
+    if (!options?.strictBangladesh && /^02\d{7,8}$/.test(bdLocal)) {
+      return { valid: true, normalized: trimmed, e164: `+88${bdLocal}` };
+    }
+    return {
+      valid: false,
+      reason: "Please enter a valid 11-digit Bangladesh mobile number starting with 013\u2013019 (e.g. 017XXXXXXXX or +88017XXXXXXXX)."
+    };
+  }
+  if (options?.strictBangladesh) {
+    return {
+      valid: false,
+      reason: "Please enter a valid 11-digit Bangladesh mobile number (e.g. 017XXXXXXXX or +88017XXXXXXXX)."
+    };
+  }
+  if (!compact.startsWith("+") || !/^\+[1-9]\d{7,14}$/.test(compact)) {
+    return {
+      valid: false,
+      reason: "Enter an 11-digit Bangladesh number (017XXXXXXXX) or international format with + country code."
+    };
+  }
+  return { valid: true, normalized: trimmed, e164: compact };
+}
+function validateBangladeshPhone(raw) {
+  return validateContactPhone(raw, { strictBangladesh: true });
+}
+function validateBangladeshNid(raw, options) {
+  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim();
+  if (!ascii) {
+    if (options?.required) {
+      return {
+        valid: false,
+        reason: "Please enter your 10, 13, or 17 digit Bangladesh NID number."
+      };
+    }
+    return { valid: true, normalized: "" };
+  }
+  if (!/^[\d\s-]+$/.test(ascii)) {
+    return {
+      valid: false,
+      reason: "NID number must contain digits only (10, 13, or 17 digits \u2014 no letters or symbols)."
+    };
+  }
+  const digits = ascii.replace(/[\s-]+/g, "");
+  if (!/^(?:\d{10}|\d{13}|\d{17})$/.test(digits)) {
+    return {
+      valid: false,
+      reason: "Bangladesh NID must be strictly 10, 13, or 17 digits (e.g. 1995269123456)."
+    };
+  }
+  if (/^(\d)\1+$/.test(digits) || isTrivialSequentialDigits(digits)) {
+    return {
+      valid: false,
+      reason: "Please enter a real NID number (repeated or sequential digits like 1234567890 are invalid)."
+    };
+  }
+  if (digits.length === 17) {
+    const birthYear = Number(digits.slice(0, 4));
+    const maxAllowedYear = (/* @__PURE__ */ new Date()).getUTCFullYear() - 14;
+    if (!Number.isInteger(birthYear) || birthYear < 1920 || birthYear > maxAllowedYear) {
+      return {
+        valid: false,
+        reason: "17-digit NID must begin with a valid birth year (e.g. 1995...) followed by 13 digits."
+      };
+    }
+  }
+  return { valid: true, normalized: digits };
+}
+var FAKE_LICENSE_PREFIX_RE = /^(?:TEST|FAKE|DEMO|NONE|NULL|NA|ABCD|XXXX|QWER|ASDF|ADMIN|USER)/i;
+function validateBangladeshDrivingLicense(raw) {
+  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim().toUpperCase();
+  if (!ascii) {
+    return {
+      valid: false,
+      reason: "Please enter a valid BRTA Driving License number (e.g. DK0123456CL0001)."
+    };
+  }
+  if (!/^[A-Z0-9\s\-/]+$/.test(ascii)) {
+    return {
+      valid: false,
+      reason: "Driving License can only contain letters, digits, hyphens, or slashes."
+    };
+  }
+  const compact = ascii.replace(/[\s\-/]+/g, "");
+  if (compact.length < 10 || compact.length > 18) {
+    return {
+      valid: false,
+      reason: "BRTA Driving License must be 10 to 18 characters (e.g. DK0123456CL0001)."
+    };
+  }
+  if (FAKE_LICENSE_PREFIX_RE.test(compact)) {
+    return {
+      valid: false,
+      reason: "Please enter your real BRTA Driving License number (placeholder text is not allowed)."
+    };
+  }
+  if (!/^[A-Z]{2,5}[A-Z0-9]{6,15}$/.test(compact)) {
+    return {
+      valid: false,
+      reason: "BRTA Driving License must start with a valid circle code (e.g. DK, DHK, CTG, DL) followed by license digits."
+    };
+  }
+  const digitsOnly = compact.replace(/\D/g, "");
+  if (digitsOnly.length < 6) {
+    return {
+      valid: false,
+      reason: "Driving License number must include at least 6 numeric digits."
+    };
+  }
+  if (/(\d)\1{5,}/.test(digitsOnly) || isTrivialSequentialDigits(digitsOnly)) {
+    return {
+      valid: false,
+      reason: "Please enter a real Driving License number (repeated or sequential digits are invalid)."
+    };
+  }
+  return { valid: true, normalized: ascii.replace(/\s+/g, "") };
+}
+function validateRiderNidOrLicense(raw, vehicleType, options) {
+  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim();
+  const isBicycle = isBicycleVehicleTypeOrderSecurity(vehicleType);
+  if (!ascii) {
+    if (isBicycle || options?.optionalForAll) {
+      return { valid: true, normalized: "", kind: "none" };
+    }
+    return {
+      valid: false,
+      reason: "Please enter a valid 10/13/17-digit NID or BRTA Driving License (or select Bicycle if riding without a license)."
+    };
+  }
+  if (isBicycle) {
+    const nidRes = validateBangladeshNid(ascii, { required: true });
+    if (nidRes.valid) {
+      return { valid: true, normalized: nidRes.normalized, kind: "nid" };
+    }
+    return {
+      valid: false,
+      reason: "For Bicycle riders, optional NID must be 10, 13, or 17 real digits (e.g. 1995269123456)."
+    };
+  }
+  if (/^[\d\s-]+$/.test(ascii)) {
+    const nidRes = validateBangladeshNid(ascii, { required: true });
+    if (nidRes.valid) {
+      return { valid: true, normalized: nidRes.normalized, kind: "nid" };
+    }
+    return { valid: false, reason: nidRes.reason };
+  }
+  const licRes = validateBangladeshDrivingLicense(ascii);
+  if (licRes.valid) {
+    return { valid: true, normalized: licRes.normalized, kind: "license" };
+  }
+  return {
+    valid: false,
+    reason: "Enter a valid 10/13/17-digit NID (e.g. 1995269123456) or BRTA Driving License (e.g. DK0123456CL0001)."
+  };
+}
+function validateBangladeshTradeLicense(raw, options) {
+  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim().replace(/\s+/g, " ");
+  if (!ascii) {
+    if (options?.required !== false) {
+      return {
+        valid: false,
+        reason: "Please enter a valid Trade License number (e.g. TRAD/DSCC/2026-8841)."
+      };
+    }
+    return { valid: true, normalized: "" };
+  }
+  if (ascii.length < 6 || ascii.length > 40) {
+    return {
+      valid: false,
+      reason: "Trade License number must be between 6 and 40 characters (e.g. TRAD/DSCC/2026-8841)."
+    };
+  }
+  if (!/^[A-Za-z0-9/\-\s.]+$/.test(ascii)) {
+    return {
+      valid: false,
+      reason: "Trade License can only contain letters, digits, /, -, and dots."
+    };
+  }
+  const compact = ascii.replace(/[^A-Za-z0-9]/g, "");
+  if (compact.length < 6) {
+    return {
+      valid: false,
+      reason: "Trade License must contain at least 6 alphanumeric characters."
+    };
+  }
+  if (FAKE_LICENSE_PREFIX_RE.test(compact) || /\b(test|fake|demo|none|null|sample|asdf|qwer|xyz|n\/a)\b/i.test(ascii)) {
+    return {
+      valid: false,
+      reason: "Please enter an authentic Trade License number (placeholder values are not allowed)."
+    };
+  }
+  const digitsOnly = compact.replace(/\D/g, "");
+  if (digitsOnly.length < 4) {
+    return {
+      valid: false,
+      reason: "Trade License must contain at least 4 numeric digits (e.g. TRAD/DSCC/2026-8841)."
+    };
+  }
+  if (/^(\d)\1+$/.test(digitsOnly) || isTrivialSequentialDigits(digitsOnly)) {
+    return {
+      valid: false,
+      reason: "Please enter a real Trade License number (repeated or sequential digits are invalid)."
+    };
+  }
+  return { valid: true, normalized: ascii.toUpperCase() };
+}
+function isValidCoordinatePair(lat, lng) {
+  if (typeof lat !== "number" || typeof lng !== "number") return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  if (lat === 0 && lng === 0) return false;
+  return true;
+}
+function isValidMediaOrProofUrl(raw) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2e6) return false;
+  if (trimmed.startsWith("/uploads/") || trimmed.startsWith("/src/assets/") || trimmed.startsWith("/assets/")) {
+    return !trimmed.includes("..") && !/[\s<>"'`]/.test(trimmed);
+  }
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+function validateCheckoutPaymentCompatibility(paymentMethod, paymentSplitMode) {
+  const normalizedMethod = String(paymentMethod || "").trim().toLowerCase();
+  if (!normalizedMethod) {
+    return { valid: false, reason: "Please select a valid payment method." };
+  }
+  if (normalizedMethod === "cod") {
+    if (paymentSplitMode === "full_online" || paymentSplitMode === "online_food_cash_delivery" || paymentSplitMode === "pay_after_delivery_bkash") {
+      return {
+        valid: false,
+        reason: "Cash on Delivery cannot be combined with an online or bKash split mode."
+      };
+    }
+    return {
+      valid: true,
+      normalizedMethod: "cod",
+      effectiveSplitMode: "legacy_cod"
+    };
+  }
+  if (paymentSplitMode === "legacy_cod") {
+    return {
+      valid: false,
+      reason: "Online payment gateways cannot use legacy Cash on Delivery mode."
+    };
+  }
+  if (paymentSplitMode === "pay_after_delivery_bkash") {
+    if (normalizedMethod !== "bkash") {
+      return {
+        valid: false,
+        reason: "Pay-after-delivery mode requires bKash as the payment method."
+      };
+    }
+    return {
+      valid: true,
+      normalizedMethod: "bkash",
+      effectiveSplitMode: "pay_after_delivery_bkash"
+    };
+  }
+  return {
+    valid: true,
+    normalizedMethod,
+    effectiveSplitMode: paymentSplitMode === "full_online" ? "full_online" : "online_food_cash_delivery"
+  };
+}
+function constantTimeEqualStrings(a, b) {
+  const encoder = new TextEncoder();
+  const bytesA = encoder.encode(a);
+  const bytesB = encoder.encode(b);
+  const maxLen = Math.max(bytesA.length, bytesB.length, 1);
+  let diff = bytesA.length ^ bytesB.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    const byteA = i < bytesA.length ? bytesA[i] : 0;
+    const byteB = i < bytesB.length ? bytesB[i] : 0;
+    diff |= byteA ^ byteB;
+  }
+  return diff === 0 && bytesA.length === bytesB.length;
+}
+function canUserTrackFullOrder(ctx) {
+  const role = String(ctx.userRole || "").toLowerCase();
+  if (role === "admin" || role === "super_admin") return true;
+  if (ctx.userUid && ctx.orderCustomerUid && ctx.userUid === ctx.orderCustomerUid) return true;
+  if (ctx.userUid && ctx.orderRiderUid && ctx.userUid === ctx.orderRiderUid) return true;
+  if (ctx.userUid && ctx.restaurantOwnerUid && ctx.userUid === ctx.restaurantOwnerUid) return true;
+  const provided = String(ctx.providedToken || "").trim();
+  const expected = String(ctx.orderTrackingToken || "").trim();
+  if (provided && expected && constantTimeEqualStrings(provided, expected)) return true;
+  return false;
+}
+function sanitizeOrderDetailForPublicTracking(detail) {
+  const safeArea = String(detail.order?.deliveryArea || "Dhaka, Bangladesh").trim();
+  const sanitizedOrder = {
+    ...detail.order,
+    customerUid: "",
+    customerName: "Foodron Customer",
+    customerPhone: "",
+    customerEmail: "",
+    deliveryAddress: safeArea,
+    deliveryInstructions: "",
+    trackingToken: "",
+    paymentTxId: "",
+    riderUid: ""
+  };
+  const sanitizedRestaurant = detail.restaurant ? {
+    ...detail.restaurant,
+    ownerUid: "",
+    ownerName: "",
+    phone: "",
+    email: "",
+    tradeLicense: "",
+    nidNumber: "",
+    payoutMethod: "",
+    payoutAccount: ""
+  } : null;
+  const sanitizedRiderLocation = detail.riderLocation ? {
+    ...detail.riderLocation,
+    uid: "",
+    phone: ""
+  } : null;
+  const sanitizedNearestRider = detail.nearestRider ? {
+    ...detail.nearestRider,
+    uid: "",
+    phone: ""
+  } : null;
+  return {
+    ...detail,
+    order: sanitizedOrder,
+    restaurant: sanitizedRestaurant,
+    riderLocation: sanitizedRiderLocation,
+    nearestRider: sanitizedNearestRider,
+    emailLogs: [],
+    transactions: [],
+    publicRedacted: true
+  };
+}
+function canAccessTrackByEmailLookup(params) {
+  const email = String(params.targetEmail || "").trim().toLowerCase();
+  if (!email || !email.includes("@") || email.length > 160) {
+    return { allowed: false, statusCode: 400, reason: "Please provide a valid email address." };
+  }
+  const role = String(params.requesterRole || "").toLowerCase();
+  const isAdmin = role === "admin" || role === "super_admin";
+  const isSameAuthenticatedEmail = Boolean(
+    params.requesterUid && params.requesterEmail && params.requesterEmail.trim().toLowerCase() === email
+  );
+  const orderNumber = String(params.orderNumber || "").trim();
+  if (!orderNumber && !isAdmin && !isSameAuthenticatedEmail) {
+    return {
+      allowed: false,
+      statusCode: 400,
+      reason: "Please enter your Order Number (e.g. FD-BD-...) to verify guest tracking lookup, or sign in with this email."
+    };
+  }
+  return { allowed: true };
+}
+function consumeRateLimitSlot(buckets, key, maxRequests, windowMs, nowMs = Date.now()) {
+  const cutoff = nowMs - windowMs;
+  const existing = (buckets.get(key) || []).filter((ts) => ts > cutoff);
+  if (existing.length >= maxRequests) {
+    const oldest = existing[0] ?? nowMs;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1e3));
+    buckets.set(key, existing);
+    return { allowed: false, retryAfterSec, remaining: 0 };
+  }
+  existing.push(nowMs);
+  buckets.set(key, existing);
+  if (buckets.size > 5e3) {
+    for (const [k, list] of buckets.entries()) {
+      const fresh = list.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) buckets.delete(k);
+    }
+  }
+  return {
+    allowed: true,
+    retryAfterSec: 0,
+    remaining: Math.max(0, maxRequests - existing.length)
+  };
+}
+function sanitizeNoteText(raw, maxLen = 300) {
+  if (typeof raw !== "string") return "";
+  return raw.trim().slice(0, maxLen);
+}
+
+// src/lib/product-stock-logic.ts
+var PRODUCT_STOCK_UNITS = [
+  {
+    value: "kg",
+    shortEn: "kg",
+    shortBn: "\u0995\u09C7\u099C\u09BF",
+    labelEn: "Kilogram (kg)",
+    labelBn: "\u0995\u09C7\u099C\u09BF (kg)",
+    step: 0.5,
+    quickRestockQty: 10,
+    lowStockThreshold: 5
+  },
+  {
+    value: "g",
+    shortEn: "g",
+    shortBn: "\u0997\u09CD\u09B0\u09BE\u09AE",
+    labelEn: "Gram (g)",
+    labelBn: "\u0997\u09CD\u09B0\u09BE\u09AE (g)",
+    step: 100,
+    quickRestockQty: 500,
+    lowStockThreshold: 500
+  },
+  {
+    value: "liter",
+    shortEn: "L",
+    shortBn: "\u09B2\u09BF\u099F\u09BE\u09B0",
+    labelEn: "Liter (L)",
+    labelBn: "\u09B2\u09BF\u099F\u09BE\u09B0 (L)",
+    step: 0.5,
+    quickRestockQty: 10,
+    lowStockThreshold: 5
+  },
+  {
+    value: "ml",
+    shortEn: "ml",
+    shortBn: "\u09AE\u09BF\u09B2\u09BF",
+    labelEn: "Milliliter (ml)",
+    labelBn: "\u09AE\u09BF\u09B2\u09BF (ml)",
+    step: 100,
+    quickRestockQty: 500,
+    lowStockThreshold: 500
+  },
+  {
+    value: "pcs",
+    shortEn: "pic",
+    shortBn: "\u09AA\u09BF\u09B8",
+    labelEn: "Piece (Pic / Pcs)",
+    labelBn: "\u09AA\u09BF\u09B8 (Pic / Pcs)",
+    step: 1,
+    quickRestockQty: 12,
+    lowStockThreshold: 5
+  },
+  {
+    value: "pack",
+    shortEn: "pack",
+    shortBn: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F",
+    labelEn: "Pack / Packet",
+    labelBn: "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F (Pack)",
+    step: 1,
+    quickRestockQty: 10,
+    lowStockThreshold: 5
+  },
+  {
+    value: "dozen",
+    shortEn: "dozen",
+    shortBn: "\u09A1\u099C\u09A8",
+    labelEn: "Dozen (12 pcs)",
+    labelBn: "\u09A1\u099C\u09A8 (\u09E7\u09E8 \u09AA\u09BF\u09B8)",
+    step: 1,
+    quickRestockQty: 5,
+    lowStockThreshold: 3
+  },
+  {
+    value: "box",
+    shortEn: "box",
+    shortBn: "\u09AC\u0995\u09CD\u09B8",
+    labelEn: "Box / Carton",
+    labelBn: "\u09AC\u0995\u09CD\u09B8 (Box)",
+    step: 1,
+    quickRestockQty: 6,
+    lowStockThreshold: 3
+  }
+];
+var UNIT_META_MAP = new Map(
+  PRODUCT_STOCK_UNITS.map((u) => [u.value, u])
+);
+function normalizeProductStockUnit(raw) {
+  const clean = String(raw || "").trim().toLowerCase();
+  if (clean === "kg" || clean === "kgs" || clean === "kilogram" || clean === "kilograms" || clean === "\u0995\u09C7\u099C\u09BF") {
+    return "kg";
+  }
+  if (clean === "g" || clean === "gm" || clean === "gms" || clean === "gram" || clean === "grams" || clean === "\u0997\u09CD\u09B0\u09BE\u09AE") {
+    return "g";
+  }
+  if (clean === "liter" || clean === "liters" || clean === "litre" || clean === "litres" || clean === "l" || clean === "ltr" || clean === "\u09B2\u09BF\u099F\u09BE\u09B0") {
+    return "liter";
+  }
+  if (clean === "ml" || clean === "milliliter" || clean === "millilitre" || clean === "\u09AE\u09BF\u09B2\u09BF") {
+    return "ml";
+  }
+  if (clean === "pcs" || clean === "pc" || clean === "pic" || clean === "pics" || clean === "piece" || clean === "pieces" || clean === "\u09AA\u09BF\u09B8") {
+    return "pcs";
+  }
+  if (clean === "pack" || clean === "packs" || clean === "pkt" || clean === "packet" || clean === "\u09AA\u09CD\u09AF\u09BE\u0995\u09C7\u099F") {
+    return "pack";
+  }
+  if (clean === "dozen" || clean === "doz" || clean === "\u09A1\u099C\u09A8") {
+    return "dozen";
+  }
+  if (clean === "box" || clean === "boxes" || clean === "carton" || clean === "\u09AC\u0995\u09CD\u09B8") {
+    return "box";
+  }
+  return "pcs";
+}
+function sanitizePositiveDecimal(raw, allowZero = false) {
+  if (raw === null || raw === void 0 || raw === "") return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return null;
+  if (allowZero ? num < 0 : num <= 0) return null;
+  return Math.round(num * 100) / 100;
+}
+function inferProductPackMeta(productName, explicitUnit, explicitMeasure) {
+  const cleanMeasure = sanitizePositiveDecimal(explicitMeasure, false);
+  if (explicitUnit && String(explicitUnit).trim()) {
+    return {
+      stockUnit: normalizeProductStockUnit(explicitUnit),
+      unitMeasure: cleanMeasure
+    };
+  }
+  const text2 = String(productName || "");
+  const kgMatch = text2.match(/(\d+(?:\.\d+)?)\s*(?:kg|kgs|কেজি)\b/i);
+  if (kgMatch) return { stockUnit: "kg", unitMeasure: sanitizePositiveDecimal(kgMatch[1]) };
+  const mlMatch = text2.match(/(\d+(?:\.\d+)?)\s*(?:ml|মিলি)\b/i);
+  if (mlMatch) return { stockUnit: "ml", unitMeasure: sanitizePositiveDecimal(mlMatch[1]) };
+  const literMatch = text2.match(/(\d+(?:\.\d+)?)\s*(?:l|ltr|liter|liters|litre|litres|লিটার)\b/i);
+  if (literMatch) return { stockUnit: "liter", unitMeasure: sanitizePositiveDecimal(literMatch[1]) };
+  const gramMatch = text2.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams|গ্রাম)\b/i);
+  if (gramMatch) return { stockUnit: "g", unitMeasure: sanitizePositiveDecimal(gramMatch[1]) };
+  const pcsMatch = text2.match(/(\d+)\s*(?:pcs|pc|pic|pics|pieces|piece|পিস)\b/i);
+  if (pcsMatch) return { stockUnit: "pcs", unitMeasure: sanitizePositiveDecimal(pcsMatch[1]) };
+  const dozenMatch = text2.match(/(\d+)\s*(?:dozen|doz|ডজন)\b/i);
+  if (dozenMatch) return { stockUnit: "dozen", unitMeasure: sanitizePositiveDecimal(dozenMatch[1]) };
+  const packMatch = text2.match(/(\d+)\s*(?:pack|packs|pkt|packet|প্যাকেট)\b/i);
+  if (packMatch) return { stockUnit: "pack", unitMeasure: sanitizePositiveDecimal(packMatch[1]) };
+  return { stockUnit: "pcs", unitMeasure: cleanMeasure };
+}
+
 // src/lib/foodron-shops-logic.ts
 var IMG_SHOP_BANNER = "/src/assets/images/shop_supermarket_banner_1797158846780.jpg";
 var IMG_SHOP_FRUITS = "/src/assets/images/shop_fresh_fruits_1797158845963.jpg";
@@ -2627,6 +3259,17 @@ var IMG_SHOP_VEG = "/src/assets/images/shop_fresh_vegetables_1797158845776.jpg";
 var IMG_SHOP_ESSENTIALS = "/src/assets/images/shop_daily_essentials_1797158845801.jpg";
 var IMG_SHOP_MEAT_FISH = "/src/assets/images/shop_meat_fish_1797158845267.jpg";
 var IMG_SHOP_DAIRY_PHARMA = "/src/assets/images/shop_dairy_pharmacy_1797158846090.jpg";
+var SHOP_CUISINE_PRESETS = [
+  "Supermarket",
+  "Kacha Bazar",
+  "Fruits",
+  "Vegetables",
+  "Meat & Fish",
+  "Dairy & Bakery",
+  "Pharmacy",
+  "Daily Essentials",
+  "General Store"
+];
 var FOODRON_12_SHOPS = [
   // ── BASHUNDHARA R/A (4) ──────────────────────────────────────────────
   {
@@ -3760,6 +4403,44 @@ var FOODRON_12_SHOPS = [
     ]
   }
 ];
+function resolveSandboxDemoPersona(requestedRole) {
+  const normalized = String(requestedRole || "").trim();
+  if (normalized === "customer") {
+    return {
+      uid: "demo-customer-uid",
+      email: "customer@foodora.bd",
+      fullName: "Rahim Uddin",
+      role: "customer"
+    };
+  }
+  if (normalized === "restaurant_owner") {
+    return {
+      uid: "demo-vendor-uid",
+      email: "partner@sultansdine.bd",
+      fullName: "Tariqul Islam (Sultan's Dine)",
+      role: "restaurant_owner",
+      storeType: "restaurant"
+    };
+  }
+  if (normalized === "shop_partner") {
+    return {
+      uid: "owner-shop-meenabazar-bashundhara",
+      email: "shop.partner@foodora.bd",
+      fullName: "Meena Bazar (Demo Shop Partner)",
+      role: "restaurant_owner",
+      storeType: "shop"
+    };
+  }
+  if (normalized === "rider") {
+    return {
+      uid: "demo-rider-uid",
+      email: "rider@foodora.bd",
+      fullName: "Kamrul Hasan",
+      role: "rider"
+    };
+  }
+  return null;
+}
 
 // src/db/seed.ts
 var seedPromise = null;
@@ -3985,28 +4666,63 @@ async function syncFoodronServiceAreasAndDirectory() {
         }).where(eq(restaurants.id, existing.id));
       }
     }
-    const existingShopItems = await db.select({ total: count() }).from(foodItems).where(eq(foodItems.restaurantId, shopId));
-    if (Number(existingShopItems[0]?.total ?? 0) === 0 && shop.menuItems.length > 0) {
+    const existingShopItems = await db.select({
+      id: foodItems.id,
+      name: foodItems.name,
+      stockUnit: foodItems.stockUnit,
+      unitMeasure: foodItems.unitMeasure,
+      stockQuantity: foodItems.stockQuantity,
+      createdAt: foodItems.createdAt,
+      updatedAt: foodItems.updatedAt
+    }).from(foodItems).where(eq(foodItems.restaurantId, shopId));
+    if (existingShopItems.length === 0 && shop.menuItems.length > 0) {
       await db.insert(foodItems).values(
-        shop.menuItems.map((item) => ({
-          restaurantId: shopId,
-          category: item.category,
-          name: item.name,
-          nameBn: item.nameBn,
-          description: item.description,
-          imageUrl: item.imageUrl,
-          price: item.price,
-          basePrice: item.basePrice ?? item.price,
-          discountPrice: item.discountPrice ?? null,
-          variationsJson: item.variationsJson,
-          addonsJson: item.addonsJson,
-          inStock: true,
-          isAvailable: item.isAvailable,
-          isVisibleOnStorefront: true,
-          isPopular: item.isPopular,
-          menuVerifiedAt: new Date(shop.menuVerifiedAt)
-        }))
+        shop.menuItems.map((item) => {
+          const pack = inferProductPackMeta(item.name);
+          const initialQty = pack.stockUnit === "g" || pack.stockUnit === "ml" ? 2500 : 25;
+          return {
+            restaurantId: shopId,
+            category: item.category,
+            name: item.name,
+            nameBn: item.nameBn,
+            description: item.description,
+            imageUrl: item.imageUrl,
+            price: item.price,
+            basePrice: item.basePrice ?? item.price,
+            discountPrice: item.discountPrice ?? null,
+            variationsJson: item.variationsJson,
+            addonsJson: item.addonsJson,
+            inStock: true,
+            stockUnit: pack.stockUnit,
+            unitMeasure: pack.unitMeasure,
+            stockQuantity: initialQty,
+            isAvailable: item.isAvailable,
+            isVisibleOnStorefront: true,
+            isPopular: item.isPopular,
+            menuVerifiedAt: new Date(shop.menuVerifiedAt)
+          };
+        })
       );
+    } else {
+      for (const existingItem of existingShopItems) {
+        const isUntouchedLegacyRow = existingItem.stockUnit === "pcs" && existingItem.unitMeasure === null && existingItem.stockQuantity === null && Math.abs(existingItem.updatedAt.getTime() - existingItem.createdAt.getTime()) < 2e3;
+        if (isUntouchedLegacyRow) {
+          const pack = inferProductPackMeta(existingItem.name);
+          const initialQty = pack.stockUnit === "g" || pack.stockUnit === "ml" ? 2500 : 25;
+          await db.update(foodItems).set({
+            stockUnit: pack.stockUnit,
+            unitMeasure: pack.unitMeasure,
+            stockQuantity: initialQty,
+            updatedAt: /* @__PURE__ */ new Date()
+          }).where(
+            and(
+              eq(foodItems.id, existingItem.id),
+              isNull(foodItems.unitMeasure),
+              isNull(foodItems.stockQuantity)
+            )
+          );
+        }
+      }
     }
   }
 }
@@ -4055,6 +4771,13 @@ async function runSeedIfEmpty() {
       email: "partner@sultansdine.bd",
       fullName: "Tariqul Islam (Sultan\u2019s Dine)",
       phone: "+8801711000002",
+      role: "restaurant_owner"
+    },
+    {
+      uid: "owner-shop-meenabazar-bashundhara",
+      email: "shop.partner@foodora.bd",
+      fullName: "Meena Bazar (Demo Shop Partner)",
+      phone: "+8801711000004",
       role: "restaurant_owner"
     },
     {
@@ -4282,482 +5005,7 @@ async function runSeedIfEmpty() {
 }
 
 // src/db/queries.ts
-import { and, asc, desc, eq as eq2, inArray as inArray2, like, or } from "drizzle-orm";
-
-// src/lib/order-security.ts
-function isPositiveIntId(val) {
-  return typeof val === "number" && Number.isInteger(val) && val > 0 && Number.isSafeInteger(val);
-}
-function parsePositiveIntId(raw) {
-  if (typeof raw === "number") {
-    return isPositiveIntId(raw) ? raw : null;
-  }
-  if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    if (!/^\d+$/.test(trimmed)) return null;
-    const num = Number(trimmed);
-    return isPositiveIntId(num) ? num : null;
-  }
-  return null;
-}
-var BENGALI_TO_ASCII_DIGITS = {
-  "\u09E6": "0",
-  "\u09E7": "1",
-  "\u09E8": "2",
-  "\u09E9": "3",
-  "\u09EA": "4",
-  "\u09EB": "5",
-  "\u09EC": "6",
-  "\u09ED": "7",
-  "\u09EE": "8",
-  "\u09EF": "9"
-};
-function toAsciiDigits(raw) {
-  if (typeof raw !== "string" && typeof raw !== "number") return "";
-  return String(raw).replace(/[০-৯]/g, (ch) => BENGALI_TO_ASCII_DIGITS[ch] ?? ch);
-}
-function isTrivialSequentialDigits(digits) {
-  if (digits.length < 6) return false;
-  let asc3 = true;
-  let desc4 = true;
-  for (let i = 1; i < digits.length; i += 1) {
-    const prev = digits.charCodeAt(i - 1) - 48;
-    const cur = digits.charCodeAt(i) - 48;
-    if ((prev + 1) % 10 !== cur) asc3 = false;
-    if ((prev + 9) % 10 !== cur) desc4 = false;
-    if (!asc3 && !desc4) return false;
-  }
-  return true;
-}
-function isBicycleVehicleTypeOrderSecurity(vehicleType) {
-  const clean = String(vehicleType || "").trim().toLowerCase();
-  if (!clean) return false;
-  return clean === "bicycle" || clean === "cycle" || clean === "bycicle" || clean === "bycikel" || clean.includes("bicycle") || clean.includes("pushbike") || clean.includes("\u09B8\u09BE\u0987\u0995\u09C7\u09B2");
-}
-function validateContactPhone(raw, options) {
-  if (typeof raw !== "string") {
-    return { valid: false, reason: "Please enter a valid contact phone number." };
-  }
-  const trimmed = toAsciiDigits(raw).trim().replace(/\s+/g, " ");
-  if (!trimmed || trimmed.length > 25) {
-    return { valid: false, reason: "Phone number must be between 11 and 25 characters." };
-  }
-  if (!/^[+\d\s\-()]+$/.test(trimmed)) {
-    return {
-      valid: false,
-      reason: "Phone number can only contain digits, +, spaces, hyphens, or parentheses."
-    };
-  }
-  const compact = trimmed.replace(/[\s\-()]/g, "");
-  const digitsOnly = compact.replace(/\D/g, "");
-  if (digitsOnly.length < 8 || digitsOnly.length > 15) {
-    return {
-      valid: false,
-      reason: "Please enter a valid phone number (e.g. 017XXXXXXXX or +88017XXXXXXXX)."
-    };
-  }
-  if (/^(\d)\1+$/.test(digitsOnly) || isTrivialSequentialDigits(digitsOnly)) {
-    return {
-      valid: false,
-      reason: "Please enter a real reachable phone number (repeated/sequential digits are invalid)."
-    };
-  }
-  const withoutPlusOrZeroZero = compact.startsWith("+") ? compact.slice(1) : compact.startsWith("00") ? compact.slice(2) : compact;
-  const looksLikeBangladesh = compact.startsWith("0") || withoutPlusOrZeroZero.startsWith("880") || withoutPlusOrZeroZero.startsWith("8801");
-  if (looksLikeBangladesh) {
-    const bdLocal = withoutPlusOrZeroZero.startsWith("880") ? `0${withoutPlusOrZeroZero.slice(3)}` : withoutPlusOrZeroZero.startsWith("88") ? withoutPlusOrZeroZero.slice(2) : withoutPlusOrZeroZero;
-    if (/^01[3-9]\d{8}$/.test(bdLocal)) {
-      return { valid: true, normalized: trimmed, e164: `+88${bdLocal}` };
-    }
-    if (!options?.strictBangladesh && /^02\d{7,8}$/.test(bdLocal)) {
-      return { valid: true, normalized: trimmed, e164: `+88${bdLocal}` };
-    }
-    return {
-      valid: false,
-      reason: "Please enter a valid 11-digit Bangladesh mobile number starting with 013\u2013019 (e.g. 017XXXXXXXX or +88017XXXXXXXX)."
-    };
-  }
-  if (options?.strictBangladesh) {
-    return {
-      valid: false,
-      reason: "Please enter a valid 11-digit Bangladesh mobile number (e.g. 017XXXXXXXX or +88017XXXXXXXX)."
-    };
-  }
-  if (!compact.startsWith("+") || !/^\+[1-9]\d{7,14}$/.test(compact)) {
-    return {
-      valid: false,
-      reason: "Enter an 11-digit Bangladesh number (017XXXXXXXX) or international format with + country code."
-    };
-  }
-  return { valid: true, normalized: trimmed, e164: compact };
-}
-function validateBangladeshPhone(raw) {
-  return validateContactPhone(raw, { strictBangladesh: true });
-}
-function validateBangladeshNid(raw, options) {
-  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim();
-  if (!ascii) {
-    if (options?.required) {
-      return {
-        valid: false,
-        reason: "Please enter your 10, 13, or 17 digit Bangladesh NID number."
-      };
-    }
-    return { valid: true, normalized: "" };
-  }
-  if (!/^[\d\s-]+$/.test(ascii)) {
-    return {
-      valid: false,
-      reason: "NID number must contain digits only (10, 13, or 17 digits \u2014 no letters or symbols)."
-    };
-  }
-  const digits = ascii.replace(/[\s-]+/g, "");
-  if (!/^(?:\d{10}|\d{13}|\d{17})$/.test(digits)) {
-    return {
-      valid: false,
-      reason: "Bangladesh NID must be strictly 10, 13, or 17 digits (e.g. 1995269123456)."
-    };
-  }
-  if (/^(\d)\1+$/.test(digits) || isTrivialSequentialDigits(digits)) {
-    return {
-      valid: false,
-      reason: "Please enter a real NID number (repeated or sequential digits like 1234567890 are invalid)."
-    };
-  }
-  if (digits.length === 17) {
-    const birthYear = Number(digits.slice(0, 4));
-    const maxAllowedYear = (/* @__PURE__ */ new Date()).getUTCFullYear() - 14;
-    if (!Number.isInteger(birthYear) || birthYear < 1920 || birthYear > maxAllowedYear) {
-      return {
-        valid: false,
-        reason: "17-digit NID must begin with a valid birth year (e.g. 1995...) followed by 13 digits."
-      };
-    }
-  }
-  return { valid: true, normalized: digits };
-}
-var FAKE_LICENSE_PREFIX_RE = /^(?:TEST|FAKE|DEMO|NONE|NULL|NA|ABCD|XXXX|QWER|ASDF|ADMIN|USER)/i;
-function validateBangladeshDrivingLicense(raw) {
-  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim().toUpperCase();
-  if (!ascii) {
-    return {
-      valid: false,
-      reason: "Please enter a valid BRTA Driving License number (e.g. DK0123456CL0001)."
-    };
-  }
-  if (!/^[A-Z0-9\s\-/]+$/.test(ascii)) {
-    return {
-      valid: false,
-      reason: "Driving License can only contain letters, digits, hyphens, or slashes."
-    };
-  }
-  const compact = ascii.replace(/[\s\-/]+/g, "");
-  if (compact.length < 10 || compact.length > 18) {
-    return {
-      valid: false,
-      reason: "BRTA Driving License must be 10 to 18 characters (e.g. DK0123456CL0001)."
-    };
-  }
-  if (FAKE_LICENSE_PREFIX_RE.test(compact)) {
-    return {
-      valid: false,
-      reason: "Please enter your real BRTA Driving License number (placeholder text is not allowed)."
-    };
-  }
-  if (!/^[A-Z]{2,5}[A-Z0-9]{6,15}$/.test(compact)) {
-    return {
-      valid: false,
-      reason: "BRTA Driving License must start with a valid circle code (e.g. DK, DHK, CTG, DL) followed by license digits."
-    };
-  }
-  const digitsOnly = compact.replace(/\D/g, "");
-  if (digitsOnly.length < 6) {
-    return {
-      valid: false,
-      reason: "Driving License number must include at least 6 numeric digits."
-    };
-  }
-  if (/(\d)\1{5,}/.test(digitsOnly) || isTrivialSequentialDigits(digitsOnly)) {
-    return {
-      valid: false,
-      reason: "Please enter a real Driving License number (repeated or sequential digits are invalid)."
-    };
-  }
-  return { valid: true, normalized: ascii.replace(/\s+/g, "") };
-}
-function validateRiderNidOrLicense(raw, vehicleType, options) {
-  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim();
-  const isBicycle = isBicycleVehicleTypeOrderSecurity(vehicleType);
-  if (!ascii) {
-    if (isBicycle || options?.optionalForAll) {
-      return { valid: true, normalized: "", kind: "none" };
-    }
-    return {
-      valid: false,
-      reason: "Please enter a valid 10/13/17-digit NID or BRTA Driving License (or select Bicycle if riding without a license)."
-    };
-  }
-  if (isBicycle) {
-    const nidRes = validateBangladeshNid(ascii, { required: true });
-    if (nidRes.valid) {
-      return { valid: true, normalized: nidRes.normalized, kind: "nid" };
-    }
-    return {
-      valid: false,
-      reason: "For Bicycle riders, optional NID must be 10, 13, or 17 real digits (e.g. 1995269123456)."
-    };
-  }
-  if (/^[\d\s-]+$/.test(ascii)) {
-    const nidRes = validateBangladeshNid(ascii, { required: true });
-    if (nidRes.valid) {
-      return { valid: true, normalized: nidRes.normalized, kind: "nid" };
-    }
-    return { valid: false, reason: nidRes.reason };
-  }
-  const licRes = validateBangladeshDrivingLicense(ascii);
-  if (licRes.valid) {
-    return { valid: true, normalized: licRes.normalized, kind: "license" };
-  }
-  return {
-    valid: false,
-    reason: "Enter a valid 10/13/17-digit NID (e.g. 1995269123456) or BRTA Driving License (e.g. DK0123456CL0001)."
-  };
-}
-function validateBangladeshTradeLicense(raw, options) {
-  const ascii = toAsciiDigits(typeof raw === "string" ? raw : "").trim().replace(/\s+/g, " ");
-  if (!ascii) {
-    if (options?.required !== false) {
-      return {
-        valid: false,
-        reason: "Please enter a valid Trade License number (e.g. TRAD/DSCC/2026-8841)."
-      };
-    }
-    return { valid: true, normalized: "" };
-  }
-  if (ascii.length < 6 || ascii.length > 40) {
-    return {
-      valid: false,
-      reason: "Trade License number must be between 6 and 40 characters (e.g. TRAD/DSCC/2026-8841)."
-    };
-  }
-  if (!/^[A-Za-z0-9/\-\s.]+$/.test(ascii)) {
-    return {
-      valid: false,
-      reason: "Trade License can only contain letters, digits, /, -, and dots."
-    };
-  }
-  const compact = ascii.replace(/[^A-Za-z0-9]/g, "");
-  if (compact.length < 6) {
-    return {
-      valid: false,
-      reason: "Trade License must contain at least 6 alphanumeric characters."
-    };
-  }
-  if (FAKE_LICENSE_PREFIX_RE.test(compact) || /\b(test|fake|demo|none|null|sample|asdf|qwer|xyz|n\/a)\b/i.test(ascii)) {
-    return {
-      valid: false,
-      reason: "Please enter an authentic Trade License number (placeholder values are not allowed)."
-    };
-  }
-  const digitsOnly = compact.replace(/\D/g, "");
-  if (digitsOnly.length < 4) {
-    return {
-      valid: false,
-      reason: "Trade License must contain at least 4 numeric digits (e.g. TRAD/DSCC/2026-8841)."
-    };
-  }
-  if (/^(\d)\1+$/.test(digitsOnly) || isTrivialSequentialDigits(digitsOnly)) {
-    return {
-      valid: false,
-      reason: "Please enter a real Trade License number (repeated or sequential digits are invalid)."
-    };
-  }
-  return { valid: true, normalized: ascii.toUpperCase() };
-}
-function isValidCoordinatePair(lat, lng) {
-  if (typeof lat !== "number" || typeof lng !== "number") return false;
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
-  if (lat === 0 && lng === 0) return false;
-  return true;
-}
-function isValidMediaOrProofUrl(raw) {
-  if (typeof raw !== "string") return false;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2e6) return false;
-  if (trimmed.startsWith("/uploads/") || trimmed.startsWith("/src/assets/") || trimmed.startsWith("/assets/")) {
-    return !trimmed.includes("..") && !/[\s<>"'`]/.test(trimmed);
-  }
-  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
-    return true;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
-function validateCheckoutPaymentCompatibility(paymentMethod, paymentSplitMode) {
-  const normalizedMethod = String(paymentMethod || "").trim().toLowerCase();
-  if (!normalizedMethod) {
-    return { valid: false, reason: "Please select a valid payment method." };
-  }
-  if (normalizedMethod === "cod") {
-    if (paymentSplitMode === "full_online" || paymentSplitMode === "online_food_cash_delivery" || paymentSplitMode === "pay_after_delivery_bkash") {
-      return {
-        valid: false,
-        reason: "Cash on Delivery cannot be combined with an online or bKash split mode."
-      };
-    }
-    return {
-      valid: true,
-      normalizedMethod: "cod",
-      effectiveSplitMode: "legacy_cod"
-    };
-  }
-  if (paymentSplitMode === "legacy_cod") {
-    return {
-      valid: false,
-      reason: "Online payment gateways cannot use legacy Cash on Delivery mode."
-    };
-  }
-  if (paymentSplitMode === "pay_after_delivery_bkash") {
-    if (normalizedMethod !== "bkash") {
-      return {
-        valid: false,
-        reason: "Pay-after-delivery mode requires bKash as the payment method."
-      };
-    }
-    return {
-      valid: true,
-      normalizedMethod: "bkash",
-      effectiveSplitMode: "pay_after_delivery_bkash"
-    };
-  }
-  return {
-    valid: true,
-    normalizedMethod,
-    effectiveSplitMode: paymentSplitMode === "full_online" ? "full_online" : "online_food_cash_delivery"
-  };
-}
-function constantTimeEqualStrings(a, b) {
-  const encoder = new TextEncoder();
-  const bytesA = encoder.encode(a);
-  const bytesB = encoder.encode(b);
-  const maxLen = Math.max(bytesA.length, bytesB.length, 1);
-  let diff = bytesA.length ^ bytesB.length;
-  for (let i = 0; i < maxLen; i += 1) {
-    const byteA = i < bytesA.length ? bytesA[i] : 0;
-    const byteB = i < bytesB.length ? bytesB[i] : 0;
-    diff |= byteA ^ byteB;
-  }
-  return diff === 0 && bytesA.length === bytesB.length;
-}
-function canUserTrackFullOrder(ctx) {
-  const role = String(ctx.userRole || "").toLowerCase();
-  if (role === "admin" || role === "super_admin") return true;
-  if (ctx.userUid && ctx.orderCustomerUid && ctx.userUid === ctx.orderCustomerUid) return true;
-  if (ctx.userUid && ctx.orderRiderUid && ctx.userUid === ctx.orderRiderUid) return true;
-  if (ctx.userUid && ctx.restaurantOwnerUid && ctx.userUid === ctx.restaurantOwnerUid) return true;
-  const provided = String(ctx.providedToken || "").trim();
-  const expected = String(ctx.orderTrackingToken || "").trim();
-  if (provided && expected && constantTimeEqualStrings(provided, expected)) return true;
-  return false;
-}
-function sanitizeOrderDetailForPublicTracking(detail) {
-  const safeArea = String(detail.order?.deliveryArea || "Dhaka, Bangladesh").trim();
-  const sanitizedOrder = {
-    ...detail.order,
-    customerUid: "",
-    customerName: "Foodron Customer",
-    customerPhone: "",
-    customerEmail: "",
-    deliveryAddress: safeArea,
-    deliveryInstructions: "",
-    trackingToken: "",
-    paymentTxId: "",
-    riderUid: ""
-  };
-  const sanitizedRestaurant = detail.restaurant ? {
-    ...detail.restaurant,
-    ownerUid: "",
-    ownerName: "",
-    phone: "",
-    email: "",
-    tradeLicense: "",
-    nidNumber: "",
-    payoutMethod: "",
-    payoutAccount: ""
-  } : null;
-  const sanitizedRiderLocation = detail.riderLocation ? {
-    ...detail.riderLocation,
-    uid: "",
-    phone: ""
-  } : null;
-  const sanitizedNearestRider = detail.nearestRider ? {
-    ...detail.nearestRider,
-    uid: "",
-    phone: ""
-  } : null;
-  return {
-    ...detail,
-    order: sanitizedOrder,
-    restaurant: sanitizedRestaurant,
-    riderLocation: sanitizedRiderLocation,
-    nearestRider: sanitizedNearestRider,
-    emailLogs: [],
-    transactions: [],
-    publicRedacted: true
-  };
-}
-function canAccessTrackByEmailLookup(params) {
-  const email = String(params.targetEmail || "").trim().toLowerCase();
-  if (!email || !email.includes("@") || email.length > 160) {
-    return { allowed: false, statusCode: 400, reason: "Please provide a valid email address." };
-  }
-  const role = String(params.requesterRole || "").toLowerCase();
-  const isAdmin = role === "admin" || role === "super_admin";
-  const isSameAuthenticatedEmail = Boolean(
-    params.requesterUid && params.requesterEmail && params.requesterEmail.trim().toLowerCase() === email
-  );
-  const orderNumber = String(params.orderNumber || "").trim();
-  if (!orderNumber && !isAdmin && !isSameAuthenticatedEmail) {
-    return {
-      allowed: false,
-      statusCode: 400,
-      reason: "Please enter your Order Number (e.g. FD-BD-...) to verify guest tracking lookup, or sign in with this email."
-    };
-  }
-  return { allowed: true };
-}
-function consumeRateLimitSlot(buckets, key, maxRequests, windowMs, nowMs = Date.now()) {
-  const cutoff = nowMs - windowMs;
-  const existing = (buckets.get(key) || []).filter((ts) => ts > cutoff);
-  if (existing.length >= maxRequests) {
-    const oldest = existing[0] ?? nowMs;
-    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1e3));
-    buckets.set(key, existing);
-    return { allowed: false, retryAfterSec, remaining: 0 };
-  }
-  existing.push(nowMs);
-  buckets.set(key, existing);
-  if (buckets.size > 5e3) {
-    for (const [k, list] of buckets.entries()) {
-      const fresh = list.filter((ts) => ts > cutoff);
-      if (fresh.length === 0) buckets.delete(k);
-    }
-  }
-  return {
-    allowed: true,
-    retryAfterSec: 0,
-    remaining: Math.max(0, maxRequests - existing.length)
-  };
-}
-function sanitizeNoteText(raw, maxLen = 300) {
-  if (typeof raw !== "string") return "";
-  return raw.trim().slice(0, maxLen);
-}
+import { and as and2, asc, desc, eq as eq2, inArray as inArray2, like, or } from "drizzle-orm";
 
 // src/lib/marketplace-logic.ts
 function toBengaliDigits(input) {
@@ -5172,6 +5420,8 @@ function buildRobotsTxt(origin) {
     "Disallow: /api/admin/",
     "Disallow: /api/vendor/",
     "Disallow: /api/auth/",
+    "Disallow: /*?order=*",
+    "Disallow: /*token=*",
     `Sitemap: ${cleanOrigin}/sitemap.xml`,
     ""
   ].join("\n");
@@ -5187,6 +5437,14 @@ function buildSitemapXml(origin, restaurants2, options) {
       priority: "1.0"
     }
   ];
+  if (options?.includeShops) {
+    urls.push({
+      loc: `${cleanOrigin}/?tab=shops`,
+      lastmod: today,
+      changefreq: "daily",
+      priority: "0.9"
+    });
+  }
   const seenSlugs = /* @__PURE__ */ new Set();
   for (const r of restaurants2) {
     const slug = String(r.slug || "").trim();
@@ -5224,6 +5482,16 @@ function buildSitemapXml(origin, restaurants2, options) {
       lastmod: today,
       changefreq: "weekly",
       priority: "0.7"
+    });
+  }
+  for (const shopCat of options?.shopCategories || []) {
+    const clean = String(shopCat || "").trim();
+    if (!clean) continue;
+    urls.push({
+      loc: `${cleanOrigin}/?tab=shops&cuisine=${encodeURIComponent(clean)}`,
+      lastmod: today,
+      changefreq: "weekly",
+      priority: "0.8"
     });
   }
   const urlNodes = urls.map(
@@ -8278,11 +8546,11 @@ function upsertHeadTag(html, regex, replacement) {
 function buildDefaultSeoJsonLdGraph(params) {
   const cleanOrigin = String(params.origin || "https://foodron.vercel.app").replace(/\/+$/, "");
   const brand = String(params.brandName || "Foodron BD").trim() || "Foodron BD";
-  const restaurantNodes = (params.restaurants || []).slice(0, 12).map((r) => ({
-    "@type": "Restaurant",
+  const restaurantNodes = (params.restaurants || []).slice(0, 14).map((r) => ({
+    "@type": r.storeType === "shop" ? "GroceryStore" : "Restaurant",
     name: r.name,
     url: `${cleanOrigin}/?restaurant=${encodeURIComponent(r.slug)}`,
-    servesCuisine: r.cuisine,
+    ...r.storeType === "shop" ? {} : { servesCuisine: r.cuisine },
     priceRange: r.priceTier || "\u09F3\u09F3",
     telephone: r.phone || "+8801710000000",
     image: resolveAbsoluteSeoUrl(cleanOrigin, r.coverUrl, "/og-banner.jpg"),
@@ -8320,6 +8588,13 @@ function buildDefaultSeoJsonLdGraph(params) {
       url: `${cleanOrigin}/`,
       logo: `${cleanOrigin}/foodron-logo-crest.jpg`,
       image: params.ogImageUrl,
+      contactPoint: {
+        "@type": "ContactPoint",
+        telephone: "+8801712345678",
+        contactType: "customer service",
+        areaServed: "BD",
+        availableLanguage: ["English", "Bengali"]
+      },
       areaServed: {
         "@type": "Country",
         name: "Bangladesh"
@@ -8345,14 +8620,32 @@ function buildDefaultSeoJsonLdGraph(params) {
       description: params.description
     },
     {
+      "@type": "GroceryStore",
+      name: `${brand} Shops`,
+      url: `${cleanOrigin}/?tab=shops`,
+      image: params.ogImageUrl,
+      telephone: "+8801712345678",
+      priceRange: "\u09F3\u09F3",
+      address: {
+        "@type": "PostalAddress",
+        streetAddress: "Gulshan Avenue, Gulshan 2",
+        addressLocality: "Dhaka",
+        addressRegion: "Dhaka",
+        postalCode: "1212",
+        addressCountry: "BD"
+      },
+      areaServed: "Bangladesh",
+      description: "Order fresh groceries, kacha bazar, meat, fish, dairy, pharmacy, and daily essentials online across Dhaka & Bangladesh."
+    },
+    {
       "@type": "FAQPage",
       mainEntity: [
         {
           "@type": "Question",
-          name: "How does food delivery work on Foodron BD?",
+          name: "How does food and grocery delivery work on Foodron BD?",
           acceptedAnswer: {
             "@type": "Answer",
-            text: "Choose dishes from Dhaka or any Bangladesh restaurant, review your cart with instant Pathao Food, Foodron Express Rider, Steadfast, or RedX delivery fee calculation, and pay via bKash, Nagad, SSLCommerz, or Cash on Delivery."
+            text: "Choose dishes from top Dhaka restaurants or groceries and essentials from Foodron Shops, review your cart with instant delivery calculation, and pay via bKash, Nagad, SSLCommerz, or Cash on Delivery."
           }
         },
         {
@@ -8360,13 +8653,85 @@ function buildDefaultSeoJsonLdGraph(params) {
           name: "Which areas in Bangladesh does Foodron BD deliver to?",
           acceptedAnswer: {
             "@type": "Answer",
-            text: "Foodron BD delivers across Gulshan, Banani, Dhanmondi, Uttara, Mirpur, Bashundhara R/A, Motijheel, Chattogram, Sylhet, Rajshahi, Khulna, and nationwide districts in Bangladesh."
+            text: "Foodron BD delivers across Gulshan, Banani, Bashundhara R/A, Dhanmondi, Uttara, Mirpur, Motijheel, Chattogram, Sylhet, Rajshahi, Khulna, and nationwide districts in Bangladesh."
           }
         }
       ]
     },
     ...restaurantNodes
   ];
+}
+function buildProductRichJsonLdNode(params) {
+  const cleanOrigin = String(params.origin || "https://foodron.vercel.app").replace(/\/+$/, "");
+  const itemUrl = `${cleanOrigin}/?restaurant=${encodeURIComponent(params.restaurantSlug)}`;
+  const effectivePrice = params.discountPrice && params.discountPrice > 0 && params.discountPrice < params.price ? params.discountPrice : params.price;
+  const available = params.inStock && params.isAvailable !== false;
+  return {
+    "@type": "Product",
+    name: params.name,
+    url: itemUrl,
+    sku: `foodron-dish-${params.id}`,
+    category: params.category,
+    description: params.description || `${params.name} from ${params.restaurantName}`,
+    image: [resolveAbsoluteSeoUrl(cleanOrigin, params.imageUrl, "/og-banner.jpg")],
+    brand: {
+      "@type": "Brand",
+      name: params.restaurantName
+    },
+    aggregateRating: {
+      "@type": "AggregateRating",
+      ratingValue: Number(params.rating) || 4.7,
+      bestRating: 5,
+      worstRating: 1,
+      reviewCount: Math.max(1, Number(params.reviewCount) || 12)
+    },
+    offers: {
+      "@type": "Offer",
+      url: itemUrl,
+      priceCurrency: "BDT",
+      price: String(effectivePrice),
+      priceValidUntil: "2027-12-31",
+      itemCondition: "https://schema.org/NewCondition",
+      availability: available ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+      shippingDetails: {
+        "@type": "OfferShippingDetails",
+        shippingRate: {
+          "@type": "MonetaryAmount",
+          value: Math.max(0, Number(params.deliveryFee ?? 49)),
+          currency: "BDT"
+        },
+        shippingDestination: {
+          "@type": "DefinedRegion",
+          addressCountry: "BD"
+        },
+        deliveryTime: {
+          "@type": "ShippingDeliveryTime",
+          handlingTime: {
+            "@type": "QuantitativeValue",
+            minValue: 0,
+            maxValue: 0,
+            unitCode: "DAY"
+          },
+          transitTime: {
+            "@type": "QuantitativeValue",
+            minValue: 0,
+            maxValue: 1,
+            unitCode: "DAY"
+          }
+        }
+      },
+      hasMerchantReturnPolicy: {
+        "@type": "MerchantReturnPolicy",
+        applicableCountry: "BD",
+        returnPolicyCategory: "https://schema.org/MerchantReturnNotPermitted"
+      },
+      seller: {
+        "@type": "Restaurant",
+        name: params.restaurantName,
+        servesCuisine: params.restaurantCuisine
+      }
+    }
+  };
 }
 function normalizeGoogleAnalyticsId(raw) {
   const text2 = String(raw || "").trim();
@@ -8469,6 +8834,21 @@ function injectDynamicSeoHead(html, params) {
   );
   out = upsertHeadTag(
     out,
+    /<meta\b[^>]*property\s*=\s*["']og:image:width["'][^>]*\/?>/i,
+    `<meta property="og:image:width" content="1200" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:image:height["'][^>]*\/?>/i,
+    `<meta property="og:image:height" content="630" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*property\s*=\s*["']og:image:alt["'][^>]*\/?>/i,
+    `<meta property="og:image:alt" content="${safeTitle}" />`
+  );
+  out = upsertHeadTag(
+    out,
     /<meta\b[^>]*name\s*=\s*["']twitter:url["'][^>]*\/?>/i,
     `<meta name="twitter:url" content="${safeCanonical}" />`
   );
@@ -8486,6 +8866,26 @@ function injectDynamicSeoHead(html, params) {
     out,
     /<meta\b[^>]*name\s*=\s*["']twitter:image["'][^>]*\/?>/i,
     `<meta name="twitter:image" content="${safeImage}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<meta\b[^>]*name\s*=\s*["']twitter:image:alt["'][^>]*\/?>/i,
+    `<meta name="twitter:image:alt" content="${safeTitle}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<link\b[^>]*rel\s*=\s*["']alternate["'][^>]*hreflang\s*=\s*["']en-BD["'][^>]*\/?>/i,
+    `<link rel="alternate" hreflang="en-BD" href="${safeCanonical}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<link\b[^>]*rel\s*=\s*["']alternate["'][^>]*hreflang\s*=\s*["']bn-BD["'][^>]*\/?>/i,
+    `<link rel="alternate" hreflang="bn-BD" href="${safeCanonical}" />`
+  );
+  out = upsertHeadTag(
+    out,
+    /<link\b[^>]*rel\s*=\s*["']alternate["'][^>]*hreflang\s*=\s*["']x-default["'][^>]*\/?>/i,
+    `<link rel="alternate" hreflang="x-default" href="${safeCanonical}" />`
   );
   if (Array.isArray(params.jsonLdGraph) && params.jsonLdGraph.length > 0) {
     const jsonPayload = JSON.stringify({
@@ -8511,6 +8911,66 @@ function injectDynamicSeoHead(html, params) {
     }
   }
   return out;
+}
+function buildSeoAuditReport(params) {
+  const titleLen = String(params.titleEn || "").trim().length;
+  const descLen = String(params.descriptionEn || "").trim().length;
+  const kwCount = String(params.keywords || "").split(",").map((k) => k.trim()).filter(Boolean).length;
+  const hasGa = Boolean(
+    normalizeGoogleAnalyticsId(params.googleAnalyticsId) || normalizeGoogleTagManagerId(params.googleTagManagerId)
+  );
+  const isHttpsPublic = /^https:\/\//i.test(params.origin) && !/localhost|127\.0\.0\.1/i.test(params.origin);
+  const checks = [
+    {
+      key: "title",
+      label: "Google Search Title (30\u201360 chars)",
+      status: titleLen >= 30 && titleLen <= 62 ? "pass" : titleLen > 0 ? "warn" : "fail",
+      detail: titleLen >= 30 && titleLen <= 62 ? `Optimal length (${titleLen} chars)` : `Currently ${titleLen} chars (aim for 30\u201360 chars)`
+    },
+    {
+      key: "description",
+      label: "Meta Description (120\u2013160 chars)",
+      status: descLen >= 115 && descLen <= 165 ? "pass" : descLen > 0 ? "warn" : "fail",
+      detail: descLen >= 115 && descLen <= 165 ? `Optimal snippet length (${descLen} chars)` : `Currently ${descLen} chars (aim for 120\u2013160 chars)`
+    },
+    {
+      key: "keywords",
+      label: "Local Bangladesh Keywords",
+      status: kwCount >= 4 ? "pass" : kwCount >= 1 ? "warn" : "fail",
+      detail: `${kwCount} target search terms configured`
+    },
+    {
+      key: "sitemap_robots",
+      label: "Sitemap.xml & Robots.txt",
+      status: params.robotsOk && params.indexedUrls >= 2 ? "pass" : "fail",
+      detail: `${params.indexedUrls} indexable URLs (${params.approvedStoresCount} stores, ${params.menuItemsCount} items)`
+    },
+    {
+      key: "verification",
+      label: "Google Search Console Verification",
+      status: params.googleVerificationConfigured ? "pass" : "warn",
+      detail: params.googleVerificationConfigured ? "Verification meta tag active in HTML head" : "Paste Google Search Console verification code & save"
+    },
+    {
+      key: "analytics",
+      label: "Google Analytics / Tag Manager",
+      status: hasGa ? "pass" : "warn",
+      detail: hasGa ? "Live traffic & conversion tracking connected" : "Add GA4 ID (G-...) to measure Google search clicks"
+    },
+    {
+      key: "https",
+      label: "Public HTTPS Canonical Domain",
+      status: isHttpsPublic ? "pass" : "warn",
+      detail: isHttpsPublic ? `Canonical set to ${params.origin}` : "Publish on your live HTTPS domain so Googlebot can crawl it"
+    }
+  ];
+  const earned = checks.reduce(
+    (sum, c) => sum + (c.status === "pass" ? 100 : c.status === "warn" ? 55 : 0),
+    0
+  );
+  const score = Math.round(earned / checks.length);
+  const grade = score >= 85 ? "Excellent" : score >= 65 ? "Good" : "Needs Attention";
+  return { score, grade, checks };
 }
 
 // src/db/queries.ts
@@ -8592,6 +9052,9 @@ async function getStorefrontProducts() {
           variationsJson: foodItems.variationsJson,
           addonsJson: foodItems.addonsJson,
           inStock: foodItems.inStock,
+          stockUnit: foodItems.stockUnit,
+          unitMeasure: foodItems.unitMeasure,
+          stockQuantity: foodItems.stockQuantity,
           isAvailable: foodItems.isAvailable,
           isPopular: foodItems.isPopular,
           isVisibleOnStorefront: foodItems.isVisibleOnStorefront,
@@ -8618,7 +9081,7 @@ async function getStorefrontProducts() {
           closingTime: restaurants.closingTime,
           openingHours: restaurants.openingHours
         }).from(foodItems).innerJoin(restaurants, eq2(foodItems.restaurantId, restaurants.id)).where(
-          and(
+          and2(
             eq2(restaurants.status, "approved"),
             eq2(foodItems.isVisibleOnStorefront, true),
             eq2(foodItems.isAvailable, true)
@@ -8644,7 +9107,7 @@ async function getRestaurantBySlug(slug) {
       if (rows.length === 0) return null;
       const restaurant = rows[0];
       const items = await db.select().from(foodItems).where(
-        and(
+        and2(
           eq2(foodItems.restaurantId, restaurant.id),
           eq2(foodItems.isVisibleOnStorefront, true)
         )
@@ -8898,7 +9361,7 @@ async function getVendorWorkspace(ownerUid, isSuperAdmin, requestedRestaurantId)
         restaurantIdsToQuery.length > 0 ? db.select().from(riderJobs).where(inArray2(riderJobs.restaurantId, restaurantIdsToQuery)).orderBy(desc(riderJobs.createdAt)) : Promise.resolve([]),
         restaurantIdsToQuery.length > 0 ? db.select().from(riderJobApplications).where(inArray2(riderJobApplications.restaurantId, restaurantIdsToQuery)).orderBy(desc(riderJobApplications.createdAt)) : Promise.resolve([]),
         restaurantIdsToQuery.length > 0 ? db.select({ id: vendorAdminMessages.id }).from(vendorAdminMessages).where(
-          and(
+          and2(
             inArray2(vendorAdminMessages.restaurantId, restaurantIdsToQuery),
             eq2(vendorAdminMessages.isReadByVendor, false)
           )
@@ -9136,9 +9599,9 @@ async function getCustomerFavorites(customerUid) {
 async function toggleCustomerFavorite(customerUid, restaurantId) {
   try {
     return await withDbRetry(async () => {
-      const existing = await db.select().from(favorites).where(and(eq2(favorites.customerUid, customerUid), eq2(favorites.restaurantId, restaurantId)));
+      const existing = await db.select().from(favorites).where(and2(eq2(favorites.customerUid, customerUid), eq2(favorites.restaurantId, restaurantId)));
       if (existing.length > 0) {
-        await db.delete(favorites).where(and(eq2(favorites.customerUid, customerUid), eq2(favorites.restaurantId, restaurantId)));
+        await db.delete(favorites).where(and2(eq2(favorites.customerUid, customerUid), eq2(favorites.restaurantId, restaurantId)));
         return { favorited: false };
       }
       await db.insert(favorites).values({ customerUid, restaurantId });
@@ -9930,11 +10393,11 @@ var DEFAULT_STOREFRONT_CONFIG = {
   footerCopyright: "\xA9 2026 Foodron BD",
   maintenanceMode: false,
   maintenanceMessage: "Scheduled kitchen & courier maintenance is in progress. Ordering will resume shortly.",
-  seoTitleEn: "Foodron BD \u2014 Order Food Online in Dhaka & Bangladesh",
-  seoTitleBn: "\u09AB\u09C1\u09A1\u09B0\u09A8 \u09AC\u09BF\u09A1\u09BF | \u09A2\u09BE\u0995\u09BE\u09DF \u0985\u09A8\u09B2\u09BE\u0987\u09A8\u09C7 \u0996\u09BE\u09AC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8 \u2014 \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF",
-  seoDescriptionEn: "Order kacchi biriyani, burgers, pizza & kababs online across Dhaka & Bangladesh on Foodron BD with fast delivery, bKash & Nagad.",
-  seoDescriptionBn: "\u0997\u09C1\u09B2\u09B6\u09BE\u09A8, \u09AC\u09A8\u09BE\u09A8\u09C0, \u09A7\u09BE\u09A8\u09AE\u09A8\u09CD\u09A1\u09BF, \u0989\u09A4\u09CD\u09A4\u09B0\u09BE \u0993 \u09AE\u09BF\u09B0\u09AA\u09C1\u09B0\u09C7\u09B0 \u09B8\u09C7\u09B0\u09BE \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u09A5\u09C7\u0995\u09C7 \u09AC\u09BF\u0995\u09BE\u09B6, \u09A8\u0997\u09A6 \u0993 \u0995\u09BE\u09B0\u09CD\u09A1\u09C7 \u09A6\u09CD\u09B0\u09C1\u09A4 \u0996\u09BE\u09AC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8\u0964",
-  seoKeywords: "food delivery dhaka, online food order bangladesh, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh, foodronbd, foodron bd",
+  seoTitleEn: "Foodron BD \u2014 Food & Grocery Delivery in Dhaka & Bangladesh",
+  seoTitleBn: "\u09AB\u09C1\u09A1\u09B0\u09A8 \u09AC\u09BF\u09A1\u09BF \u2014 \u09A2\u09BE\u0995\u09BE\u09DF \u0985\u09A8\u09B2\u09BE\u0987\u09A8 \u0996\u09BE\u09AC\u09BE\u09B0 \u0993 \u0997\u09CD\u09B0\u09CB\u09B8\u09BE\u09B0\u09BF \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF",
+  seoDescriptionEn: "Order kacchi biriyani, burgers, pizza & fresh groceries across Dhaka & Bangladesh on Foodron BD. Fast delivery with bKash, Nagad & live tracking.",
+  seoDescriptionBn: "\u09A2\u09BE\u0995\u09BE \u0993 \u09AC\u09BE\u0982\u09B2\u09BE\u09A6\u09C7\u09B6\u09C7\u09B0 \u09B8\u09C7\u09B0\u09BE \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u0993 \u09B6\u09AA \u09A5\u09C7\u0995\u09C7 \u0996\u09BE\u09AC\u09BE\u09B0, \u0995\u09BE\u0981\u099A\u09BE\u09AC\u09BE\u099C\u09BE\u09B0 \u0993 \u0997\u09CD\u09B0\u09CB\u09B8\u09BE\u09B0\u09BF \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8\u0964 \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF, \u09AC\u09BF\u0995\u09BE\u09B6, \u09A8\u0997\u09A6 \u0993 \u09B2\u09BE\u0987\u09AD \u09B0\u09BE\u0987\u09A1\u09BE\u09B0 \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982\u0964",
+  seoKeywords: "food delivery dhaka, online food order bangladesh, grocery delivery dhaka, kacha bazar online dhaka, kacchi biriyani dhaka, bKash food delivery, restaurant marketplace bangladesh, foodronbd, foodron bd",
   googleSiteVerification: "EE0dm3j6bGeP23OoYLmpli2U62IyimH9ebYM4euKACU",
   googleAnalyticsId: "",
   googleTagManagerId: "",
@@ -13244,7 +13707,7 @@ app.use("/api", async (req, res, next) => {
 async function settleOrderCommissionIdempotent(orderId) {
   await db.transaction(async (tx) => {
     const existing = await tx.select().from(commissionLedger).where(
-      and2(
+      and3(
         eq6(commissionLedger.orderId, orderId),
         eq6(commissionLedger.entryType, "commission_earned")
       )
@@ -13416,6 +13879,33 @@ function getRequestOrigin(req) {
   const hostHeader = String(req.headers["x-forwarded-host"] || req.get("host") || "localhost:3000").split(",")[0].trim();
   return `${protoHeader || "http"}://${hostHeader || "localhost:3000"}`;
 }
+var SEO_SITEMAP_OPTIONS = {
+  areas: [
+    "Gulshan 2",
+    "Banani",
+    "Dhanmondi",
+    "Uttara",
+    "Mirpur",
+    "Bashundhara R/A",
+    "Motijheel",
+    "Chattogram",
+    "Sylhet",
+    "Rajshahi",
+    "Khulna"
+  ],
+  cuisines: [
+    "Biriyani",
+    "Burger",
+    "Pizza",
+    "Bangladeshi",
+    "Kabab",
+    "Chinese & Momos",
+    "Bakery & Cakes",
+    "Coffee & Drinks"
+  ],
+  includeShops: true,
+  shopCategories: [...SHOP_CUISINE_PRESETS]
+};
 app.get("/robots.txt", (req, res) => {
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.setHeader("Cache-Control", "public, max-age=3600");
@@ -13430,38 +13920,14 @@ app.get(["/sitemap.xml", "/sitemap.xml/"], async (req, res) => {
     const xml = buildSitemapXml(
       getRequestOrigin(req),
       approved.map((r) => ({ slug: r.slug, updatedAt: r.updatedAt })),
-      {
-        areas: [
-          "Gulshan 2",
-          "Banani",
-          "Dhanmondi",
-          "Uttara",
-          "Mirpur",
-          "Bashundhara R/A",
-          "Motijheel",
-          "Chattogram",
-          "Sylhet",
-          "Rajshahi",
-          "Khulna"
-        ],
-        cuisines: [
-          "Biriyani",
-          "Burger",
-          "Pizza",
-          "Bangladeshi",
-          "Kabab",
-          "Chinese & Momos",
-          "Bakery & Cakes",
-          "Coffee & Drinks"
-        ]
-      }
+      SEO_SITEMAP_OPTIONS
     );
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
     res.setHeader("Cache-Control", "public, max-age=900");
     res.send(xml);
   } catch {
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
-    res.send(buildSitemapXml(getRequestOrigin(req), []));
+    res.send(buildSitemapXml(getRequestOrigin(req), [], SEO_SITEMAP_OPTIONS));
   }
 });
 app.get(/^\/(google[a-zA-Z0-9_-]+\.html)$/, async (req, res, next) => {
@@ -13500,7 +13966,7 @@ app.get("/api/public-config", async (_req, res) => {
         trackingToken: orders.trackingToken,
         restaurantName: orders.restaurantName,
         estimatedMinutes: orders.estimatedMinutes
-      }).from(orders).where(and2(ne(orders.status, "delivered"), ne(orders.status, "cancelled"))).orderBy(desc3(orders.createdAt)).limit(30).catch(() => []),
+      }).from(orders).where(and3(ne(orders.status, "delivered"), ne(orders.status, "cancelled"))).orderBy(desc3(orders.createdAt)).limit(30).catch(() => []),
       db.select({
         zone: riders.zone,
         status: riders.status,
@@ -13560,33 +14026,35 @@ app.post("/api/auth/sandbox-session", async (req, res) => {
     });
   }
   const schema = z.object({
-    role: z.enum(["customer", "restaurant_owner", "rider"])
+    role: z.enum(["customer", "restaurant_owner", "shop_partner", "rider"])
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: "Invalid demo workspace role" });
   }
-  const personas = {
-    customer: {
-      uid: "demo-customer-uid",
-      email: "customer@foodora.bd",
-      fullName: "Rahim Uddin",
-      role: "customer"
-    },
-    restaurant_owner: {
-      uid: "demo-vendor-uid",
-      email: "partner@sultansdine.bd",
-      fullName: "Tariqul Islam (Sultan's Dine)",
-      role: "restaurant_owner"
-    },
-    rider: {
-      uid: "demo-rider-uid",
-      email: "rider@foodora.bd",
-      fullName: "Kamrul Hasan",
-      role: "rider"
+  const persona = resolveSandboxDemoPersona(parsed.data.role);
+  if (!persona) {
+    return res.status(400).json({ error: "Invalid demo workspace role" });
+  }
+  if (parsed.data.role === "shop_partner") {
+    try {
+      await ensureDatabaseSeeded();
+      await db.insert(users).values({
+        uid: persona.uid,
+        email: persona.email,
+        fullName: persona.fullName,
+        phone: "+8801711000004",
+        role: persona.role
+      }).onConflictDoNothing();
+    } catch {
     }
+  }
+  const p = {
+    uid: persona.uid,
+    email: persona.email,
+    fullName: persona.fullName,
+    role: persona.role
   };
-  const p = personas[parsed.data.role];
   const token = signSandboxToken(p);
   res.json({ token, user: { ...p, isSandbox: true } });
 });
@@ -15223,7 +15691,7 @@ app.post("/api/orders", optionalAuth, async (req, res) => {
           throw new Error(evalRes.reason || `Promo coupon "${cleanCode}" cannot be applied.`);
         }
         const incrementedCoupon = await tx.update(coupons).set({ usedCount: sql3`${coupons.usedCount} + 1` }).where(
-          and2(
+          and3(
             eq6(coupons.id, c.id),
             eq6(coupons.isActive, true),
             sql3`${coupons.usedCount} < ${coupons.usageLimit}`
@@ -15626,7 +16094,7 @@ app.post("/api/orders/:id/complete-bkash-delivery-payment", optionalAuth, async 
         cashDueToRider: 0,
         cashCollectionStatus: "collected",
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(and2(eq6(orders.id, order.id), ne(orders.paymentStatus, "paid"))).returning();
+      }).where(and3(eq6(orders.id, order.id), ne(orders.paymentStatus, "paid"))).returning();
       if (rows.length === 0) return null;
       const foodPayKey = `food_pay:${order.orderNumber}`;
       const existingTx = await tx.select().from(paymentTransactions).where(eq6(paymentTransactions.idempotencyKey, foodPayKey)).limit(1);
@@ -15859,7 +16327,7 @@ app.post(
             cancelReason: nextStatus === "rejected" ? reasonInput || "Rejected by restaurant" : order.cancelReason,
             paymentStatus: nextStatus === "rejected" ? order.paymentStatus === "paid" ? "refunded" : "failed" : order.paymentStatus,
             updatedAt: /* @__PURE__ */ new Date()
-          }).where(and2(eq6(orders.id, order.id), eq6(orders.status, order.status))).returning();
+          }).where(and3(eq6(orders.id, order.id), eq6(orders.status, order.status))).returning();
           if (rows.length === 0) return null;
           await tx.insert(orderStatusHistory).values({
             orderId: order.id,
@@ -16044,7 +16512,7 @@ app.post("/api/payments/verify", requireAuth, async (req, res) => {
       paymentTxId: verification.transactionId,
       updatedAt: /* @__PURE__ */ new Date()
     }).where(
-      and2(
+      and3(
         eq6(orders.id, order.id),
         ne(orders.status, "cancelled"),
         ne(orders.paymentStatus, "refunded")
@@ -16196,7 +16664,7 @@ app.post("/api/payments/webhook/:code", optionalAuth, async (req, res) => {
       paymentTxId: txId || targetOrder.paymentTxId,
       updatedAt: /* @__PURE__ */ new Date()
     }).where(
-      and2(
+      and3(
         eq6(orders.id, targetOrder.id),
         ne(orders.status, "cancelled"),
         ne(orders.paymentStatus, "refunded")
@@ -16389,21 +16857,21 @@ app.post("/api/reviews", requireAuth, async (req, res) => {
 });
 app.post("/api/restaurants/register", requireAuth, async (req, res) => {
   const schema = z.object({
-    ownerName: z.string().min(2),
-    name: z.string().min(2),
-    nameBn: z.string().min(2),
-    cuisine: z.string().min(2),
-    area: z.string().min(2),
-    address: z.string().min(5),
+    ownerName: z.string().trim().min(2),
+    name: z.string().trim().min(2),
+    nameBn: z.string().trim().optional().default(""),
+    cuisine: z.string().trim().min(2),
+    area: z.string().trim().min(2),
+    address: z.string().trim().min(5),
     lat: z.number(),
     lng: z.number(),
-    phone: z.string().min(6),
-    email: z.string().email(),
-    description: z.string().min(5),
-    tradeLicense: z.string().min(3),
-    nidNumber: z.string().min(5),
+    phone: z.string().trim().min(6),
+    email: z.string().trim().email(),
+    description: z.string().trim().optional().default(""),
+    tradeLicense: z.string().trim().min(3),
+    nidNumber: z.string().trim().min(5),
     payoutMethod: z.string().trim().min(2).max(40),
-    payoutAccount: z.string().min(5),
+    payoutAccount: z.string().trim().min(5),
     logoUrl: z.string().optional().default(""),
     coverUrl: z.string().optional().default(""),
     deliveryFee: z.number().int().min(0).max(300).default(49),
@@ -16413,7 +16881,11 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: "Please complete all restaurant onboarding fields" });
+    const firstIssue = parsed.error.issues[0];
+    const fieldName = firstIssue?.path?.join(".") || "onboarding fields";
+    return res.status(400).json({
+      error: `Please complete ${fieldName}: ${firstIssue?.message || "Please check required partner onboarding fields."}`
+    });
   }
   const phoneCheck = validateBangladeshPhone(parsed.data.phone);
   if (phoneCheck.valid === false) {
@@ -16448,10 +16920,10 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
     const inserted = await db.insert(restaurants).values({
       ownerUid: req.user.uid,
       name: parsed.data.name,
-      nameBn: parsed.data.nameBn,
+      nameBn: parsed.data.nameBn || parsed.data.name,
       slug,
       storeType: parsed.data.storeType,
-      description: parsed.data.description,
+      description: parsed.data.description && parsed.data.description.length >= 5 ? parsed.data.description : `${parsed.data.name} \u2014 Verified ${parsed.data.storeType === "shop" ? "shop" : "kitchen"} in ${parsed.data.area}, Bangladesh.`,
       cuisine: parsed.data.cuisine,
       area: parsed.data.area,
       address: parsed.data.address,
@@ -16460,7 +16932,7 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
       phone: phoneCheck.normalized,
       email: parsed.data.email,
       logoUrl: parsed.data.logoUrl?.trim() || "",
-      coverUrl: parsed.data.coverUrl?.trim() || IMG_BANGLA2,
+      coverUrl: parsed.data.coverUrl?.trim() || (parsed.data.storeType === "shop" ? IMG_SHOP_BANNER : IMG_BANGLA2),
       tradeLicense: tradeCheck.normalized,
       nidNumber: nidCheck.normalized,
       payoutMethod: parsed.data.payoutMethod,
@@ -16474,10 +16946,11 @@ app.post("/api/restaurants/register", requireAuth, async (req, res) => {
     if (req.user.role === "customer") {
       await db.update(users).set({ role: "restaurant_owner", fullName: parsed.data.ownerName }).where(eq6(users.uid, req.user.uid));
     }
+    const isShopReg = parsed.data.storeType === "shop";
     await db.insert(notifications).values({
       recipientUid: "demo-admin-uid",
       roleTarget: "super_admin",
-      title: isOwnerAdmin ? "Owner Store Launched" : "New Restaurant Application",
+      title: isOwnerAdmin ? isShopReg ? "Owner Shop Launched" : "Owner Store Launched" : isShopReg ? "New Shop Application" : "New Restaurant Application",
       message: isOwnerAdmin ? `${parsed.data.name} (${parsed.data.area}) launched directly by Platform Owner.` : `${parsed.data.name} (${parsed.data.area}) submitted documents for approval.`,
       type: "approval"
     });
@@ -16517,7 +16990,7 @@ app.post(
     try {
       const isSuperAdmin = req.user.role === "admin" || req.user.role === "super_admin";
       const primaryRows = isSuperAdmin && parsed.data.primaryRestaurantId ? await db.select().from(restaurants).where(eq6(restaurants.id, parsed.data.primaryRestaurantId)).limit(1) : parsed.data.primaryRestaurantId ? await db.select().from(restaurants).where(
-        and2(
+        and3(
           eq6(restaurants.id, parsed.data.primaryRestaurantId),
           eq6(restaurants.ownerUid, req.user.uid)
         )
@@ -16542,6 +17015,7 @@ app.post(
         name: branchNames.name,
         nameBn: branchNames.nameBn,
         slug,
+        storeType: primary.storeType,
         description: primary.description,
         cuisine: primary.cuisine,
         area: parsed.data.area,
@@ -16551,7 +17025,7 @@ app.post(
         phone: branchPhoneCheck.normalized,
         email: primary.email,
         logoUrl: primary.logoUrl || "",
-        coverUrl: primary.coverUrl || IMG_BANGLA2,
+        coverUrl: primary.coverUrl || (primary.storeType === "shop" ? IMG_SHOP_BANNER : IMG_BANGLA2),
         tradeLicense: primary.tradeLicense || "",
         nidNumber: primary.nidNumber || "",
         payoutMethod: primary.payoutMethod,
@@ -16599,7 +17073,7 @@ app.post(
       await db.insert(notifications).values({
         recipientUid: "demo-admin-uid",
         roleTarget: "super_admin",
-        title: "New Restaurant Branch Added",
+        title: primary.storeType === "shop" ? "New Shop Branch Added" : "New Restaurant Branch Added",
         message: `${createdBranch.name} (${createdBranch.area}) was added as a branch.`,
         type: "system"
       });
@@ -16640,6 +17114,10 @@ app.post(
       imageUrl: z.string().max(9e5).default(IMG_BANGLA2),
       price: z.number().int().positive(),
       discountPrice: z.number().int().positive().nullable().optional(),
+      inStock: z.boolean().optional(),
+      stockUnit: z.string().trim().max(24).optional(),
+      unitMeasure: z.number().positive().max(1e5).nullable().optional(),
+      stockQuantity: z.number().min(0).max(1e6).nullable().optional(),
       isPopular: z.boolean().default(false),
       variationsJson: z.array(z.object({ name: z.string(), priceDelta: z.number() })).optional(),
       addonsJson: z.array(z.object({ name: z.string(), price: z.number() })).optional()
@@ -16655,6 +17133,13 @@ app.post(
       }
       const variationsJson = normalizeVariationsList(parsed.data.variationsJson, true);
       const addonsJson = normalizeAddonsList(parsed.data.addonsJson);
+      const inferredPack = inferProductPackMeta(
+        parsed.data.name,
+        parsed.data.stockUnit,
+        parsed.data.unitMeasure
+      );
+      const cleanQty = sanitizePositiveDecimal(parsed.data.stockQuantity, true);
+      const nextInStock = cleanQty !== null ? cleanQty > 0 ? parsed.data.inStock ?? true : false : parsed.data.inStock ?? true;
       const inserted = await db.insert(foodItems).values({
         restaurantId: parsed.data.restaurantId,
         category: parsed.data.category,
@@ -16666,6 +17151,10 @@ app.post(
         discountPrice: parsed.data.discountPrice ?? null,
         variationsJson,
         addonsJson,
+        inStock: nextInStock,
+        stockUnit: inferredPack.stockUnit,
+        unitMeasure: inferredPack.unitMeasure,
+        stockQuantity: cleanQty,
         isPopular: parsed.data.isPopular
       }).returning();
       res.status(201).json({ item: inserted[0] });
@@ -16688,6 +17177,9 @@ app.patch(
       description: z.string().max(4e3, "Description must be 4000 characters or fewer.").optional(),
       imageUrl: z.string().max(9e5, "Image URL or uploaded image data is too large.").optional(),
       inStock: z.boolean().optional(),
+      stockUnit: z.string().trim().max(24).optional(),
+      unitMeasure: z.number().positive().max(1e5).nullable().optional(),
+      stockQuantity: z.number().min(0).max(1e6).nullable().optional(),
       isAvailable: z.boolean().optional(),
       isPopular: z.boolean().optional(),
       isVisibleOnStorefront: z.boolean().optional(),
@@ -16715,13 +17207,27 @@ app.patch(
       const d = parsed.data;
       const nextVariations = d.variationsJson !== void 0 ? normalizeVariationsList(d.variationsJson, true) : itemRows[0].variationsJson;
       const nextAddons = d.addonsJson !== void 0 ? normalizeAddonsList(d.addonsJson) : itemRows[0].addonsJson;
+      const nextStockUnit = d.stockUnit !== void 0 ? normalizeProductStockUnit(d.stockUnit) : itemRows[0].stockUnit;
+      const nextUnitMeasure = d.unitMeasure === void 0 ? itemRows[0].unitMeasure : sanitizePositiveDecimal(d.unitMeasure, false);
+      const nextStockQuantity = d.stockQuantity === void 0 ? itemRows[0].stockQuantity : d.stockQuantity === null ? null : sanitizePositiveDecimal(d.stockQuantity, true);
+      let nextInStock = d.inStock ?? itemRows[0].inStock;
+      if (d.stockQuantity !== void 0 && d.stockQuantity !== null) {
+        if (nextStockQuantity === 0) {
+          nextInStock = false;
+        } else if (nextStockQuantity !== null && nextStockQuantity > 0 && d.inStock === void 0) {
+          nextInStock = true;
+        }
+      }
       const updated = await db.update(foodItems).set({
         category: d.category ?? itemRows[0].category,
         name: d.name ?? itemRows[0].name,
         nameBn: d.nameBn ?? itemRows[0].nameBn,
         description: d.description ?? itemRows[0].description,
         imageUrl: d.imageUrl && d.imageUrl.trim() ? d.imageUrl.trim() : itemRows[0].imageUrl,
-        inStock: d.inStock ?? itemRows[0].inStock,
+        inStock: nextInStock,
+        stockUnit: nextStockUnit,
+        unitMeasure: nextUnitMeasure,
+        stockQuantity: nextStockQuantity,
         isAvailable: d.isAvailable ?? itemRows[0].isAvailable,
         isPopular: d.isPopular ?? itemRows[0].isPopular,
         isVisibleOnStorefront: d.isVisibleOnStorefront ?? itemRows[0].isVisibleOnStorefront,
@@ -16977,7 +17483,7 @@ app.patch("/api/partner/v1/products/:id", async (req, res) => {
   try {
     const auth = await resolvePartnerRestaurant(req);
     if (auth.ok === false) return res.status(auth.status).json({ error: auth.error });
-    const existing = await db.select().from(foodItems).where(and2(eq6(foodItems.id, itemId), eq6(foodItems.restaurantId, auth.restaurant.id))).limit(1);
+    const existing = await db.select().from(foodItems).where(and3(eq6(foodItems.id, itemId), eq6(foodItems.restaurantId, auth.restaurant.id))).limit(1);
     if (existing.length === 0) {
       return res.status(404).json({ error: "Product not found for this partner restaurant" });
     }
@@ -17017,7 +17523,7 @@ app.patch("/api/partner/v1/products/:id", async (req, res) => {
       variationsJson: merged.product.variationsJson,
       addonsJson: merged.product.addonsJson,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(and2(eq6(foodItems.id, itemId), eq6(foodItems.restaurantId, auth.restaurant.id))).returning();
+    }).where(and3(eq6(foodItems.id, itemId), eq6(foodItems.restaurantId, auth.restaurant.id))).returning();
     res.json({ product: updated[0] });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to update partner product" });
@@ -17031,7 +17537,7 @@ app.delete("/api/partner/v1/products/:id", async (req, res) => {
   try {
     const auth = await resolvePartnerRestaurant(req);
     if (auth.ok === false) return res.status(auth.status).json({ error: auth.error });
-    const deleted = await db.delete(foodItems).where(and2(eq6(foodItems.id, itemId), eq6(foodItems.restaurantId, auth.restaurant.id))).returning();
+    const deleted = await db.delete(foodItems).where(and3(eq6(foodItems.id, itemId), eq6(foodItems.restaurantId, auth.restaurant.id))).returning();
     if (deleted.length === 0) {
       return res.status(404).json({ error: "Product not found for this partner restaurant" });
     }
@@ -17444,7 +17950,7 @@ app.patch(
         }
       }
       if (sanitized.data.code && sanitized.data.code !== cur.code) {
-        const dup = await db.select({ id: coupons.id }).from(coupons).where(and2(eq6(coupons.code, sanitized.data.code), ne(coupons.id, id))).limit(1);
+        const dup = await db.select({ id: coupons.id }).from(coupons).where(and3(eq6(coupons.code, sanitized.data.code), ne(coupons.id, id))).limit(1);
         if (dup.length > 0) {
           return res.status(409).json({
             error: `Offer code "${sanitized.data.code}" is already in use.`
@@ -17650,7 +18156,7 @@ app.patch(
           paymentStatus: nextPaymentStatus,
           cancelReason: parsed.data.status === "cancelled" || parsed.data.status === "rejected" ? cleanNote || (parsed.data.status === "rejected" ? "Rejected by restaurant" : "Cancelled by restaurant") : order.cancelReason,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(and2(eq6(orders.id, order.id), eq6(orders.status, order.status))).returning();
+        }).where(and3(eq6(orders.id, order.id), eq6(orders.status, order.status))).returning();
         if (rows.length === 0) {
           return null;
         }
@@ -18380,7 +18886,7 @@ app.get("/api/rider-jobs", async (_req, res) => {
       isActive: riderJobs.isActive,
       createdAt: riderJobs.createdAt,
       updatedAt: riderJobs.updatedAt
-    }).from(riderJobs).innerJoin(restaurants, eq6(riderJobs.restaurantId, restaurants.id)).where(and2(eq6(riderJobs.isActive, true), eq6(restaurants.status, "approved"))).orderBy(desc3(riderJobs.createdAt));
+    }).from(riderJobs).innerJoin(restaurants, eq6(riderJobs.restaurantId, restaurants.id)).where(and3(eq6(riderJobs.isActive, true), eq6(restaurants.status, "approved"))).orderBy(desc3(riderJobs.createdAt));
     res.json({ jobs });
   } catch (error) {
     res.status(500).json({ error: error.message || "Failed to load rider jobs" });
@@ -19256,7 +19762,7 @@ app.patch(
       }).where(eq6(users.uid, riderUid)).returning();
       if (d.fullName !== cur.fullName) {
         await db.update(orders).set({ riderName: d.fullName }).where(
-          and2(
+          and3(
             eq6(orders.riderUid, riderUid),
             notInArray(orders.status, ["delivered", "cancelled"])
           )
@@ -19347,10 +19853,10 @@ app.post(
         status: "rider_assigned",
         updatedAt: /* @__PURE__ */ new Date()
       }).where(
-        and2(
+        and3(
           eq6(orders.id, orderId),
           notInArray(orders.status, ["delivered", "cancelled"]),
-          or2(isNull(orders.riderUid), eq6(orders.riderUid, ""), eq6(orders.riderUid, riderUid))
+          or2(isNull2(orders.riderUid), eq6(orders.riderUid, ""), eq6(orders.riderUid, riderUid))
         )
       ).returning();
       if (updated.length === 0) {
@@ -19556,7 +20062,7 @@ app.patch(
         status: parsed.data.status,
         paymentStatus: parsed.data.status === "delivered" && order.paymentMethod === "cod" ? "paid" : order.paymentStatus,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(and2(eq6(orders.id, order.id), notInArray(orders.status, ["delivered", "cancelled"]))).returning();
+      }).where(and3(eq6(orders.id, order.id), notInArray(orders.status, ["delivered", "cancelled"]))).returning();
       if (updated.length === 0) {
         return res.status(409).json({ error: "Order has already been completed or cancelled." });
       }
@@ -19857,7 +20363,7 @@ app.post(
         phone: adminRestPhoneCheck.normalized,
         email: parsed.data.email,
         logoUrl: parsed.data.logoUrl?.trim() || "",
-        coverUrl: parsed.data.coverUrl || IMG_BANGLA2,
+        coverUrl: parsed.data.storeType === "shop" && (!parsed.data.coverUrl || parsed.data.coverUrl === IMG_BANGLA2) ? IMG_SHOP_BANNER : parsed.data.coverUrl || IMG_BANGLA2,
         deliveryFee: parsed.data.deliveryFee,
         minOrder: parsed.data.minOrder,
         discountPct: parsed.data.discountPct,
@@ -20367,6 +20873,9 @@ app.post(
       basePrice: z.number().int().positive().nullable().optional(),
       discountPrice: z.number().int().positive().nullable().optional(),
       inStock: z.boolean().default(true),
+      stockUnit: z.string().trim().max(24).optional(),
+      unitMeasure: z.number().positive().max(1e5).nullable().optional(),
+      stockQuantity: z.number().min(0).max(1e6).nullable().optional(),
       isAvailable: z.boolean().default(true),
       isVisibleOnStorefront: z.boolean().default(true),
       isPopular: z.boolean().default(false),
@@ -20387,6 +20896,13 @@ app.post(
         commissionRate: rest.commissionRate,
         fixedCommission: rest.fixedCommission
       }).customerPrice : parsed.data.price;
+      const inferredPack = inferProductPackMeta(
+        parsed.data.name,
+        parsed.data.stockUnit,
+        parsed.data.unitMeasure
+      );
+      const cleanQty = sanitizePositiveDecimal(parsed.data.stockQuantity, true);
+      const nextInStock = cleanQty === 0 ? false : parsed.data.inStock;
       const inserted = await db.insert(foodItems).values({
         restaurantId: parsed.data.restaurantId,
         category: parsed.data.category.trim(),
@@ -20397,7 +20913,10 @@ app.post(
         price: computedPrice,
         basePrice: baseVal,
         discountPrice: parsed.data.discountPrice ?? null,
-        inStock: parsed.data.inStock,
+        inStock: nextInStock,
+        stockUnit: inferredPack.stockUnit,
+        unitMeasure: inferredPack.unitMeasure,
+        stockQuantity: cleanQty,
         isAvailable: parsed.data.isAvailable,
         isVisibleOnStorefront: parsed.data.isVisibleOnStorefront,
         isPopular: parsed.data.isPopular,
@@ -20441,6 +20960,9 @@ app.patch(
       basePrice: z.number().int().positive().nullable().optional(),
       discountPrice: z.number().int().positive().nullable().optional(),
       inStock: z.boolean().optional(),
+      stockUnit: z.string().trim().max(24).optional(),
+      unitMeasure: z.number().positive().max(1e5).nullable().optional(),
+      stockQuantity: z.number().min(0).max(1e6).nullable().optional(),
       isAvailable: z.boolean().optional(),
       isVisibleOnStorefront: z.boolean().optional(),
       isPopular: z.boolean().optional(),
@@ -20468,6 +20990,17 @@ app.patch(
           }).customerPrice;
         }
       }
+      const nextStockUnit = parsed.data.stockUnit !== void 0 ? normalizeProductStockUnit(parsed.data.stockUnit) : cur.stockUnit;
+      const nextUnitMeasure = parsed.data.unitMeasure === void 0 ? cur.unitMeasure : sanitizePositiveDecimal(parsed.data.unitMeasure, false);
+      const nextStockQuantity = parsed.data.stockQuantity === void 0 ? cur.stockQuantity : parsed.data.stockQuantity === null ? null : sanitizePositiveDecimal(parsed.data.stockQuantity, true);
+      let nextInStock = parsed.data.inStock ?? cur.inStock;
+      if (parsed.data.stockQuantity !== void 0 && parsed.data.stockQuantity !== null) {
+        if (nextStockQuantity === 0) {
+          nextInStock = false;
+        } else if (nextStockQuantity !== null && nextStockQuantity > 0 && parsed.data.inStock === void 0) {
+          nextInStock = true;
+        }
+      }
       const updated = await db.update(foodItems).set({
         restaurantId: targetRestId,
         category: parsed.data.category?.trim() || cur.category,
@@ -20478,7 +21011,10 @@ app.patch(
         price: nextPrice,
         basePrice: nextBasePrice,
         discountPrice: parsed.data.discountPrice === void 0 ? cur.discountPrice : parsed.data.discountPrice,
-        inStock: parsed.data.inStock ?? cur.inStock,
+        inStock: nextInStock,
+        stockUnit: nextStockUnit,
+        unitMeasure: nextUnitMeasure,
+        stockQuantity: nextStockQuantity,
         isAvailable: parsed.data.isAvailable ?? cur.isAvailable,
         isVisibleOnStorefront: parsed.data.isVisibleOnStorefront ?? cur.isVisibleOnStorefront,
         isPopular: parsed.data.isPopular ?? cur.isPopular,
@@ -20588,7 +21124,7 @@ app.patch(
           paymentStatus: nextPaymentStatus,
           cancelReason: parsed.data.status === "cancelled" || parsed.data.status === "rejected" ? cleanNote || (parsed.data.status === "rejected" ? "Rejected by Admin/Restaurant" : "Cancelled by Admin") : order.cancelReason,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(and2(eq6(orders.id, orderId), eq6(orders.status, order.status))).returning();
+        }).where(and3(eq6(orders.id, orderId), eq6(orders.status, order.status))).returning();
         if (rows2.length === 0) {
           return null;
         }
@@ -20743,12 +21279,12 @@ app.patch(
           paymentStatus: order.paymentStatus === "paid" ? "refunded" : "failed",
           cancelReason: cleanReason,
           updatedAt: /* @__PURE__ */ new Date()
-        }).where(and2(eq6(orders.id, order.id), eq6(orders.status, order.status))).returning();
+        }).where(and3(eq6(orders.id, order.id), eq6(orders.status, order.status))).returning();
         if (updated.length === 0) {
           return { kind: "conflict" };
         }
         const existingReversal = await tx.select().from(commissionLedger).where(
-          and2(
+          and3(
             eq6(commissionLedger.orderId, order.id),
             eq6(commissionLedger.entryType, "commission_reversal")
           )
@@ -22227,27 +22763,50 @@ app.get(
   async (req, res) => {
     try {
       const origin = getRequestOrigin(req);
-      const [settings, approved] = await Promise.all([
+      const [settings, approved, productsList] = await Promise.all([
         getPlatformSettingsRow(),
-        getApprovedRestaurants()
+        getApprovedRestaurants(),
+        getStorefrontProducts().catch(() => [])
       ]);
       const sc = mergeStorefrontConfig(settings?.storefrontConfig);
       const verificationToken = (sc.googleSiteVerification || process.env.GOOGLE_SITE_VERIFICATION || "").trim();
       const sitemapXml = buildSitemapXml(
         origin,
-        approved.map((r) => ({ slug: r.slug, updatedAt: r.updatedAt }))
+        approved.map((r) => ({ slug: r.slug, updatedAt: r.updatedAt })),
+        SEO_SITEMAP_OPTIONS
       );
       const robotsTxt = buildRobotsTxt(origin);
+      const robotsOk = robotsTxt.includes("Sitemap:");
+      const indexedUrls = (sitemapXml.match(/<url>/g) || []).length;
+      const approvedShops = approved.filter((r) => r.storeType === "shop").length;
+      const approvedRestaurants = approved.length - approvedShops;
+      const audit = buildSeoAuditReport({
+        origin,
+        titleEn: sc.seoTitleEn,
+        descriptionEn: sc.seoDescriptionEn,
+        keywords: sc.seoKeywords,
+        indexedUrls,
+        robotsOk,
+        googleVerificationConfigured: Boolean(verificationToken),
+        googleAnalyticsId: sc.googleAnalyticsId,
+        googleTagManagerId: sc.googleTagManagerId,
+        approvedStoresCount: approved.length,
+        menuItemsCount: productsList.length
+      });
       res.json({
         ok: true,
         origin,
         sitemapUrl: `${origin}/sitemap.xml`,
         robotsUrl: `${origin}/robots.txt`,
-        indexedUrls: approved.length + 1,
+        indexedUrls,
+        approvedRestaurants,
+        approvedShops,
+        totalMenuItems: productsList.length,
         googleVerificationConfigured: Boolean(verificationToken),
         verificationPreview: verificationToken ? `${verificationToken.slice(0, 6)}...` : "",
         sitemapBytes: sitemapXml.length,
-        robotsOk: robotsTxt.includes("Sitemap:")
+        robotsOk,
+        audit
       });
     } catch (error) {
       res.status(500).json({ error: error.message || "SEO verification check failed" });
@@ -22629,13 +23188,13 @@ app.post("/api/notifications/:id/read", requireAuth, async (req, res) => {
   if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid notification ID" });
   const filter = buildNotificationRecipientFilter(req.user.uid, req.user.role);
   if (!filter) return res.json({ ok: true });
-  await db.update(notifications).set({ isRead: true }).where(and2(eq6(notifications.id, id), filter));
+  await db.update(notifications).set({ isRead: true }).where(and3(eq6(notifications.id, id), filter));
   res.json({ ok: true });
 });
 app.delete("/api/notifications/clear-read", requireAuth, async (req, res) => {
   const filter = buildNotificationRecipientFilter(req.user.uid, req.user.role);
   if (!filter) return res.json({ ok: true });
-  await db.delete(notifications).where(and2(eq6(notifications.isRead, true), filter));
+  await db.delete(notifications).where(and3(eq6(notifications.isRead, true), filter));
   res.json({ ok: true });
 });
 app.delete("/api/notifications/:id", requireAuth, async (req, res) => {
@@ -22643,7 +23202,7 @@ app.delete("/api/notifications/:id", requireAuth, async (req, res) => {
   if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid notification ID" });
   const filter = buildNotificationRecipientFilter(req.user.uid, req.user.role);
   if (!filter) return res.json({ ok: true });
-  await db.delete(notifications).where(and2(eq6(notifications.id, id), filter));
+  await db.delete(notifications).where(and3(eq6(notifications.id, id), filter));
   res.json({ ok: true });
 });
 function getGeminiApiKey() {
@@ -23543,6 +24102,7 @@ async function injectDynamicSeoIntoHtml(html, req) {
     const restSlug = typeof req.query.restaurant === "string" ? req.query.restaurant.trim() : "";
     const areaQuery = typeof req.query.area === "string" ? req.query.area.trim() : "";
     const cuisineQuery = typeof req.query.cuisine === "string" ? req.query.cuisine.trim() : "";
+    const tabQuery = typeof req.query.tab === "string" ? req.query.tab.trim().toLowerCase() : req.path === "/shops" ? "shops" : "";
     const trackingTags = {
       googleAnalyticsId: sc.googleAnalyticsId,
       googleTagManagerId: sc.googleTagManagerId,
@@ -23552,14 +24112,16 @@ async function injectDynamicSeoIntoHtml(html, req) {
       const restData = await withQuickSeoTimeout(getRestaurantBySlug(restSlug), null);
       if (restData?.restaurant) {
         const r = restData.restaurant;
+        const isShop = r.storeType === "shop";
         const canonicalUrl = `${origin}/?restaurant=${encodeURIComponent(r.slug)}`;
         const ogImageUrl2 = resolveAbsoluteSeoUrl(origin, r.coverUrl, "/og-banner.jpg");
-        const title = `${r.name} \u2014 Menu & Online Order | Foodron BD`;
-        const description = `Order ${r.cuisine} online from ${r.name} in ${r.area}, Bangladesh. Fast delivery with bKash, Nagad & Cash on Delivery on Foodron BD.`;
+        const title = isShop ? `${r.name} \u2014 Groceries & Online Order | Foodron BD` : `${r.name} \u2014 Menu & Online Order | Foodron BD`;
+        const description = isShop ? `Order groceries, ${r.cuisine} & daily essentials online from ${r.name} in ${r.area}, Bangladesh with fast delivery on Foodron BD.` : `Order ${r.cuisine} online from ${r.name} in ${r.area}, Bangladesh. Fast delivery with bKash, Nagad & Cash on Delivery on Foodron BD.`;
+        const storeItems = Array.isArray(restData.items) ? restData.items : [];
         return injectDynamicSeoHead(html, {
           title,
           description,
-          keywords: `${r.name}, ${r.cuisine}, ${r.area} food delivery, ${sc.seoKeywords}`,
+          keywords: `${r.name}, ${r.cuisine}, ${r.area} ${isShop ? "grocery delivery" : "food delivery"}, ${sc.seoKeywords}`,
           canonicalUrl,
           ogImageUrl: ogImageUrl2,
           siteName: "Foodron BD",
@@ -23575,15 +24137,20 @@ async function injectDynamicSeoIntoHtml(html, req) {
               "@type": "BreadcrumbList",
               itemListElement: [
                 { "@type": "ListItem", position: 1, name: "Home", item: `${origin}/` },
-                { "@type": "ListItem", position: 2, name: r.area || "Dhaka", item: `${origin}/?area=${encodeURIComponent(r.area || "Dhaka")}` },
+                isShop ? { "@type": "ListItem", position: 2, name: "Shops", item: `${origin}/?tab=shops` } : {
+                  "@type": "ListItem",
+                  position: 2,
+                  name: r.area || "Dhaka",
+                  item: `${origin}/?area=${encodeURIComponent(r.area || "Dhaka")}`
+                },
                 { "@type": "ListItem", position: 3, name: r.name, item: canonicalUrl }
               ]
             },
             {
-              "@type": "Restaurant",
+              "@type": isShop ? "GroceryStore" : "Restaurant",
               name: r.name,
               url: canonicalUrl,
-              servesCuisine: r.cuisine,
+              ...isShop ? {} : { servesCuisine: r.cuisine },
               telephone: r.phone || "+8801710000000",
               image: ogImageUrl2,
               priceRange: r.priceTier || "\u09F3\u09F3",
@@ -23601,13 +24168,82 @@ async function injectDynamicSeoIntoHtml(html, req) {
                 worstRating: 1,
                 reviewCount: Math.max(1, Number(r.reviewCount) || 1)
               }
-            }
+            },
+            ...storeItems.length > 0 ? [
+              {
+                "@type": "ItemList",
+                name: `${r.name} Catalog`,
+                numberOfItems: storeItems.length,
+                itemListElement: storeItems.slice(0, 16).map((item, idx) => ({
+                  "@type": "ListItem",
+                  position: idx + 1,
+                  url: canonicalUrl,
+                  item: buildProductRichJsonLdNode({
+                    origin,
+                    id: item.id,
+                    name: item.name,
+                    category: item.category,
+                    description: item.description,
+                    imageUrl: item.imageUrl,
+                    price: Number(item.price) || 0,
+                    discountPrice: item.discountPrice != null ? Number(item.discountPrice) : null,
+                    inStock: Boolean(item.inStock),
+                    isAvailable: true,
+                    deliveryFee: Number(r.deliveryFee) || 49,
+                    restaurantName: r.name,
+                    restaurantSlug: r.slug,
+                    restaurantCuisine: r.cuisine,
+                    rating: r.rating,
+                    reviewCount: r.reviewCount
+                  })
+                }))
+              }
+            ] : []
           ]
         });
       }
     }
     const ogImageUrl = resolveAbsoluteSeoUrl(origin, sc.heroImageUrl, "/og-banner.jpg");
     const approvedList = hasDatabaseConfig() ? await withQuickSeoTimeout(getApprovedRestaurants(), []) : [];
+    if (tabQuery === "shops") {
+      const catLabel = cuisineQuery && cuisineQuery !== "All" ? cuisineQuery : "";
+      const canonicalUrl = catLabel ? `${origin}/?tab=shops&cuisine=${encodeURIComponent(catLabel)}` : `${origin}/?tab=shops`;
+      const title = catLabel ? `${catLabel} Shops & Online Delivery in Dhaka | Foodron BD` : "Foodron BD Shops \u2014 Online Grocery, Kacha Bazar & Pharmacy in Dhaka";
+      const description = catLabel ? `Order ${catLabel} products online from trusted shops in Dhaka on Foodron BD with fast delivery & bKash/Nagad.` : "Shop groceries, kacha bazar vegetables, fresh fruits, meat, fish & pharmacy items online in Dhaka with Foodron BD.";
+      return injectDynamicSeoHead(html, {
+        title,
+        description,
+        keywords: `${catLabel ? `${catLabel}, ` : ""}grocery delivery dhaka, kacha bazar online, pharmacy delivery dhaka, ${sc.seoKeywords}`,
+        canonicalUrl,
+        ogImageUrl,
+        siteName: "Foodron BD",
+        googleSiteVerification: rawToken,
+        trackingTags,
+        jsonLdGraph: [
+          {
+            "@type": "CollectionPage",
+            name: title,
+            description,
+            url: canonicalUrl
+          },
+          {
+            "@type": "BreadcrumbList",
+            itemListElement: [
+              { "@type": "ListItem", position: 1, name: "Home", item: `${origin}/` },
+              { "@type": "ListItem", position: 2, name: "Shops", item: `${origin}/?tab=shops` },
+              ...catLabel ? [{ "@type": "ListItem", position: 3, name: catLabel, item: canonicalUrl }] : []
+            ]
+          },
+          ...buildDefaultSeoJsonLdGraph({
+            origin,
+            brandName: "Foodron BD",
+            description,
+            ogImageUrl,
+            restaurants: approvedList.filter((r) => r.storeType === "shop")
+          })
+        ]
+      });
+    }
     if (areaQuery || cuisineQuery) {
       const topic = areaQuery || cuisineQuery;
       const paramKey = areaQuery ? "area" : "cuisine";
@@ -23648,8 +24284,8 @@ async function injectDynamicSeoIntoHtml(html, req) {
       });
     }
     return injectDynamicSeoHead(html, {
-      title: sc.seoTitleEn || "Foodron BD \u2014 Order Food Online in Dhaka & Bangladesh",
-      description: sc.seoDescriptionEn || "Order kacchi biriyani, burgers, pizza & kababs online across Dhaka & Bangladesh on Foodron BD with fast delivery, bKash & Nagad.",
+      title: sc.seoTitleEn || "Foodron BD \u2014 Food & Grocery Delivery in Dhaka & Bangladesh",
+      description: sc.seoDescriptionEn || "Order kacchi biriyani, burgers, pizza & fresh groceries across Dhaka & Bangladesh on Foodron BD. Fast delivery with bKash, Nagad & live tracking.",
       keywords: sc.seoKeywords,
       canonicalUrl: `${origin}/`,
       ogImageUrl,
@@ -23717,7 +24353,7 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: "spa"
     });
-    app.get(["/", "/index.html"], async (req, res, next) => {
+    app.get(["/", "/index.html", "/shops"], async (req, res, next) => {
       try {
         const rootHtmlPath = path2.resolve(PROJECT_ROOT, "index.html");
         let html = fs2.readFileSync(rootHtmlPath, "utf8");

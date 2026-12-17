@@ -26,6 +26,7 @@ import {
   MessageSquare,
   Package,
   Pencil,
+  Phone,
   Plus,
   QrCode,
   RefreshCw,
@@ -36,6 +37,7 @@ import {
   Server,
   Settings,
   Shield,
+  ShoppingBag,
   Sliders,
   Sparkles,
   Star,
@@ -82,6 +84,7 @@ import {
   AI_PROVIDER_PRESETS,
   type AiProviderType,
   buildDhakaZoneMapOverlays,
+  buildWhatsAppSupportUrl,
   calculateSplitOrderFinancials,
   canActorDeleteUserAccount,
   canActorModifyUserAccount,
@@ -106,8 +109,10 @@ import {
   ORDER_EMAIL_TEMPLATE_PRESETS,
   OrderStatus,
   PRIMARY_SUPER_ADMIN_EMAIL,
+  RECOMMENDED_BANGLADESH_SEO_PRESET,
   resolveEmailLogRecipientRole,
   ROLE_EMAIL_TEMPLATE_PRESETS,
+  type SeoAuditReport,
   VEHICLE_TYPE_PRESET_OPTIONS,
   type ZoneMapAreaOverride,
 } from '../lib/marketplace-logic';
@@ -119,10 +124,27 @@ import {
   type AvailabilityOverride,
 } from '../lib/foodron-directory-logic';
 import {
+  buildAllStoreContactThreads,
+  filterAdminShopProducts,
+  filterAdminShops,
+  filterStoreContactThreads,
+  IMG_SHOP_BANNER,
   normalizeStoreType,
+  partitionStoresByType,
   SHOP_CUISINE_PRESETS,
   SHOP_PRODUCT_CATEGORIES,
+  summarizeAdminShopsOverview,
 } from '../lib/foodron-shops-logic';
+import { ProductStockControlBar } from './ProductStockControlBar';
+import {
+  getProductStockDisplayMeta,
+  inferProductPackMeta,
+  isProductLowStock,
+  PRODUCT_STOCK_UNITS,
+  resolveRestockPayloadForUnit,
+  sanitizePositiveDecimal,
+  type ProductStockUnit,
+} from '../lib/product-stock-logic';
 import { DEFAULT_STOREFRONT_CONFIG, mergeStorefrontConfig } from '../lib/storefront-config';
 import type {
   AdminAiProvider,
@@ -181,6 +203,9 @@ interface ProductFormState {
   price: string;
   basePrice: string;
   discountPrice: string;
+  stockUnit: ProductStockUnit;
+  unitMeasure: string;
+  stockQuantity: string;
   inStock: boolean;
   isAvailable: boolean;
   isVisibleOnStorefront: boolean;
@@ -376,6 +401,7 @@ export function AdminDashboard({
     | 'backend'
     | 'products'
     | 'restaurants'
+    | 'shops'
     | 'orders'
     | 'riders'
     | 'messages'
@@ -503,8 +529,12 @@ export function AdminDashboard({
     sitemapUrl: string;
     robotsUrl: string;
     indexedUrls: number;
+    approvedRestaurants?: number;
+    approvedShops?: number;
+    totalMenuItems?: number;
     googleVerificationConfigured: boolean;
     robotsOk: boolean;
+    audit?: SeoAuditReport;
   } | null>(null);
   const [copiedSitemap, setCopiedSitemap] = useState(false);
 
@@ -516,11 +546,30 @@ export function AdminDashboard({
 
   // Product Catalog Filter & Modal
   const [productSearch, setProductSearch] = useState('');
+  const [productStoreTypeFilter, setProductStoreTypeFilter] = useState<'all' | 'restaurant' | 'shop'>('all');
   const [productRestFilter, setProductRestFilter] = useState<string>('all');
   const [productVisibilityFilter, setProductVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>('all');
+  const [productUnitFilter, setProductUnitFilter] = useState<'all' | ProductStockUnit>('all');
+  const [productStockFilter, setProductStockFilter] = useState<
+    'all' | 'in_stock' | 'low_stock' | 'out_of_stock'
+  >('all');
   const [productOwnershipFilter, setProductOwnershipFilter] = useState<'all' | 'own' | 'partner'>('all');
   const [restaurantOwnershipFilter, setRestaurantOwnershipFilter] = useState<'all' | 'own' | 'partner'>('all');
   const [restaurantZoneFilter, setRestaurantZoneFilter] = useState<string>('all');
+  // Shop Management Filters
+  const [shopOwnershipFilter, setShopOwnershipFilter] = useState<'all' | 'own' | 'partner'>('all');
+  const [shopCategoryFilter, setShopCategoryFilter] = useState<string>('All');
+  const [shopStatusFilter, setShopStatusFilter] = useState<
+    'all' | 'pending' | 'approved' | 'suspended' | 'rejected'
+  >('all');
+  const [shopZoneFilter, setShopZoneFilter] = useState<string>('all');
+  const [shopSearch, setShopSearch] = useState('');
+  const [shopProductFilterId, setShopProductFilterId] = useState<string>('all');
+  const [shopProductStockFilter, setShopProductStockFilter] = useState<
+    'all' | 'in_stock' | 'low_stock' | 'out_of_stock' | 'hidden'
+  >('all');
+  const [shopProductUnitFilter, setShopProductUnitFilter] = useState<'all' | ProductStockUnit>('all');
+  const [shopProductSearch, setShopProductSearch] = useState('');
   const [productModal, setProductModal] = useState<ProductFormState | null>(null);
   const [savingProduct, setSavingProduct] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -553,6 +602,10 @@ export function AdminDashboard({
   const [vendorMessages, setVendorMessages] = useState<VendorAdminMessage[]>([]);
   const [messageThreads, setMessageThreads] = useState<MessageThreadSummary[]>([]);
   const [selectedMessageRestId, setSelectedMessageRestId] = useState<number | null>(null);
+  const [messageSearch, setMessageSearch] = useState('');
+  const [messageStoreTypeFilter, setMessageStoreTypeFilter] = useState<
+    'all' | 'restaurant' | 'shop' | 'unread'
+  >('all');
   const [adminReplyText, setAdminReplyText] = useState('');
   const [sendingAdminReply, setSendingAdminReply] = useState(false);
 
@@ -1029,8 +1082,36 @@ export function AdminDashboard({
     [myRestaurants]
   );
 
+  const { restaurants: restaurantStores, shops: shopStores } = useMemo(
+    () => partitionStoresByType(restaurants || []),
+    [restaurants]
+  );
+
+  const shopIdSet = useMemo(() => new Set(shopStores.map((s) => s.id)), [shopStores]);
+
+  const productCategoriesByShopId = useMemo(() => {
+    const map = new Map<number, string[]>();
+    for (const p of products || []) {
+      if (!shopIdSet.has(p.restaurantId)) continue;
+      const list = map.get(p.restaurantId) || [];
+      if (p.category && !list.includes(p.category)) {
+        list.push(p.category);
+      }
+      map.set(p.restaurantId, list);
+    }
+    return map;
+  }, [products, shopIdSet]);
+
+  const productCountByStoreId = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const p of products || []) {
+      counts.set(p.restaurantId, (counts.get(p.restaurantId) || 0) + 1);
+    }
+    return counts;
+  }, [products]);
+
   const filteredRestaurants = useMemo(() => {
-    return (restaurants || []).filter((r) => {
+    return restaurantStores.filter((r) => {
       if (restaurantOwnershipFilter === 'own' && !myRestaurantIds.has(r.id)) return false;
       if (restaurantOwnershipFilter === 'partner' && myRestaurantIds.has(r.id)) return false;
       if (restaurantZoneFilter !== 'all') {
@@ -1067,7 +1148,80 @@ export function AdminDashboard({
       }
       return true;
     });
-  }, [restaurants, restaurantOwnershipFilter, restaurantZoneFilter, myRestaurantIds]);
+  }, [restaurantStores, restaurantOwnershipFilter, restaurantZoneFilter, myRestaurantIds]);
+
+  const filteredShops = useMemo(
+    () =>
+      filterAdminShops(shopStores, {
+        ownershipFilter: shopOwnershipFilter,
+        myStoreIds: myRestaurantIds,
+        categoryFilter: shopCategoryFilter,
+        statusFilter: shopStatusFilter,
+        zoneFilter: shopZoneFilter,
+        searchQuery: shopSearch,
+        productCategoriesByShopId,
+      }),
+    [
+      shopStores,
+      shopOwnershipFilter,
+      myRestaurantIds,
+      shopCategoryFilter,
+      shopStatusFilter,
+      shopZoneFilter,
+      shopSearch,
+      productCategoriesByShopId,
+    ]
+  );
+
+  const filteredShopProducts = useMemo(
+    () =>
+      filterAdminShopProducts(products || [], shopIdSet, {
+        shopIdFilter: shopProductFilterId,
+        stockFilter: shopProductStockFilter,
+        unitFilter: shopProductUnitFilter,
+        searchQuery: shopProductSearch,
+      }),
+    [products, shopIdSet, shopProductFilterId, shopProductStockFilter, shopProductUnitFilter, shopProductSearch]
+  );
+
+  const shopSummary = useMemo(
+    () =>
+      summarizeAdminShopsOverview({
+        shops: shopStores,
+        myStoreIds: myRestaurantIds,
+        products: products || [],
+        orders: orders || [],
+      }),
+    [shopStores, myRestaurantIds, products, orders]
+  );
+
+  const enrichedMessageThreads = useMemo(
+    () =>
+      buildAllStoreContactThreads({
+        stores: restaurants || [],
+        threads: messageThreads || [],
+      }),
+    [restaurants, messageThreads]
+  );
+
+  const filteredMessageThreads = useMemo(
+    () =>
+      filterStoreContactThreads(enrichedMessageThreads, {
+        storeTypeFilter:
+          messageStoreTypeFilter === 'restaurant' || messageStoreTypeFilter === 'shop'
+            ? messageStoreTypeFilter
+            : 'all',
+        onlyUnread: messageStoreTypeFilter === 'unread',
+        searchQuery: messageSearch,
+      }),
+    [enrichedMessageThreads, messageStoreTypeFilter, messageSearch]
+  );
+
+  const activeMessageThread = useMemo(
+    () =>
+      enrichedMessageThreads.find((t) => t.restaurantId === selectedMessageRestId) || null,
+    [enrichedMessageThreads, selectedMessageRestId]
+  );
 
   const restaurantNameMap = useMemo(() => {
     const map = new Map<number, string>();
@@ -1079,6 +1233,12 @@ export function AdminDashboard({
 
   const filteredProducts = useMemo(() => {
     return (products || []).filter((item) => {
+      if (productStoreTypeFilter === 'shop' && !shopIdSet.has(item.restaurantId)) {
+        return false;
+      }
+      if (productStoreTypeFilter === 'restaurant' && shopIdSet.has(item.restaurantId)) {
+        return false;
+      }
       if (productOwnershipFilter === 'own' && !myRestaurantIds.has(item.restaurantId)) {
         return false;
       }
@@ -1091,6 +1251,16 @@ export function AdminDashboard({
       const isShown = item.isVisibleOnStorefront !== false && item.isAvailable !== false;
       if (productVisibilityFilter === 'visible' && !isShown) return false;
       if (productVisibilityFilter === 'hidden' && isShown) return false;
+      const isOut = !item.inStock || item.stockQuantity === 0;
+      if (productStockFilter === 'in_stock' && isOut) return false;
+      if (productStockFilter === 'low_stock' && !isProductLowStock(item.inStock, item.stockQuantity, item.stockUnit)) {
+        return false;
+      }
+      if (productStockFilter === 'out_of_stock' && !isOut) return false;
+      if (productUnitFilter !== 'all') {
+        const resolved = inferProductPackMeta(item.name, item.stockUnit, item.unitMeasure).stockUnit;
+        if (resolved !== productUnitFilter) return false;
+      }
       if (productSearch.trim()) {
         const q = productSearch.trim().toLowerCase();
         return (
@@ -1103,8 +1273,12 @@ export function AdminDashboard({
     });
   }, [
     products,
+    productStoreTypeFilter,
+    shopIdSet,
     productRestFilter,
     productVisibilityFilter,
+    productStockFilter,
+    productUnitFilter,
     productOwnershipFilter,
     myRestaurantIds,
     productSearch,
@@ -1536,22 +1710,35 @@ export function AdminDashboard({
   };
 
   const openCreateProductModal = (preferredRestaurantId?: number) => {
-    const defaultRestId = preferredRestaurantId || myRestaurants[0]?.id || restaurants[0]?.id || 1;
+    const preferShop =
+      preferredRestaurantId != null
+        ? shopIdSet.has(preferredRestaurantId)
+        : tab === 'shops' || productStoreTypeFilter === 'shop';
+    const defaultRestId =
+      preferredRestaurantId ||
+      (preferShop ? shopStores[0]?.id : undefined) ||
+      myRestaurants[0]?.id ||
+      restaurants[0]?.id ||
+      1;
+    const isTargetShop = shopIdSet.has(defaultRestId);
     setProductModal({
       restaurantId: defaultRestId,
-      category: 'Main Course',
+      category: isTargetShop ? SHOP_PRODUCT_CATEGORIES[0] : 'Main Course',
       name: '',
       nameBn: '',
       description: '',
       imageUrl: '',
-      price: '350',
+      price: isTargetShop ? '180' : '350',
       basePrice: '',
       discountPrice: '',
+      stockUnit: isTargetShop ? 'kg' : 'pcs',
+      unitMeasure: '1',
+      stockQuantity: '25',
       inStock: true,
       isAvailable: true,
       isVisibleOnStorefront: true,
       isPopular: true,
-      variations: [{ name: 'Regular', priceDelta: '0' }],
+      variations: [{ name: isTargetShop ? 'Standard Pack' : 'Regular', priceDelta: '0' }],
       addons: [],
     });
   };
@@ -1910,6 +2097,13 @@ export function AdminDashboard({
     }
   };
 
+  const handleOpenStoreContact = (storeId: number) => {
+    setMessageSearch('');
+    setMessageStoreTypeFilter('all');
+    setTab('messages');
+    void handleSelectMessageThread(storeId);
+  };
+
   const handleSendAdminReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMessageRestId || !adminReplyText.trim()) return;
@@ -1933,6 +2127,7 @@ export function AdminDashboard({
   };
 
   const openEditProductModal = (item: FoodItem) => {
+    const inferredPack = inferProductPackMeta(item.name, item.stockUnit, item.unitMeasure);
     setProductModal({
       id: item.id,
       restaurantId: item.restaurantId,
@@ -1944,6 +2139,12 @@ export function AdminDashboard({
       price: String(item.price),
       basePrice: item.basePrice ? String(item.basePrice) : '',
       discountPrice: item.discountPrice ? String(item.discountPrice) : '',
+      stockUnit: inferredPack.stockUnit,
+      unitMeasure: inferredPack.unitMeasure !== null ? String(inferredPack.unitMeasure) : '',
+      stockQuantity:
+        item.stockQuantity !== null && item.stockQuantity !== undefined
+          ? String(item.stockQuantity)
+          : '',
       inStock: item.inStock,
       isAvailable: item.isAvailable,
       isVisibleOnStorefront: item.isVisibleOnStorefront !== false,
@@ -1992,6 +2193,13 @@ export function AdminDashboard({
               fixedCommission: targetRest.fixedCommission,
             }).customerPrice
           : Number(productModal.price) || 100;
+      const parsedMeasure = sanitizePositiveDecimal(productModal.unitMeasure, false);
+      const parsedQty =
+        productModal.stockQuantity.trim() === ''
+          ? null
+          : sanitizePositiveDecimal(productModal.stockQuantity, true);
+      const syncedInStock =
+        parsedQty === 0 ? false : parsedQty !== null && parsedQty > 0 ? true : productModal.inStock;
       const payload = {
         restaurantId: Number(productModal.restaurantId),
         category: productModal.category.trim(),
@@ -2002,7 +2210,10 @@ export function AdminDashboard({
         price: computedMarkedUpPrice,
         basePrice: parsedBasePrice && parsedBasePrice > 0 ? parsedBasePrice : null,
         discountPrice: productModal.discountPrice ? Number(productModal.discountPrice) : null,
-        inStock: productModal.inStock,
+        stockUnit: productModal.stockUnit,
+        unitMeasure: parsedMeasure,
+        stockQuantity: parsedQty,
+        inStock: syncedInStock,
         isAvailable: productModal.isAvailable,
         isVisibleOnStorefront: productModal.isVisibleOnStorefront,
         isPopular: productModal.isPopular,
@@ -2016,7 +2227,7 @@ export function AdminDashboard({
           method: 'PATCH',
           body: JSON.stringify(payload),
         });
-        setFeedback(lang === 'bn' ? 'পণ্য আপডেট সম্পন্ন হয়েছে।' : `Updated "${payload.name}".`);
+        setFeedback(lang === 'bn' ? 'পণ্য ও স্টক আপডেট সম্পন্ন হয়েছে।' : `Updated "${payload.name}".`);
       } else {
         await apiFetch('/api/admin/products', {
           method: 'POST',
@@ -2069,15 +2280,53 @@ export function AdminDashboard({
     if (item.inStock === nextInStock) return;
     const busyKey = `prod-stock-${nextInStock ? 'in' : 'out'}-${item.id}`;
     await withBusy(busyKey, async () => {
+      const restockPatch =
+        nextInStock && item.stockQuantity === 0
+          ? resolveRestockPayloadForUnit(item.stockUnit, item.stockQuantity)
+          : { inStock: nextInStock };
       await apiFetch(`/api/admin/products/${item.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ inStock: nextInStock }),
+        body: JSON.stringify(restockPatch),
       });
       const stockMeta = getDishStockStatusMeta(nextInStock, item.isAvailable, lang);
       setFeedback(
         lang === 'bn'
           ? `"${item.nameBn}" এখন "${stockMeta.labelBn}" হিসেবে সেট করা হয়েছে।`
           : `"${item.name}" marked "${stockMeta.labelEn}".`
+      );
+      await loadAdmin();
+      await onRestaurantsMutated();
+    });
+  };
+
+  const handleUpdateProductStockDetails = async (
+    item: FoodItem,
+    patch: {
+      inStock?: boolean;
+      stockUnit?: ProductStockUnit;
+      stockQuantity?: number | null;
+      unitMeasure?: number | null;
+    }
+  ) => {
+    const busyKey = `prod-stock-detail-${item.id}`;
+    await withBusy(busyKey, async () => {
+      await apiFetch(`/api/admin/products/${item.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      const displayMeta = getProductStockDisplayMeta({
+        inStock: patch.inStock ?? item.inStock,
+        isAvailable: item.isAvailable,
+        stockQuantity: patch.stockQuantity !== undefined ? patch.stockQuantity : item.stockQuantity,
+        stockUnit: patch.stockUnit ?? item.stockUnit,
+        unitMeasure: patch.unitMeasure !== undefined ? patch.unitMeasure : item.unitMeasure,
+        productName: item.name,
+        lang,
+      });
+      setFeedback(
+        lang === 'bn'
+          ? `"${item.nameBn}": ${displayMeta.label}`
+          : `"${item.name}": ${displayMeta.label}`
       );
       await loadAdmin();
       await onRestaurantsMutated();
@@ -2130,6 +2379,46 @@ export function AdminDashboard({
       isOpen: true,
       isSponsored: false,
       isNew: false,
+    });
+  };
+
+  const openCreateShopModal = () => {
+    setModalError(null);
+    setRestaurantModal({
+      name: '',
+      nameBn: '',
+      storeType: 'shop',
+      cuisine: 'Supermarket',
+      area: FOODRON_SERVICE_AREAS[0].name,
+      address: '',
+      phone: '+8801710000000',
+      email: 'shop@foodron.bd',
+      lat: FOODRON_SERVICE_AREAS[0].lat,
+      lng: FOODRON_SERVICE_AREAS[0].lng,
+      description: '',
+      logoUrl: '',
+      coverUrl: IMG_SHOP_BANNER,
+      deliveryTimeMin: '22',
+      deliveryFee: '49',
+      minOrder: '200',
+      priceTier: '৳৳',
+      discountPct: '0',
+      openingHours: '8:00 AM - 11:00 PM',
+      openingTime: '08:00',
+      closingTime: '23:00',
+      orderingEnabled: true,
+      availabilityOverride: 'open_now',
+      deliveryMode: 'platform',
+      sourceWebsiteUrl: '',
+      pricingMode: 'affiliate_markup',
+      commissionType: 'percentage',
+      commissionRate: '12.00',
+      fixedCommission: '0',
+      subscriptionPlan: 'basic',
+      status: 'approved',
+      isOpen: true,
+      isSponsored: false,
+      isNew: true,
     });
   };
 
@@ -2227,13 +2516,21 @@ export function AdminDashboard({
           method: 'PATCH',
           body: JSON.stringify(payload),
         });
-        setFeedback(`Updated restaurant "${payload.name}".`);
+        setFeedback(
+          payload.storeType === 'shop'
+            ? `Updated shop "${payload.name}".`
+            : `Updated restaurant "${payload.name}".`
+        );
       } else {
         await apiFetch('/api/admin/restaurants', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        setFeedback(`Created restaurant "${payload.name}".`);
+        setFeedback(
+          payload.storeType === 'shop'
+            ? `Created shop "${payload.name}".`
+            : `Created restaurant "${payload.name}".`
+        );
       }
       setRestaurantModal(null);
       await loadAdmin();
@@ -3249,7 +3546,18 @@ export function AdminDashboard({
           { id: 'frontend' as const, labelBn: 'ফ্রন্টএন্ড কন্ট্রোল', labelEn: 'Frontend Control', icon: LayoutTemplate },
           { id: 'backend' as const, labelBn: 'ব্যাকএন্ড কন্ট্রোল', labelEn: 'Backend Control', icon: Server },
           { id: 'products' as const, labelBn: 'প্রোডাক্ট আপলোড ও এডিট', labelEn: 'Products & Catalog', icon: Package },
-          { id: 'restaurants' as const, labelBn: 'রেস্টুরেন্ট ও অনুমোদন', labelEn: 'Restaurants', icon: Store },
+          {
+            id: 'restaurants' as const,
+            labelBn: `রেস্টুরেন্ট (${restaurantStores.length})`,
+            labelEn: `Restaurants (${restaurantStores.length})`,
+            icon: Store,
+          },
+          {
+            id: 'shops' as const,
+            labelBn: `শপ ম্যানেজমেন্ট (${shopStores.length})`,
+            labelEn: `Shops (${shopStores.length})`,
+            icon: ShoppingBag,
+          },
           {
             id: 'orders' as const,
             labelBn: `অর্ডার ও ডিসপ্যাচ (${activeDeliveryOrders.length})`,
@@ -3264,8 +3572,8 @@ export function AdminDashboard({
           },
           {
             id: 'messages' as const,
-            labelBn: `রেস্টুরেন্ট মেসেজ (${messageThreads.reduce((s, t) => s + t.unreadForAdmin, 0)})`,
-            labelEn: `Vendor Messages (${messageThreads.reduce((s, t) => s + t.unreadForAdmin, 0)})`,
+            labelBn: `সকল প্রতিষ্ঠান যোগাযোগ (${enrichedMessageThreads.reduce((s, t) => s + t.unreadForAdmin, 0)})`,
+            labelEn: `Store & Shop Contact (${enrichedMessageThreads.reduce((s, t) => s + t.unreadForAdmin, 0)})`,
             icon: MessageSquare,
           },
           { id: 'finance' as const, labelBn: 'কমিশন ও পেআউট', labelEn: 'Ledger & Pricing', icon: Wallet },
@@ -3282,6 +3590,7 @@ export function AdminDashboard({
             <button
               key={tItem.id}
               type="button"
+              data-testid={`admin-tab-${tItem.id}`}
               onClick={() => setTab(tItem.id)}
               className={`px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
                 tab === tItem.id
@@ -3364,6 +3673,26 @@ export function AdminDashboard({
                   <span>{lang === 'bn' ? 'আমার নিজস্ব রেস্টুরেন্ট চালু করুন' : 'Launch My Own Restaurant'}</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setTab('shops')}
+                className="px-3.5 py-2 rounded-xl border border-neutral-300 bg-white hover:border-[#E21B70] text-xs font-semibold text-[#2E3138] inline-flex items-center gap-1.5"
+              >
+                <ShoppingBag className="w-3.5 h-3.5 text-[#E21B70]" />
+                <span>
+                  {lang === 'bn'
+                    ? `শপ ম্যানেজমেন্ট (${shopStores.length})`
+                    : `Shop Management (${shopStores.length})`}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={openCreateShopModal}
+                className="px-3.5 py-2 rounded-xl border border-[#E21B70]/35 bg-[#FFF0F6] hover:bg-[#FFE3EE] text-xs font-bold text-[#E21B70] inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'নতুন শপ খুলুন' : 'Launch New Shop'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setTab('users')}
@@ -5716,7 +6045,23 @@ export function AdminDashboard({
                       Dynamic Schema.org Product/Restaurant JSON-LD, XML Sitemap, and Google Search Console verification.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStorefrontForm({
+                          ...storefrontForm,
+                          seoTitleEn: RECOMMENDED_BANGLADESH_SEO_PRESET.seoTitleEn,
+                          seoTitleBn: RECOMMENDED_BANGLADESH_SEO_PRESET.seoTitleBn,
+                          seoDescriptionEn: RECOMMENDED_BANGLADESH_SEO_PRESET.seoDescriptionEn,
+                          seoDescriptionBn: RECOMMENDED_BANGLADESH_SEO_PRESET.seoDescriptionBn,
+                          seoKeywords: RECOMMENDED_BANGLADESH_SEO_PRESET.seoKeywords,
+                        });
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#FFF0F6] border border-[#E21B70]/30 text-[#E21B70] font-bold inline-flex items-center gap-1 hover:bg-[#FFE4EF]"
+                    >
+                      <span>{lang === 'bn' ? 'অটো সেরা SEO পূরণ' : 'Apply Recommended BD SEO'}</span>
+                    </button>
                     <a
                       href="/sitemap.xml"
                       target="_blank"
@@ -5968,8 +6313,12 @@ export function AdminDashboard({
                               sitemapUrl: string;
                               robotsUrl: string;
                               indexedUrls: number;
+                              approvedRestaurants?: number;
+                              approvedShops?: number;
+                              totalMenuItems?: number;
                               googleVerificationConfigured: boolean;
                               robotsOk: boolean;
+                              audit?: SeoAuditReport;
                             }>('/api/admin/seo-check');
                             setSeoCheckResult(res);
                           } catch (err) {
@@ -5983,7 +6332,7 @@ export function AdminDashboard({
                         disabled={checkingSeo}
                         className="px-2.5 py-1 rounded-lg bg-white border border-neutral-200 text-[11px] font-semibold text-[#2E3138] hover:border-[#E21B70] disabled:opacity-50"
                       >
-                        {checkingSeo ? 'Checking...' : 'Verify Sitemap & Robots'}
+                        {checkingSeo ? 'Checking...' : 'Run Live SEO Audit'}
                       </button>
                       <button
                         type="button"
@@ -6026,22 +6375,90 @@ export function AdminDashboard({
                     {lang === 'bn' ? storefrontForm.seoDescriptionBn : storefrontForm.seoDescriptionEn}
                   </p>
                   {seoCheckResult && (
-                    <div className="pt-2 border-t border-neutral-200 flex flex-wrap items-center gap-3 text-[11px] text-neutral-700">
-                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Sitemap Live ({seoCheckResult.indexedUrls} URLs)
-                      </span>
-                      <span>·</span>
-                      <span>Robots.txt: {seoCheckResult.robotsOk ? 'Valid' : 'Missing'}</span>
-                      <span>·</span>
-                      <span>
-                        Verification Tag:{' '}
-                        {seoCheckResult.googleVerificationConfigured
-                          ? 'Configured'
-                          : 'Paste token above & Save'}
-                      </span>
+                    <div className="pt-2.5 border-t border-neutral-200 space-y-2.5 text-[11px] text-neutral-700">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Sitemap Live ({seoCheckResult.indexedUrls} URLs)
+                          </span>
+                          <span>·</span>
+                          <span>
+                            Stores: {seoCheckResult.approvedRestaurants ?? 0} Restaurants +{' '}
+                            {seoCheckResult.approvedShops ?? 0} Shops
+                          </span>
+                          <span>·</span>
+                          <span>Menu/Items: {seoCheckResult.totalMenuItems ?? 0}</span>
+                        </div>
+                        {seoCheckResult.audit && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                              seoCheckResult.audit.score >= 85
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : seoCheckResult.audit.score >= 65
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            SEO Score: {seoCheckResult.audit.score}/100 ({seoCheckResult.audit.grade})
+                          </span>
+                        )}
+                      </div>
+                      {seoCheckResult.audit && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {seoCheckResult.audit.checks.map((chk) => (
+                            <div
+                              key={chk.key}
+                              className={`px-2.5 py-1.5 rounded-lg border flex items-start justify-between gap-2 ${
+                                chk.status === 'pass'
+                                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                                  : chk.status === 'warn'
+                                  ? 'bg-amber-50/70 border-amber-200 text-amber-900'
+                                  : 'bg-rose-50/70 border-rose-200 text-rose-900'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="font-semibold truncate">{chk.label}</p>
+                                <p className="text-[10px] opacity-85 truncate">{chk.detail}</p>
+                              </div>
+                              <span className="font-bold uppercase text-[10px] shrink-0">
+                                {chk.status === 'pass' ? 'OK' : chk.status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
+                  <div className="pt-2 border-t border-neutral-200/80 text-[11px] text-neutral-600">
+                    <p className="font-bold text-[#2E3138] mb-1">
+                      {lang === 'bn'
+                        ? 'গুগলে দ্রুত র‍্যাংক করার ৪টি ধাপ:'
+                        : 'Google Ranking Action Plan (4 Steps):'}
+                    </p>
+                    <ol className="list-decimal list-inside space-y-0.5">
+                      <li>
+                        {lang === 'bn'
+                          ? 'আপনার লাইভ ডোমেইন Google Search Console-এ Add করে Verification Code উপরে পেস্ট ও Save করুন।'
+                          : 'Add your live domain to Google Search Console and verify ownership using the code above.'}
+                      </li>
+                      <li>
+                        {lang === 'bn'
+                          ? 'Search Console-এর Sitemaps মেনুতে আপনার সাইটের /sitemap.xml লিংক সাবমিট করুন।'
+                          : 'Submit your /sitemap.xml URL in Google Search Console Sitemaps so all restaurants, shops & products index fast.'}
+                      </li>
+                      <li>
+                        {lang === 'bn'
+                          ? 'Google Business Profile তৈরি করে ঢাকার লোকেশন, ফোন নম্বর ও এই ওয়েবসাইট লিংক দিন।'
+                          : 'Create a free Google Business Profile for Foodron BD (Dhaka) with matching phone & website URL.'}
+                      </li>
+                      <li>
+                        {lang === 'bn'
+                          ? 'Facebook, WhatsApp ও ডেলিভারি বক্সে প্রতিটি শপ/রেস্টুরেন্টের (?restaurant=...) লিংক শেয়ার করে ব্যাকলিংক ও ট্রাফিক বাড়ান।'
+                          : 'Share direct store links (?restaurant=...) across Facebook & WhatsApp to build clicks, CTR & local authority.'}
+                      </li>
+                    </ol>
+                  </div>
                 </div>
               </div>
             </div>
@@ -6062,6 +6479,25 @@ export function AdminDashboard({
                 />
               </div>
               <select
+                value={productStoreTypeFilter}
+                onChange={(e) => {
+                  setProductStoreTypeFilter(e.target.value as 'all' | 'restaurant' | 'shop');
+                  setProductRestFilter('all');
+                }}
+                aria-label="Filter products by store type"
+                className="px-3 py-2 text-xs border border-neutral-200 rounded-xl bg-white font-semibold"
+              >
+                <option value="all">
+                  {lang === 'bn' ? 'সব স্টোর (রেস্টুরেন্ট + শপ)' : 'All Store Types'}
+                </option>
+                <option value="restaurant">
+                  {lang === 'bn' ? 'শুধু রেস্টুরেন্ট' : 'Restaurants Only'}
+                </option>
+                <option value="shop">
+                  {lang === 'bn' ? 'শুধু শপ (গ্রোসারি / ফার্মেসি)' : 'Shops Only'}
+                </option>
+              </select>
+              <select
                 value={productOwnershipFilter}
                 onChange={(e) =>
                   setProductOwnershipFilter(e.target.value as 'all' | 'own' | 'partner')
@@ -6073,22 +6509,28 @@ export function AdminDashboard({
                   {lang === 'bn' ? 'সব মালিকানা (নিজস্ব + পার্টনার)' : 'All Stores (Own + Partner)'}
                 </option>
                 <option value="own">
-                  {lang === 'bn' ? 'আমার নিজস্ব স্টোরের পণ্য' : 'My Own Restaurant Products'}
+                  {lang === 'bn' ? 'আমার নিজস্ব স্টোরের পণ্য' : 'My Own Store Products'}
                 </option>
                 <option value="partner">
-                  {lang === 'bn' ? 'পার্টনার রেস্টুরেন্টের পণ্য' : 'Partner Restaurant Products'}
+                  {lang === 'bn' ? 'পার্টনার স্টোরের পণ্য' : 'Partner Store Products'}
                 </option>
               </select>
               <select
                 value={productRestFilter}
                 onChange={(e) => setProductRestFilter(e.target.value)}
-                aria-label="Filter products by restaurant"
+                aria-label="Filter products by restaurant or shop"
                 className="px-3 py-2 text-xs border border-neutral-200 rounded-xl bg-white"
               >
-                <option value="all">{lang === 'bn' ? 'সব রেস্টুরেন্ট' : 'All Restaurants'}</option>
-                {restaurants.map((r) => (
+                <option value="all">{lang === 'bn' ? 'সব রেস্টুরেন্ট ও শপ' : 'All Stores'}</option>
+                {(productStoreTypeFilter === 'shop'
+                  ? shopStores
+                  : productStoreTypeFilter === 'restaurant'
+                  ? restaurantStores
+                  : restaurants
+                ).map((r) => (
                   <option key={r.id} value={String(r.id)}>
                     {myRestaurantIds.has(r.id) ? '★ ' : ''}
+                    {r.storeType === 'shop' ? '[Shop] ' : ''}
                     {lang === 'bn' ? r.nameBn : r.name}
                   </option>
                 ))}
@@ -6115,6 +6557,35 @@ export function AdminDashboard({
                     : `Hidden from Website (${products.filter((p) => p.isVisibleOnStorefront === false || p.isAvailable === false).length})`}
                 </option>
               </select>
+              <select
+                value={productStockFilter}
+                onChange={(e) =>
+                  setProductStockFilter(
+                    e.target.value as 'all' | 'in_stock' | 'low_stock' | 'out_of_stock'
+                  )
+                }
+                aria-label="Filter products by stock status"
+                className="px-3 py-2 text-xs border border-neutral-200 rounded-xl bg-white font-semibold"
+              >
+                <option value="all">{lang === 'bn' ? 'সব স্টক' : 'All Stock'}</option>
+                <option value="in_stock">{lang === 'bn' ? 'স্টকে আছে' : 'In Stock'}</option>
+                <option value="low_stock">{lang === 'bn' ? 'কম স্টক' : 'Low Stock'}</option>
+                <option value="out_of_stock">{lang === 'bn' ? 'স্টক শেষ' : 'Out of Stock'}</option>
+              </select>
+              <select
+                data-testid="admin-catalog-unit-filter"
+                value={productUnitFilter}
+                onChange={(e) => setProductUnitFilter(e.target.value as 'all' | ProductStockUnit)}
+                aria-label="Filter products by unit"
+                className="px-3 py-2 text-xs border border-neutral-200 rounded-xl bg-white font-semibold"
+              >
+                <option value="all">{lang === 'bn' ? 'সব ইউনিট' : 'All Units'}</option>
+                {PRODUCT_STOCK_UNITS.map((u) => (
+                  <option key={u.value} value={u.value}>
+                    {lang === 'bn' ? u.labelBn : u.labelEn}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <button
@@ -6131,6 +6602,15 @@ export function AdminDashboard({
             {filteredProducts.map((item) => {
               const shownOnSite = item.isVisibleOnStorefront !== false && item.isAvailable !== false;
               const isMine = myRestaurantIds.has(item.restaurantId);
+              const stockDisplay = getProductStockDisplayMeta({
+                inStock: item.inStock,
+                isAvailable: item.isAvailable,
+                stockQuantity: item.stockQuantity,
+                stockUnit: item.stockUnit,
+                unitMeasure: item.unitMeasure,
+                productName: item.name,
+                lang,
+              });
               return (
                 <div
                   key={item.id}
@@ -6159,6 +6639,9 @@ export function AdminDashboard({
                         </span>
                         <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-600">
                           {item.category}
+                        </span>
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700 border border-neutral-200 tabular-nums">
+                          {stockDisplay.packLabel}
                         </span>
                         <span
                           className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${
@@ -6202,6 +6685,14 @@ export function AdminDashboard({
                       </p>
                     </div>
                   </div>
+
+                  <ProductStockControlBar
+                    compact
+                    item={item}
+                    lang={lang}
+                    busy={Boolean(busyActions[`prod-stock-detail-${item.id}`])}
+                    onUpdateStock={handleUpdateProductStockDetails}
+                  />
 
                   <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-neutral-100">
                     <button
@@ -6338,11 +6829,14 @@ export function AdminDashboard({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {[
-                { id: 'all' as const, label: `All Stores (${restaurants.length})` },
-                { id: 'own' as const, label: `My Own Store(s) (${myRestaurants.length})` },
+                { id: 'all' as const, label: `All Restaurants (${restaurantStores.length})` },
+                {
+                  id: 'own' as const,
+                  label: `My Own (${restaurantStores.filter((r) => myRestaurantIds.has(r.id)).length})`,
+                },
                 {
                   id: 'partner' as const,
-                  label: `Partner Restaurants (${restaurants.length - myRestaurants.length})`,
+                  label: `Partners (${restaurantStores.filter((r) => !myRestaurantIds.has(r.id)).length})`,
                 },
               ].map((flt) => (
                 <button
@@ -6426,7 +6920,9 @@ export function AdminDashboard({
                       : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-300'
                   }`}
                 >
-                  {lang === 'bn' ? 'সব এলাকা (১০টি)' : `All Areas (${restaurants.length})`}
+                  {lang === 'bn'
+                    ? `সব এলাকা (${restaurantStores.length}টি)`
+                    : `All Areas (${restaurantStores.length})`}
                 </button>
                 {FOODRON_SERVICE_AREAS.map((sa) => (
                   <button
@@ -6451,7 +6947,7 @@ export function AdminDashboard({
                 const isActive = liveArea ? Boolean(liveArea.isActive) : true;
                 const fee = liveArea?.deliveryFee ?? 60;
                 const minOrd = liveArea?.minOrder ?? 250;
-                const restCount = restaurants.filter((r) =>
+                const restCount = restaurantStores.filter((r) =>
                   String(r.area || '').toLowerCase().includes(preset.code)
                 ).length;
                 return (
@@ -6694,6 +7190,15 @@ export function AdminDashboard({
                     )}
                     <button
                       type="button"
+                      data-testid={`admin-contact-rest-${rest.id}`}
+                      onClick={() => handleOpenStoreContact(rest.id)}
+                      className="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold inline-flex items-center gap-1"
+                    >
+                      <MessageSquare className="w-3 h-3" />
+                      <span>{lang === 'bn' ? 'যোগাযোগ' : 'Contact'}</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openEditRestaurantModal(rest)}
                       aria-label={`Edit restaurant ${rest.name}`}
                       className="px-2.5 py-1 rounded border border-neutral-200 hover:border-[#E21B70] font-semibold inline-flex items-center gap-1"
@@ -6845,6 +7350,784 @@ export function AdminDashboard({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : tab === 'shops' ? (
+        <div data-testid="admin-shops-panel" className="space-y-5">
+          {/* Shop Management KPI Summary */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 tabular-nums">
+            <div className="bg-white rounded-2xl border border-neutral-200 p-4">
+              <p className="text-[11px] font-semibold text-neutral-500">
+                {lang === 'bn' ? 'মোট নিবন্ধিত শপ' : 'Total Shops'}
+              </p>
+              <p className="text-2xl font-extrabold text-[#2E3138] mt-1">{shopSummary.totalShops}</p>
+              <p className="text-[11px] text-neutral-500 mt-0.5">
+                {shopSummary.ownShops} {lang === 'bn' ? 'নিজস্ব' : 'Own'} · {shopSummary.partnerShops}{' '}
+                {lang === 'bn' ? 'পার্টনার' : 'Partner'}
+              </p>
+            </div>
+            <div className="bg-white rounded-2xl border border-neutral-200 p-4">
+              <p className="text-[11px] font-semibold text-neutral-500">
+                {lang === 'bn' ? 'লাইভ ওপেন শপ' : 'Live Open Shops'}
+              </p>
+              <p className="text-2xl font-extrabold text-emerald-600 mt-1">
+                {shopSummary.liveOpenShops}
+              </p>
+              <p className="text-[11px] text-neutral-500 mt-0.5">
+                {shopSummary.orderingEnabledShops}{' '}
+                {lang === 'bn' ? 'অর্ডারিং চালু' : 'ordering active'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setShopStatusFilter((prev) => (prev === 'pending' ? 'all' : 'pending'))
+              }
+              className={`text-left rounded-2xl border p-4 transition-colors ${
+                shopStatusFilter === 'pending'
+                  ? 'bg-amber-50 border-amber-400'
+                  : 'bg-white border-neutral-200 hover:border-amber-300'
+              }`}
+            >
+              <p className="text-[11px] font-semibold text-neutral-500 flex items-center justify-between">
+                <span>{lang === 'bn' ? 'অনুমোদনের অপেক্ষায়' : 'Pending Approval'}</span>
+                {shopSummary.pendingShops > 0 && (
+                  <span className="text-[10px] font-bold text-amber-700">
+                    {lang === 'bn' ? 'ফিল্টার' : 'Filter'}
+                  </span>
+                )}
+              </p>
+              <p className="text-2xl font-extrabold text-amber-600 mt-1">
+                {shopSummary.pendingShops}
+              </p>
+              <p className="text-[11px] text-neutral-500 mt-0.5">
+                {shopSummary.approvedShops} {lang === 'bn' ? 'অনুমোদিত' : 'approved'} ·{' '}
+                {shopSummary.suspendedShops} {lang === 'bn' ? 'স্থগিত' : 'suspended'}
+              </p>
+            </button>
+            <div className="bg-white rounded-2xl border border-neutral-200 p-4">
+              <p className="text-[11px] font-semibold text-neutral-500">
+                {lang === 'bn' ? 'শপ ক্যাটালগ পণ্য' : 'Shop Products (SKUs)'}
+              </p>
+              <p className="text-2xl font-extrabold text-[#2E3138] mt-1">
+                {shopSummary.totalShopProducts}
+              </p>
+              <p className="text-[11px] text-neutral-500 mt-0.5">
+                {shopSummary.outOfStockShopProducts} {lang === 'bn' ? 'স্টক শেষ' : 'out of stock'} ·{' '}
+                {shopSummary.hiddenShopProducts} {lang === 'bn' ? 'লুকানো' : 'hidden'}
+              </p>
+            </div>
+            <div className="bg-gradient-to-br from-[#FFF0F6] to-white rounded-2xl border border-[#E21B70]/25 p-4 col-span-2 sm:col-span-1">
+              <p className="text-[11px] font-semibold text-[#E21B70]">
+                {lang === 'bn' ? 'শপ অর্ডার ও বিক্রি' : 'Shop Orders & Sales'}
+              </p>
+              <p className="text-2xl font-extrabold text-[#2E3138] mt-1">
+                {formatBdt(shopSummary.shopRevenueBdt, lang)}
+              </p>
+              <p className="text-[11px] text-neutral-600 mt-0.5">
+                {shopSummary.activeShopOrders} {lang === 'bn' ? 'সক্রিয়' : 'active'} ·{' '}
+                {shopSummary.deliveredShopOrders} {lang === 'bn' ? 'ডেলিভার্ড' : 'delivered'}
+              </p>
+            </div>
+          </div>
+
+          {/* Shop Filters & Action Toolbar */}
+          <div className="bg-white rounded-2xl border border-neutral-200 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {[
+                  {
+                    id: 'all' as const,
+                    label:
+                      lang === 'bn'
+                        ? `সব শপ (${shopStores.length})`
+                        : `All Shops (${shopStores.length})`,
+                  },
+                  {
+                    id: 'own' as const,
+                    label:
+                      lang === 'bn'
+                        ? `নিজস্ব শপ (${shopSummary.ownShops})`
+                        : `My Own Shops (${shopSummary.ownShops})`,
+                  },
+                  {
+                    id: 'partner' as const,
+                    label:
+                      lang === 'bn'
+                        ? `পার্টনার শপ (${shopSummary.partnerShops})`
+                        : `Partner Shops (${shopSummary.partnerShops})`,
+                  },
+                ].map((flt) => (
+                  <button
+                    key={flt.id}
+                    type="button"
+                    onClick={() => setShopOwnershipFilter(flt.id)}
+                    className={`px-3.5 py-1.5 rounded-xl font-semibold border transition-colors ${
+                      shopOwnershipFilter === flt.id
+                        ? 'bg-[#2E3138] text-white border-[#2E3138]'
+                        : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-300'
+                    }`}
+                  >
+                    {flt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="/?tab=shops"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 bg-white hover:border-[#E21B70] text-[#2E3138] text-xs font-semibold"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[#E21B70]" />
+                  <span>{lang === 'bn' ? 'লাইভ শপস পেজ দেখুন' : 'View Live Shops'}</span>
+                </a>
+                {shopStores.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openCreateProductModal(filteredShops[0]?.id ?? shopStores[0]?.id)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E21B70]/35 bg-[#FFF0F6] hover:bg-[#FFE3EE] text-[#E21B70] text-xs font-bold"
+                  >
+                    <Package className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'শপ পণ্য যোগ করুন' : 'Add Shop Product'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="admin-launch-shop-btn"
+                  onClick={openCreateShopModal}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{lang === 'bn' ? 'নতুন শপ চালু করুন' : 'Launch Own / New Shop'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={shopSearch}
+                  onChange={(e) => setShopSearch(e.target.value)}
+                  placeholder={
+                    lang === 'bn'
+                      ? 'শপের নাম, ক্যাটাগরি, এলাকা বা ফোন খুঁজুন...'
+                      : 'Search shop name, category, area, email...'
+                  }
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-neutral-200 rounded-xl"
+                />
+              </div>
+
+              <select
+                value={shopCategoryFilter}
+                onChange={(e) => setShopCategoryFilter(e.target.value)}
+                aria-label="Filter shops by category"
+                className="px-3 py-2 text-xs border border-neutral-200 rounded-xl bg-white font-semibold"
+              >
+                <option value="All">
+                  {lang === 'bn' ? 'সব শপ ক্যাটাগরি' : 'All Shop Categories'}
+                </option>
+                {SHOP_CUISINE_PRESETS.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={shopStatusFilter}
+                onChange={(e) =>
+                  setShopStatusFilter(
+                    e.target.value as 'all' | 'pending' | 'approved' | 'suspended' | 'rejected'
+                  )
+                }
+                aria-label="Filter shops by approval status"
+                className="px-3 py-2 text-xs border border-neutral-200 rounded-xl bg-white font-semibold"
+              >
+                <option value="all">{lang === 'bn' ? 'সব স্ট্যাটাস' : 'All Statuses'}</option>
+                <option value="approved">{lang === 'bn' ? 'অনুমোদিত (Approved)' : 'Approved'}</option>
+                <option value="pending">{lang === 'bn' ? 'অপেক্ষমাণ (Pending)' : 'Pending Approval'}</option>
+                <option value="suspended">{lang === 'bn' ? 'স্থগিত (Suspended)' : 'Suspended'}</option>
+                <option value="rejected">{lang === 'bn' ? 'বাতিল (Rejected)' : 'Rejected'}</option>
+              </select>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShopZoneFilter('all')}
+                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                    shopZoneFilter === 'all'
+                      ? 'bg-[#2E3138] text-white border-[#2E3138]'
+                      : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-300'
+                  }`}
+                >
+                  {lang === 'bn' ? 'সব জোন' : 'All Zones'}
+                </button>
+                {FOODRON_SERVICE_AREAS.map((sa) => (
+                  <button
+                    key={sa.code}
+                    type="button"
+                    onClick={() => setShopZoneFilter(sa.code)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                      shopZoneFilter === sa.code
+                        ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                        : 'bg-[#FFF9FB] text-neutral-700 border-neutral-200 hover:border-[#E21B70]/50'
+                    }`}
+                  >
+                    {lang === 'bn' ? sa.nameBn : sa.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Shop Directory Cards */}
+          <div className="space-y-3">
+            {filteredShops.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-neutral-200 p-8 text-center space-y-3">
+                <ShoppingBag className="w-8 h-8 text-[#E21B70] mx-auto opacity-80" />
+                <div className="space-y-1">
+                  <p className="font-bold text-sm text-[#2E3138]">
+                    {lang === 'bn' ? 'কোনো শপ পাওয়া যায়নি' : 'No shops match the current filters'}
+                  </p>
+                  <p className="text-xs text-neutral-500">
+                    {lang === 'bn'
+                      ? 'ফিল্টার রিসেট করুন অথবা নতুন একটি গ্রোসারি / ফার্মেসি / কাঁচাবাজার শপ যুক্ত করুন।'
+                      : 'Reset your filters or launch a new Supermarket, Kacha Bazar, or Pharmacy shop.'}
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2">
+                  {(shopSearch ||
+                    shopCategoryFilter !== 'All' ||
+                    shopStatusFilter !== 'all' ||
+                    shopZoneFilter !== 'all' ||
+                    shopOwnershipFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShopSearch('');
+                        setShopCategoryFilter('All');
+                        setShopStatusFilter('all');
+                        setShopZoneFilter('all');
+                        setShopOwnershipFilter('all');
+                      }}
+                      className="px-3.5 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-50"
+                    >
+                      {lang === 'bn' ? 'ফিল্টার রিসেট' : 'Reset Filters'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={openCreateShopModal}
+                    className="px-4 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-semibold"
+                  >
+                    {lang === 'bn' ? '+ নতুন শপ চালু করুন' : '+ Launch New Shop'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              filteredShops.map((shop) => {
+                const isMine = myRestaurantIds.has(shop.id);
+                const liveStatus = computeRestaurantLiveStatus(shop);
+                const isOrderingEnabled = Boolean(shop.orderingEnabled);
+                const skuCount = productCountByStoreId.get(shop.id) || 0;
+                return (
+                  <div
+                    key={shop.id}
+                    data-testid={`admin-shop-card-${shop.id}`}
+                    className="bg-white rounded-2xl border border-neutral-200 p-4 flex flex-wrap items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="relative shrink-0">
+                        <img
+                          src={shop.coverUrl || IMG_SHOP_BANNER}
+                          alt={shop.name}
+                          className="w-14 h-14 rounded-xl object-cover bg-neutral-100"
+                        />
+                        {shop.logoUrl && (
+                          <img
+                            src={shop.logoUrl}
+                            alt={`${shop.name} logo`}
+                            className="w-6 h-6 rounded-lg object-cover border-2 border-white shadow-xs bg-white absolute -bottom-1 -right-1"
+                          />
+                        )}
+                      </div>
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="font-bold text-sm text-[#2E3138]">
+                            {shop.name} ({shop.nameBn})
+                          </h3>
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            {shop.cuisine || 'Shop'}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-neutral-100 text-neutral-700 border border-neutral-200 tabular-nums">
+                            {skuCount} {lang === 'bn' ? 'টি পণ্য' : skuCount === 1 ? 'item' : 'items'}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
+                              isMine
+                                ? 'bg-[#FFF0F6] text-[#E21B70] border border-[#E21B70]/25'
+                                : isOrderingEnabled
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            {isMine
+                              ? 'My Own Shop'
+                              : isOrderingEnabled
+                              ? 'Ordering Enabled'
+                              : 'Directory Only'}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                              liveStatus.code === 'open_now'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : liveStatus.code === 'ordering_paused' ||
+                                  liveStatus.code === 'temporarily_unavailable'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : 'bg-neutral-100 text-neutral-700 border border-neutral-200'
+                            }`}
+                          >
+                            {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
+                          </span>
+                          <span
+                            className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded ${
+                              shop.status === 'approved'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : shop.status === 'pending'
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-red-50 text-red-700'
+                            }`}
+                          >
+                            {shop.status}
+                          </span>
+                          {shop.discountPct > 0 && isOrderingEnabled && (
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-400 text-[#1F2937]">
+                              {shop.discountPct}% OFF
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-neutral-500">
+                          {shop.area} · {shop.openingHours} · Fee ৳{shop.deliveryFee} · Min ৳
+                          {shop.minOrder}
+                          {shop.phone ? ` · ${shop.phone}` : ''}
+                          {shop.email ? ` · ${shop.email}` : ''}
+                        </p>
+                        <p className="text-[11px] text-neutral-400 truncate max-w-xl">
+                          {shop.address}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        data-testid={`admin-shop-toggle-ordering-${shop.id}`}
+                        disabled={Boolean(busyActions[`rest-${shop.id}-ordering`])}
+                        onClick={() =>
+                          handleUpdateRestaurant(shop.id, { orderingEnabled: !isOrderingEnabled })
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-bold disabled:opacity-60 ${
+                          isOrderingEnabled
+                            ? 'border-emerald-500 bg-emerald-600 text-white'
+                            : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                        }`}
+                      >
+                        {busyActions[`rest-${shop.id}-ordering`] && (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        )}
+                        <span>{isOrderingEnabled ? 'Ordering Enabled ✓' : 'Enable Ordering'}</span>
+                      </button>
+
+                      <select
+                        data-testid={`admin-shop-avail-select-${shop.id}`}
+                        value={(shop.availabilityOverride as AvailabilityOverride) || 'auto'}
+                        disabled={Boolean(busyActions[`rest-${shop.id}-avail`])}
+                        aria-label={`Availability override for ${shop.name}`}
+                        onChange={(e) =>
+                          handleUpdateRestaurant(shop.id, {
+                            availabilityOverride: e.target.value as AvailabilityOverride,
+                          })
+                        }
+                        className="px-2 py-1 border border-neutral-200 rounded bg-white font-semibold text-[#2E3138]"
+                      >
+                        <option value="auto">Auto (Dhaka Hours)</option>
+                        <option value="open_now">Force Open Now</option>
+                        <option value="closed">Force Closed</option>
+                        <option value="temporarily_unavailable">Temporarily Unavailable</option>
+                        <option value="ordering_paused">Ordering Paused</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() => openCreateProductModal(shop.id)}
+                        className="px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-semibold inline-flex items-center gap-1"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>{lang === 'bn' ? 'পণ্য যোগ' : 'Add Product'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShopProductFilterId((prev) =>
+                            prev === String(shop.id) ? 'all' : String(shop.id)
+                          )
+                        }
+                        className={`px-2.5 py-1 rounded border font-semibold inline-flex items-center gap-1 ${
+                          shopProductFilterId === String(shop.id)
+                            ? 'border-[#2E3138] bg-[#2E3138] text-white'
+                            : 'border-neutral-200 bg-white text-neutral-700 hover:border-[#E21B70]'
+                        }`}
+                      >
+                        <Package className="w-3 h-3" />
+                        <span>
+                          {lang === 'bn' ? `পণ্য দেখুন (${skuCount})` : `Items (${skuCount})`}
+                        </span>
+                      </button>
+
+                      {onOpenVendorStore && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenVendorStore(shop.id)}
+                          className="px-2.5 py-1 rounded border border-[#E21B70]/40 bg-[#FFF0F6] text-[#E21B70] hover:bg-[#FFE4EF] font-semibold inline-flex items-center gap-1"
+                        >
+                          <Store className="w-3 h-3" />
+                          <span>{lang === 'bn' ? 'শপ প্যানেল' : 'Shop Hub'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        data-testid={`admin-contact-shop-${shop.id}`}
+                        onClick={() => handleOpenStoreContact(shop.id)}
+                        className="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold inline-flex items-center gap-1"
+                      >
+                        <MessageSquare className="w-3 h-3" />
+                        <span>{lang === 'bn' ? 'যোগাযোগ' : 'Contact'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openEditRestaurantModal(shop)}
+                        aria-label={`Edit shop ${shop.name}`}
+                        className="px-2.5 py-1 rounded border border-neutral-200 hover:border-[#E21B70] font-semibold inline-flex items-center gap-1"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+
+                      <label className="inline-flex items-center gap-1 text-neutral-600">
+                        <span>Comm %</span>
+                        <input
+                          type="text"
+                          defaultValue={shop.commissionRate}
+                          onBlur={(e) => {
+                            if (e.target.value !== shop.commissionRate) {
+                              handleUpdateRestaurant(shop.id, { commissionRate: e.target.value });
+                            }
+                          }}
+                          className="w-14 px-2 py-1 border border-neutral-200 rounded text-center tabular-nums"
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        disabled={Boolean(busyActions[`rest-${shop.id}-open`])}
+                        onClick={() => handleUpdateRestaurant(shop.id, { isOpen: !shop.isOpen })}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-semibold disabled:opacity-60 ${
+                          shop.isOpen
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : 'border-neutral-200 bg-neutral-100 text-neutral-600'
+                        }`}
+                      >
+                        {busyActions[`rest-${shop.id}-open`] && (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        )}
+                        <span>{shop.isOpen ? 'Active' : 'Closed'}</span>
+                      </button>
+
+                      {shop.status !== 'approved' ? (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyActions[`rest-${shop.id}-status`])}
+                          onClick={() => handleUpdateRestaurant(shop.id, { status: 'approved' })}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded bg-emerald-600 text-white font-semibold disabled:opacity-60"
+                        >
+                          {busyActions[`rest-${shop.id}-status`] && (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          )}
+                          <span>{lang === 'bn' ? 'অনুমোদন দিন' : 'Approve'}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyActions[`rest-${shop.id}-status`])}
+                          onClick={() => handleUpdateRestaurant(shop.id, { status: 'suspended' })}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded border border-red-200 text-red-600 font-semibold disabled:opacity-60"
+                        >
+                          {busyActions[`rest-${shop.id}-status`] && (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          )}
+                          <span>{lang === 'bn' ? 'স্থগিত করুন' : 'Suspend'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteConfirm({ kind: 'restaurant', id: shop.id, label: shop.name })
+                        }
+                        aria-label={`Delete shop ${shop.name}`}
+                        className="p-1.5 rounded-lg border border-red-200 text-red-500 hover:text-red-700 hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Shop Products & Inventory Quick Manager */}
+          <div
+            data-testid="admin-shop-inventory-panel"
+            className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-sm text-[#2E3138] flex items-center gap-2">
+                  <Package className="w-4 h-4 text-[#E21B70]" />
+                  <span>
+                    {lang === 'bn'
+                      ? `শপ প্রোডাক্ট ও ইনভেন্টরি ম্যানেজার (${filteredShopProducts.length})`
+                      : `Shop Products & Inventory Manager (${filteredShopProducts.length})`}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  {lang === 'bn'
+                    ? 'শপগুলোর প্রতিটি পণ্যের স্টক, সাইটে প্রদর্শন এবং মূল্য দ্রুত নিয়ন্ত্রণ করুন।'
+                    : 'Manage grocery, pharmacy, fruits & daily essential SKUs across all shops.'}
+                </p>
+              </div>
+              {shopStores.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openCreateProductModal(
+                      shopProductFilterId !== 'all'
+                        ? Number(shopProductFilterId)
+                        : filteredShops[0]?.id ?? shopStores[0]?.id
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'নতুন শপ পণ্য' : 'New Shop Product'}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={shopProductSearch}
+                  onChange={(e) => setShopProductSearch(e.target.value)}
+                  placeholder={
+                    lang === 'bn' ? 'শপ পণ্য বা ক্যাটাগরি খুঁজুন...' : 'Search shop product or category...'
+                  }
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-neutral-200 rounded-xl"
+                />
+              </div>
+
+              <select
+                value={shopProductFilterId}
+                onChange={(e) => setShopProductFilterId(e.target.value)}
+                aria-label="Filter shop products by shop"
+                className="px-3 py-2 text-xs border border-neutral-200 rounded-xl bg-white font-semibold"
+              >
+                <option value="all">
+                  {lang === 'bn' ? `সব শপ (${shopStores.length})` : `All Shops (${shopStores.length})`}
+                </option>
+                {shopStores.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {lang === 'bn' ? s.nameBn : s.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={shopProductStockFilter}
+                onChange={(e) =>
+                  setShopProductStockFilter(
+                    e.target.value as 'all' | 'in_stock' | 'low_stock' | 'out_of_stock' | 'hidden'
+                  )
+                }
+                aria-label="Filter shop products by stock status"
+                className="px-3 py-2 text-xs border border-neutral-200 rounded-xl bg-white font-semibold"
+              >
+                <option value="all">{lang === 'bn' ? 'সব স্টক অবস্থা' : 'All Inventory'}</option>
+                <option value="in_stock">{lang === 'bn' ? 'স্টকে আছে' : 'In Stock & Visible'}</option>
+                <option value="low_stock">{lang === 'bn' ? 'কম স্টক' : 'Low Stock'}</option>
+                <option value="out_of_stock">{lang === 'bn' ? 'স্টক শেষ' : 'Out of Stock'}</option>
+                <option value="hidden">{lang === 'bn' ? 'সাইট থেকে লুকানো' : 'Hidden from Site'}</option>
+              </select>
+
+              <select
+                data-testid="admin-shop-unit-filter"
+                value={shopProductUnitFilter}
+                onChange={(e) =>
+                  setShopProductUnitFilter(e.target.value as 'all' | ProductStockUnit)
+                }
+                aria-label="Filter shop products by unit"
+                className="px-3 py-2 text-xs border border-neutral-200 rounded-xl bg-white font-semibold"
+              >
+                <option value="all">{lang === 'bn' ? 'সব ইউনিট' : 'All Units'}</option>
+                {PRODUCT_STOCK_UNITS.map((u) => (
+                  <option key={u.value} value={u.value}>
+                    {lang === 'bn' ? u.labelBn : u.labelEn}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {filteredShopProducts.length === 0 ? (
+              <p className="text-xs text-neutral-500 py-4 text-center">
+                {lang === 'bn'
+                  ? 'এই ফিল্টারে কোনো শপ পণ্য পাওয়া যায়নি।'
+                  : 'No shop products match the selected filter.'}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[580px] overflow-y-auto pr-1">
+                {filteredShopProducts.map((item) => {
+                  const shownOnSite =
+                    item.isVisibleOnStorefront !== false && item.isAvailable !== false;
+                  const stockDisplay = getProductStockDisplayMeta({
+                    inStock: item.inStock,
+                    isAvailable: item.isAvailable,
+                    stockQuantity: item.stockQuantity,
+                    stockUnit: item.stockUnit,
+                    unitMeasure: item.unitMeasure,
+                    productName: item.name,
+                    lang,
+                  });
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 ${
+                        shownOnSite ? 'border-neutral-200 bg-white' : 'border-red-200 bg-red-50/30'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <img
+                          src={item.imageUrl || IMG_SHOP_BANNER}
+                          alt={item.name}
+                          className={`w-14 h-14 rounded-xl object-cover shrink-0 bg-neutral-100 ${
+                            shownOnSite ? '' : 'opacity-60 grayscale'
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              {item.category}
+                            </span>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700 border border-neutral-200 tabular-nums">
+                              {stockDisplay.packLabel}
+                            </span>
+                            {!shownOnSite && (
+                              <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-red-100 text-red-700">
+                                {lang === 'bn' ? 'লুকানো' : 'Hidden'}
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="font-bold text-xs text-[#2E3138] truncate mt-1">
+                            {lang === 'bn' ? item.nameBn : item.name}
+                          </h4>
+                          <p className="text-[11px] text-neutral-500 truncate">
+                            {restaurantNameMap.get(item.restaurantId) || `Shop #${item.restaurantId}`}
+                          </p>
+                          <p className="text-xs font-bold text-[#E21B70] tabular-nums mt-0.5">
+                            {formatBdt(item.discountPrice ?? item.price, lang)}
+                            {item.discountPrice && (
+                              <span className="ml-1.5 text-neutral-400 line-through font-normal">
+                                {formatBdt(item.price, lang)}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+
+                      <ProductStockControlBar
+                        compact
+                        item={item}
+                        lang={lang}
+                        busy={Boolean(busyActions[`prod-stock-detail-${item.id}`])}
+                        onUpdateStock={handleUpdateProductStockDetails}
+                      />
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-neutral-100">
+                        <button
+                          type="button"
+                          disabled={Boolean(busyActions[`prod-vis-${item.id}`])}
+                          onClick={() => handleQuickProductToggle(item, 'isVisibleOnStorefront')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 disabled:opacity-60 ${
+                            shownOnSite
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-red-200 bg-red-50 text-red-700'
+                          }`}
+                        >
+                          {shownOnSite ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                          <span>{shownOnSite ? 'Shown' : 'Hidden'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            Boolean(busyActions[`prod-stock-in-${item.id}`]) ||
+                            Boolean(busyActions[`prod-stock-out-${item.id}`])
+                          }
+                          onClick={() => handleSetProductStock(item, !item.inStock)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 disabled:opacity-60 ${
+                            item.inStock
+                              ? 'border-emerald-600 bg-emerald-600 text-white'
+                              : 'border-red-200 bg-red-50 text-red-700'
+                          }`}
+                        >
+                          {item.inStock ? (
+                            <CheckCircle2 className="w-3 h-3" />
+                          ) : (
+                            <X className="w-3 h-3" />
+                          )}
+                          <span>{item.inStock ? 'In Stock' : 'Out of Stock'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditProductModal(item)}
+                          className="px-2.5 py-1 rounded-lg border border-neutral-200 hover:border-[#E21B70] text-[11px] font-semibold text-neutral-700 inline-flex items-center gap-1"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(busyActions[`prod-del-${item.id}`])}
+                          onClick={() => handleDeleteProduct(item)}
+                          aria-label={`Delete product ${item.name}`}
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 ml-auto"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -8727,14 +10010,19 @@ export function AdminDashboard({
           onError={setErrorMsg}
         />
       ) : tab === 'messages' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 bg-white rounded-2xl border border-neutral-200 p-5 min-h-[520px]">
-          {/* Restaurant Thread List */}
-          <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-neutral-200 pb-4 lg:pb-0 lg:pr-4 space-y-2.5">
+        <div
+          data-testid="admin-messages-panel"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-5 bg-white rounded-2xl border border-neutral-200 p-5 min-h-[560px]"
+        >
+          {/* All Establishments (Restaurants & Shops) Thread List */}
+          <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-neutral-200 pb-4 lg:pb-0 lg:pr-4 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-[#2E3138] flex items-center gap-2">
                 <MessageSquare className="w-4 h-4 text-[#E21B70]" />
                 <span>
-                  {lang === 'bn' ? 'রেস্টুরেন্ট ইনবক্স' : 'Restaurant Owner Threads'}
+                  {lang === 'bn'
+                    ? `সকল প্রতিষ্ঠান (${filteredMessageThreads.length})`
+                    : `All Establishments (${filteredMessageThreads.length})`}
                 </span>
               </h2>
               <button
@@ -8746,65 +10034,204 @@ export function AdminDashboard({
                 <RefreshCw className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="space-y-1.5 max-h-[440px] overflow-y-auto">
-              {messageThreads.map((t) => {
-                const isSelected = selectedMessageRestId === t.restaurantId;
-                return (
-                  <button
-                    key={t.restaurantId}
-                    type="button"
-                    onClick={() => void handleSelectMessageThread(t.restaurantId)}
-                    className={`w-full text-left p-3 rounded-xl border transition-colors ${
-                      isSelected
-                        ? 'bg-[#FFF0F6] border-[#E21B70]'
-                        : 'bg-[#FAFAFB] border-neutral-200 hover:border-neutral-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#2E3138] truncate">
-                        {t.restaurantName}
-                      </span>
-                      {t.unreadForAdmin > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#E21B70] text-white text-[10px] font-bold tabular-nums">
-                          {t.unreadForAdmin}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-neutral-500 truncate mt-1">
-                      {t.lastMessage || (lang === 'bn' ? 'এখনো কোনো মেসেজ নেই' : 'No messages yet')}
-                    </p>
-                  </button>
-                );
-              })}
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={messageSearch}
+                onChange={(e) => setMessageSearch(e.target.value)}
+                placeholder={
+                  lang === 'bn'
+                    ? 'রেস্টুরেন্ট বা শপের নাম, এলাকা, ফোন খুঁজুন...'
+                    : 'Search store, shop, area, phone...'
+                }
+                className="w-full pl-8 pr-3 py-1.5 text-xs border border-neutral-200 rounded-xl focus:outline-none focus:border-[#E21B70]"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
+              {[
+                {
+                  id: 'all' as const,
+                  label:
+                    lang === 'bn'
+                      ? `সব (${enrichedMessageThreads.length})`
+                      : `All (${enrichedMessageThreads.length})`,
+                },
+                {
+                  id: 'restaurant' as const,
+                  label:
+                    lang === 'bn'
+                      ? `রেস্টুরেন্ট (${restaurantStores.length})`
+                      : `Restaurants (${restaurantStores.length})`,
+                },
+                {
+                  id: 'shop' as const,
+                  label:
+                    lang === 'bn'
+                      ? `শপ (${shopStores.length})`
+                      : `Shops (${shopStores.length})`,
+                },
+                {
+                  id: 'unread' as const,
+                  label:
+                    lang === 'bn'
+                      ? `অপঠিত (${enrichedMessageThreads.filter((t) => t.unreadForAdmin > 0).length})`
+                      : `Unread (${enrichedMessageThreads.filter((t) => t.unreadForAdmin > 0).length})`,
+                },
+              ].map((flt) => (
+                <button
+                  key={flt.id}
+                  type="button"
+                  onClick={() => setMessageStoreTypeFilter(flt.id)}
+                  className={`px-2.5 py-1 rounded-lg border font-semibold transition-colors ${
+                    messageStoreTypeFilter === flt.id
+                      ? 'bg-[#2E3138] text-white border-[#2E3138]'
+                      : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-300'
+                  }`}
+                >
+                  {flt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
+              {filteredMessageThreads.length === 0 ? (
+                <p className="text-xs text-neutral-500 text-center py-8">
+                  {lang === 'bn'
+                    ? 'কোনো প্রতিষ্ঠান পাওয়া যায়নি।'
+                    : 'No matching establishments found.'}
+                </p>
+              ) : (
+                filteredMessageThreads.map((t) => {
+                  const isSelected = selectedMessageRestId === t.restaurantId;
+                  return (
+                    <button
+                      key={t.restaurantId}
+                      type="button"
+                      data-testid={`admin-message-thread-${t.restaurantId}`}
+                      onClick={() => void handleSelectMessageThread(t.restaurantId)}
+                      className={`w-full text-left p-3 rounded-xl border transition-colors ${
+                        isSelected
+                          ? 'bg-[#FFF0F6] border-[#E21B70]'
+                          : 'bg-[#FAFAFB] border-neutral-200 hover:border-neutral-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                              t.storeType === 'shop'
+                                ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            {t.storeType === 'shop' ? 'Shop' : 'Rest'}
+                          </span>
+                          <span className="text-xs font-bold text-[#2E3138] truncate">
+                            {lang === 'bn' ? t.restaurantNameBn : t.restaurantName}
+                          </span>
+                        </div>
+                        {t.unreadForAdmin > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#E21B70] text-white text-[10px] font-bold tabular-nums shrink-0">
+                            {t.unreadForAdmin}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-neutral-500 truncate mt-1">
+                        {t.lastMessage ||
+                          (t.area
+                            ? `${t.area} · ${
+                                lang === 'bn' ? 'যোগাযোগ শুরু করুন' : 'Tap to contact'
+                              }`
+                            : lang === 'bn'
+                            ? 'এখনো কোনো মেসেজ নেই'
+                            : 'No messages yet')}
+                      </p>
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
 
           {/* Active Conversation */}
           <div className="lg:col-span-8 flex flex-col justify-between gap-3">
-            {selectedMessageRestId ? (
+            {selectedMessageRestId && activeMessageThread ? (
               <>
-                <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-200">
                   <div>
-                    <h3 className="text-sm font-bold text-[#2E3138]">
-                      {(Array.isArray(messageThreads) ? messageThreads : []).find(
-                        (t) => t.restaurantId === selectedMessageRestId
-                      )?.restaurantName || `Restaurant #${selectedMessageRestId}`}
-                    </h3>
-                    <p className="text-[11px] text-neutral-500">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-sm font-bold text-[#2E3138]">
+                        {lang === 'bn'
+                          ? activeMessageThread.restaurantNameBn
+                          : activeMessageThread.restaurantName}
+                      </h3>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          activeMessageThread.storeType === 'shop'
+                            ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}
+                      >
+                        {activeMessageThread.storeType === 'shop' ? 'Shop' : 'Restaurant'}
+                      </span>
+                      {activeMessageThread.area && (
+                        <span className="text-[11px] text-neutral-500">
+                          · {activeMessageThread.area}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-neutral-500 mt-0.5">
                       {lang === 'bn'
-                        ? 'রেস্টুরেন্ট ওনারের সাথে সরাসরি অ্যাডমিন যোগাযোগ'
-                        : 'Direct 2-way conversation with restaurant owner'}
+                        ? 'সরাসরি ২-মুখী ইন-অ্যাপ চ্যাট ও ফোন/ইমেইল/হোয়াটসঅ্যাপ যোগাযোগ'
+                        : 'Direct 2-way in-app chat & Phone / Email / WhatsApp contact'}
                     </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    {activeMessageThread.phone && (
+                      <>
+                        <a
+                          href={`tel:${activeMessageThread.phone.replace(/[^\d+]/g, '')}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white hover:border-[#E21B70] text-neutral-700 font-semibold"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-[#E21B70]" />
+                          <span>{activeMessageThread.phone}</span>
+                        </a>
+                        <a
+                          href={buildWhatsAppSupportUrl(
+                            activeMessageThread.phone,
+                            `Hello ${activeMessageThread.restaurantName}, message from Foodron BD Admin:`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold"
+                        >
+                          <span>WhatsApp</span>
+                        </a>
+                      </>
+                    )}
+                    {activeMessageThread.email && (
+                      <a
+                        href={`mailto:${activeMessageThread.email}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'ইমেইল' : 'Email'}</span>
+                      </a>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto space-y-2.5 max-h-[360px] p-2 bg-[#FAFAFB] rounded-xl border border-neutral-200">
+                <div className="flex-1 overflow-y-auto space-y-2.5 max-h-[340px] p-3 bg-[#FAFAFB] rounded-xl border border-neutral-200">
                   {vendorMessages.filter((m) => m.restaurantId === selectedMessageRestId)
                     .length === 0 ? (
                     <p className="text-xs text-neutral-500 text-center py-10">
                       {lang === 'bn'
-                        ? 'এই রেস্টুরেন্টকে প্রথম মেসেজ পাঠান।'
-                        : 'Start a conversation with this restaurant owner.'}
+                        ? `"${activeMessageThread.restaurantNameBn}"-কে সরাসরি মেসেজ পাঠান। প্রতিষ্ঠানটিও তাদের ড্যাশবোর্ড থেকে উত্তর দিতে পারবে।`
+                        : `Start a direct conversation with ${activeMessageThread.restaurantName}. They can reply right from their Store/Shop Hub.`}
                     </p>
                   ) : (
                     vendorMessages
@@ -8836,6 +10263,30 @@ export function AdminDashboard({
                   )}
                 </div>
 
+                {/* Quick Admin Contact Templates */}
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  {[
+                    lang === 'bn'
+                      ? 'আপনার প্রতিষ্ঠানের মেনু ও স্টক আপডেট যাচাই করুন।'
+                      : 'Please review and confirm your live menu & product stock.',
+                    lang === 'bn'
+                      ? 'আপনার স্টোরটি অনুমোদিত হয়েছে — এখন লাইভ অর্ডার নিতে পারবেন।'
+                      : 'Your store is approved and live for customer orders!',
+                    lang === 'bn'
+                      ? 'পেআউট ও কমিশন হিসাব সংক্রান্ত যেকোনো তথ্যের জন্য রিপ্লাই দিন।'
+                      : 'Let us know if you need any payout or settlement support.',
+                  ].map((tpl) => (
+                    <button
+                      key={tpl}
+                      type="button"
+                      onClick={() => setAdminReplyText(tpl)}
+                      className="px-2.5 py-1 rounded-lg border border-neutral-200 bg-neutral-50 hover:border-[#E21B70] text-neutral-700 transition-colors"
+                    >
+                      + {tpl}
+                    </button>
+                  ))}
+                </div>
+
                 <form onSubmit={handleSendAdminReply} className="flex items-center gap-2 pt-1">
                   <input
                     type="text"
@@ -8843,8 +10294,8 @@ export function AdminDashboard({
                     onChange={(e) => setAdminReplyText(e.target.value)}
                     placeholder={
                       lang === 'bn'
-                        ? 'রেস্টুরেন্ট মালিককে উত্তর লিখুন...'
-                        : 'Write a reply to the restaurant owner...'
+                        ? `"${activeMessageThread.restaurantNameBn}"-কে মেসেজ লিখুন...`
+                        : `Message ${activeMessageThread.restaurantName}...`
                     }
                     className="flex-1 px-3.5 py-2.5 rounded-xl border border-neutral-200 text-xs focus:outline-none focus:border-[#E21B70]"
                   />
@@ -8860,7 +10311,9 @@ export function AdminDashboard({
               </>
             ) : (
               <p className="text-xs text-neutral-500 text-center py-12">
-                {lang === 'bn' ? 'একটি রেস্টুরেন্ট নির্বাচন করুন।' : 'Select a restaurant thread.'}
+                {lang === 'bn'
+                  ? 'বাম দিক থেকে যেকোনো রেস্টুরেন্ট বা শপ নির্বাচন করুন।'
+                  : 'Select any restaurant or shop from the list to contact.'}
               </p>
             )}
           </div>
@@ -8896,16 +10349,39 @@ export function AdminDashboard({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block font-semibold text-neutral-700 mb-1">Restaurant</label>
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  {normalizeStoreType(
+                    restaurants.find((r) => r.id === productModal.restaurantId)?.storeType
+                  ) === 'shop'
+                    ? 'Shop'
+                    : 'Restaurant'}
+                </label>
                 <select
                   value={productModal.restaurantId}
-                  onChange={(e) =>
-                    setProductModal({ ...productModal, restaurantId: Number(e.target.value) })
-                  }
+                  onChange={(e) => {
+                    const nextId = Number(e.target.value);
+                    const nextStore = restaurants.find((r) => r.id === nextId);
+                    const isNextShop = normalizeStoreType(nextStore?.storeType) === 'shop';
+                    setProductModal({
+                      ...productModal,
+                      restaurantId: nextId,
+                      category:
+                        !productModal.id &&
+                        isNextShop &&
+                        productModal.category === 'Main Course'
+                          ? SHOP_PRODUCT_CATEGORIES[0]
+                          : !productModal.id &&
+                            !isNextShop &&
+                            productModal.category === SHOP_PRODUCT_CATEGORIES[0]
+                          ? 'Main Course'
+                          : productModal.category,
+                    });
+                  }}
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
                 >
                   {restaurants.map((r) => (
                     <option key={r.id} value={r.id}>
+                      {r.storeType === 'shop' ? '[Shop] ' : ''}
                       {r.name}
                     </option>
                   ))}
@@ -9021,6 +10497,94 @@ export function AdminDashboard({
                   }
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
                 />
+              </div>
+            </div>
+
+            {/* Unit (kg / liter / pic), Pack Size & Numeric Stock Quantity */}
+            <div className="rounded-xl border border-neutral-200 p-3.5 space-y-2.5 text-xs bg-neutral-50">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-[#2E3138]">
+                  {lang === 'bn'
+                    ? 'ইউনিট ও স্টক পরিমাণ (কেজি / লিটার / পিস)'
+                    : 'Unit & Stock Quantity (kg / liter / pic)'}
+                </span>
+                <div className="flex flex-wrap items-center gap-1">
+                  {PRODUCT_STOCK_UNITS.map((u) => (
+                    <button
+                      key={u.value}
+                      type="button"
+                      onClick={() => setProductModal({ ...productModal, stockUnit: u.value })}
+                      className={`px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${
+                        productModal.stockUnit === u.value
+                          ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                          : 'bg-white text-neutral-700 border-neutral-200 hover:border-[#E21B70]'
+                      }`}
+                    >
+                      {lang === 'bn' ? u.shortBn : u.shortEn}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                    {lang === 'bn' ? 'ইউনিট' : 'Unit'}
+                  </label>
+                  <select
+                    value={productModal.stockUnit}
+                    onChange={(e) =>
+                      setProductModal({
+                        ...productModal,
+                        stockUnit: e.target.value as ProductStockUnit,
+                      })
+                    }
+                    className="w-full px-2.5 py-2 text-xs font-semibold border border-neutral-200 rounded-lg bg-white"
+                  >
+                    {PRODUCT_STOCK_UNITS.map((u) => (
+                      <option key={u.value} value={u.value}>
+                        {lang === 'bn' ? u.labelBn : u.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                    {lang === 'bn' ? 'প্যাক সাইজ (1, 500)' : 'Pack Size (1, 500)'}
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={productModal.unitMeasure}
+                    onChange={(e) =>
+                      setProductModal({ ...productModal, unitMeasure: e.target.value })
+                    }
+                    placeholder="1"
+                    className="w-full px-2.5 py-2 text-xs border border-neutral-200 rounded-lg bg-white tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                    {lang === 'bn' ? 'মোট স্টক (খালি = ∞)' : 'Stock Qty (blank = ∞)'}
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={productModal.stockQuantity}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const num = val.trim() === '' ? null : Number(val);
+                      setProductModal({
+                        ...productModal,
+                        stockQuantity: val,
+                        inStock: num === null ? productModal.inStock : num > 0,
+                      });
+                    }}
+                    placeholder="25"
+                    className="w-full px-2.5 py-2 text-xs border border-neutral-200 rounded-lg bg-white tabular-nums"
+                  />
+                </div>
               </div>
             </div>
 
@@ -9307,7 +10871,13 @@ export function AdminDashboard({
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base text-[#2E3138]">
-                {restaurantModal.id ? 'Edit Restaurant' : 'Create Approved Restaurant'}
+                {restaurantModal.id
+                  ? restaurantModal.storeType === 'shop'
+                    ? 'Edit Shop'
+                    : 'Edit Restaurant'
+                  : restaurantModal.storeType === 'shop'
+                  ? 'Launch Approved Shop'
+                  : 'Create Approved Restaurant'}
               </h3>
               <button
                 type="button"
@@ -9918,7 +11488,11 @@ export function AdminDashboard({
                 disabled={savingRestaurant || uploadingPhoto}
                 className="px-5 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-semibold disabled:opacity-50"
               >
-                {savingRestaurant ? 'Saving...' : 'Save Restaurant'}
+                {savingRestaurant
+                  ? 'Saving...'
+                  : restaurantModal.storeType === 'shop'
+                  ? 'Save Shop'
+                  : 'Save Restaurant'}
               </button>
             </div>
           </form>

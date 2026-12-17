@@ -73,6 +73,8 @@ import {
   formatShopCardVoucherBadge,
   formatShopsCountHeading,
   matchesShopCategoryFilter,
+  resolveAccountChoiceConfig,
+  type PartnerAccountChoice,
 } from './lib/foodron-shops-logic';
 import {
   emitLocalRealtimeSignal,
@@ -318,7 +320,16 @@ function MarketplaceApp() {
   const [featuredActiveOrder, setFeaturedActiveOrder] = useState<TrackedOrderShortcut | null>(null);
 
   // Filters
-  const [fulfillmentTab, setFulfillmentTab] = useState<'delivery' | 'pickup' | 'shops'>('delivery');
+  const [fulfillmentTab, setFulfillmentTab] = useState<'delivery' | 'pickup' | 'shops'>(() => {
+    try {
+      const tabParam = new URLSearchParams(window.location.search).get('tab')?.trim().toLowerCase();
+      if (tabParam === 'shops' || window.location.pathname === '/shops') return 'shops';
+      if (tabParam === 'pickup') return 'pickup';
+    } catch {
+      // ignore
+    }
+    return 'delivery';
+  });
   const [searchQuery, setSearchQuery] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get('q')?.trim() || '';
@@ -515,7 +526,7 @@ function MarketplaceApp() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [locationModalOpen, emailTrackModalOpen, authModalOpen, pendingSwitchItem, cartOpen]);
 
-  // Sync URL query param for tracking & restaurant deep-link SEO persistence across reload
+  // Sync URL query param for tracking, shops, & restaurant deep-link SEO persistence across reload
   useEffect(() => {
     const url = new URL(window.location.href);
     if (view.type === 'tracking') {
@@ -526,17 +537,24 @@ function MarketplaceApp() {
         url.searchParams.delete('token');
       }
       url.searchParams.delete('restaurant');
+      url.searchParams.delete('tab');
     } else if (view.type === 'restaurant') {
       url.searchParams.set('restaurant', view.slug);
       url.searchParams.delete('order');
       url.searchParams.delete('token');
+      url.searchParams.delete('tab');
     } else {
       url.searchParams.delete('order');
       url.searchParams.delete('token');
       url.searchParams.delete('restaurant');
+      if (view.type === 'home' && fulfillmentTab === 'shops') {
+        url.searchParams.set('tab', 'shops');
+      } else {
+        url.searchParams.delete('tab');
+      }
     }
     window.history.replaceState({}, '', url.toString());
-  }, [view]);
+  }, [view, fulfillmentTab]);
 
   const sc = useMemo(
     () => mergeStorefrontConfig(publicSettings?.storefrontConfig),
@@ -693,11 +711,21 @@ function MarketplaceApp() {
         view.type === 'restaurant' && detailData?.restaurant.slug === view.slug
           ? detailData.restaurant
           : null;
+      const activeIsShop = activeRestaurant?.storeType === 'shop';
+      const activeShopsTab = view.type === 'home' && fulfillmentTab === 'shops';
 
       const pageTitle = activeRestaurant
         ? lang === 'bn'
-          ? `${activeRestaurant.nameBn} — মেনু ও অনলাইন অর্ডার | Foodron BD`
+          ? activeIsShop
+            ? `${activeRestaurant.nameBn} — গ্রোসারি ও অনলাইন অর্ডার | Foodron BD`
+            : `${activeRestaurant.nameBn} — মেনু ও অনলাইন অর্ডার | Foodron BD`
+          : activeIsShop
+          ? `${activeRestaurant.name} — Groceries & Online Order | Foodron BD`
           : `${activeRestaurant.name} — Menu & Online Food Order | Foodron BD`
+        : activeShopsTab
+        ? lang === 'bn'
+          ? 'ফুডরন বিডি শপস — ঢাকায় অনলাইন গ্রোসারি, কাঁচাবাজার ও ফার্মেসি'
+          : 'Foodron BD Shops — Online Grocery, Kacha Bazar & Pharmacy in Dhaka'
         : lang === 'bn'
         ? sc.seoTitleBn
         : sc.seoTitleEn;
@@ -705,7 +733,13 @@ function MarketplaceApp() {
       const pageDesc = activeRestaurant
         ? lang === 'bn'
           ? `${activeRestaurant.nameBn} (${activeRestaurant.area}) থেকে অনলাইনে ${activeRestaurant.cuisine} অর্ডার করুন। দ্রুত ডেলিভারি ও বিকাশ/নগদ পেমেন্ট।`
+          : activeIsShop
+          ? `Order groceries, ${activeRestaurant.cuisine} & essentials online from ${activeRestaurant.name} in ${activeRestaurant.area}, Bangladesh on Foodron BD.`
           : `Order ${activeRestaurant.cuisine} online from ${activeRestaurant.name} in ${activeRestaurant.area}, Bangladesh. Fast delivery with bKash, Nagad & COD.`
+        : activeShopsTab
+        ? lang === 'bn'
+          ? 'ঢাকায় কাঁচাবাজার, সুপারশপ, ফল, মাছ-মাংস ও ফার্মেসি পণ্য অনলাইনে অর্ডার করুন। দ্রুত ডেলিভারি ও বিকাশ/নগদ পেমেন্ট।'
+          : 'Shop fresh groceries, kacha bazar, fruits, meat, fish & pharmacy items online in Dhaka with fast delivery on Foodron BD.'
         : lang === 'bn'
         ? sc.seoDescriptionBn
         : sc.seoDescriptionEn;
@@ -715,6 +749,8 @@ function MarketplaceApp() {
 
       const canonicalUrl = activeRestaurant
         ? `${window.location.origin}/?restaurant=${encodeURIComponent(activeRestaurant.slug)}`
+        : activeShopsTab
+        ? `${window.location.origin}/?tab=shops`
         : `${window.location.origin}/`;
       const socialImageUrl = resolveAbsoluteSeoUrl(
         window.location.origin,
@@ -729,6 +765,19 @@ function MarketplaceApp() {
         document.head.appendChild(link);
       }
       link.href = canonicalUrl;
+
+      for (const hreflang of ['en-BD', 'bn-BD', 'x-default'] as const) {
+        let alt = document.querySelector<HTMLLinkElement>(
+          `link[rel="alternate"][hreflang="${hreflang}"]`
+        );
+        if (!alt) {
+          alt = document.createElement('link');
+          alt.rel = 'alternate';
+          alt.hreflang = hreflang;
+          document.head.appendChild(alt);
+        }
+        alt.href = canonicalUrl;
+      }
 
       upsertMeta('name', 'description', pageDesc);
       upsertMeta('name', 'keywords', sc.seoKeywords);
@@ -745,6 +794,8 @@ function MarketplaceApp() {
       upsertMeta('property', 'og:description', pageDesc);
       upsertMeta('property', 'og:url', canonicalUrl);
       upsertMeta('property', 'og:image', socialImageUrl);
+      upsertMeta('property', 'og:image:width', '1200');
+      upsertMeta('property', 'og:image:height', '630');
       upsertMeta('property', 'og:image:alt', pageTitle);
       upsertMeta('name', 'twitter:card', 'summary_large_image');
       upsertMeta('name', 'twitter:url', canonicalUrl);
@@ -908,10 +959,10 @@ function MarketplaceApp() {
           ...(activeRestaurant
             ? [
                 {
-                  '@type': 'Restaurant',
+                  '@type': activeIsShop ? 'GroceryStore' : 'Restaurant',
                   name: activeRestaurant.name,
                   url: canonicalUrl,
-                  servesCuisine: activeRestaurant.cuisine,
+                  ...(activeIsShop ? {} : { servesCuisine: activeRestaurant.cuisine }),
                   telephone: activeRestaurant.phone || '+8801710000000',
                   priceRange: activeRestaurant.priceTier || '৳৳',
                   image: resolveAbsoluteSeoUrl(
@@ -936,29 +987,34 @@ function MarketplaceApp() {
                   },
                 },
               ]
-            : restaurants.slice(0, 12).map((r) => ({
-                '@type': 'Restaurant',
-                name: r.name,
-                url: `${window.location.origin}/?restaurant=${encodeURIComponent(r.slug)}`,
-                servesCuisine: r.cuisine,
-                telephone: r.phone || '+8801710000000',
-                priceRange: r.priceTier || '৳৳',
-                image: resolveAbsoluteSeoUrl(window.location.origin, r.coverUrl, '/og-banner.jpg'),
-                address: {
-                  '@type': 'PostalAddress',
-                  streetAddress: r.address || `${r.area || 'Dhaka'}, Bangladesh`,
-                  addressLocality: r.area || 'Dhaka',
-                  addressRegion: r.area || 'Bangladesh',
-                  addressCountry: 'BD',
-                },
-                aggregateRating: {
-                  '@type': 'AggregateRating',
-                  ratingValue: Number(r.rating) || 4.5,
-                  bestRating: 5,
-                  worstRating: 1,
-                  reviewCount: Math.max(1, r.reviewCount || 1),
-                },
-              }))),
+            : (activeShopsTab
+                ? restaurants.filter((r) => r.storeType === 'shop')
+                : restaurants
+              )
+                .slice(0, 14)
+                .map((r) => ({
+                  '@type': r.storeType === 'shop' ? 'GroceryStore' : 'Restaurant',
+                  name: r.name,
+                  url: `${window.location.origin}/?restaurant=${encodeURIComponent(r.slug)}`,
+                  ...(r.storeType === 'shop' ? {} : { servesCuisine: r.cuisine }),
+                  telephone: r.phone || '+8801710000000',
+                  priceRange: r.priceTier || '৳৳',
+                  image: resolveAbsoluteSeoUrl(window.location.origin, r.coverUrl, '/og-banner.jpg'),
+                  address: {
+                    '@type': 'PostalAddress',
+                    streetAddress: r.address || `${r.area || 'Dhaka'}, Bangladesh`,
+                    addressLocality: r.area || 'Dhaka',
+                    addressRegion: r.area || 'Bangladesh',
+                    addressCountry: 'BD',
+                  },
+                  aggregateRating: {
+                    '@type': 'AggregateRating',
+                    ratingValue: Number(r.rating) || 4.5,
+                    bestRating: 5,
+                    worstRating: 1,
+                    reviewCount: Math.max(1, r.reviewCount || 1),
+                  },
+                }))),
         ],
       };
 
@@ -1638,9 +1694,11 @@ function MarketplaceApp() {
   };
 
   const handleSwitchWorkspace = async (
-    role: 'customer' | 'restaurant_owner' | 'rider',
+    role: 'customer' | 'restaurant_owner' | 'shop_partner' | 'rider',
     targetView: ViewMode
   ) => {
+    setPendingVendorRedirect(false);
+    setPendingAdminRedirect(false);
     await signInSandboxPersona(role);
     setAuthModalOpen(false);
     setView(targetView);
@@ -1675,13 +1733,14 @@ function MarketplaceApp() {
 
   const openPartnerPortal = useCallback(
     (onboarding = true, preferredStoreType: 'restaurant' | 'shop' = 'restaurant') => {
-      if (
-        user &&
-        (user.role === 'restaurant_owner' ||
-          user.role === 'admin' ||
-          user.role === 'super_admin' ||
-          !user.isSandbox)
-      ) {
+      const hasRealPartnerOrUser =
+        Boolean(user) &&
+        (!user!.isSandbox ||
+          (!onboarding &&
+            (user!.role === 'restaurant_owner' ||
+              user!.role === 'admin' ||
+              user!.role === 'super_admin')));
+      if (hasRealPartnerOrUser) {
         setView({ type: 'vendor', onboarding, initialStoreType: preferredStoreType });
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
@@ -2134,6 +2193,34 @@ function MarketplaceApp() {
             </button>
             <button
               type="button"
+              data-testid="topbar-open-shop-btn"
+              onClick={() =>
+                openPartnerPortal(user?.role !== 'restaurant_owner', 'shop')
+              }
+              className="px-2.5 sm:px-4 py-1 rounded-lg border border-white/80 bg-white/10 hover:bg-white/20 font-bold text-[10px] sm:text-[11px] uppercase tracking-wide inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {user?.role === 'restaurant_owner'
+                  ? lang === 'bn'
+                    ? 'শপ ড্যাশবোর্ড'
+                    : 'Shop Dashboard'
+                  : lang === 'bn'
+                  ? 'শপ / দোকান খুলুন'
+                  : 'Open a Shop'}
+              </span>
+              <span className="sm:hidden">
+                {user?.role === 'restaurant_owner'
+                  ? lang === 'bn'
+                    ? 'শপ হাব'
+                    : 'Shop Hub'
+                  : lang === 'bn'
+                  ? 'শপ খুলুন'
+                  : 'Open Shop'}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setView({ type: 'rider', onboarding: true });
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2163,14 +2250,18 @@ function MarketplaceApp() {
         </div>
       )}
 
-      {/* Main 2-Tier Clean White Sticky Header */}
+      {/* Main 2-Tier Clean White Header (sticky on storefront views; static in workspace dashboards so scrolled cards are never clipped) */}
       <header
         ref={megaMenuContainerRef}
-        className="sticky top-0 z-40 bg-white border-b border-neutral-200 shadow-[0_2px_8px_rgba(0,0,0,0.04)]"
+        className={`${
+          view.type === 'vendor' || view.type === 'admin' || view.type === 'rider'
+            ? 'relative'
+            : 'sticky top-0'
+        } z-40 bg-white border-b border-neutral-200 shadow-[0_2px_8px_rgba(0,0,0,0.04)]`}
       >
         {/* Top Row: Responsive Brand Logo, Inline Location, Auth, Track Rider, Lang, Orders, Cart */}
         <div className="max-w-[1400px] mx-auto px-2.5 sm:px-5 lg:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-1.5 sm:gap-3 xl:gap-4 shrink-0 lg:flex-1 lg:min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 xl:gap-4 shrink-0 lg:flex-1 lg:min-w-0">
             <button
               type="button"
               data-testid="mobile-mega-menu-trigger"
@@ -2199,6 +2290,7 @@ function MarketplaceApp() {
 
             <button
               type="button"
+              data-testid="header-deliver-to-btn"
               onClick={() => {
                 setLocationRouteOrigin({
                   name: selectedArea.name,
@@ -2210,11 +2302,11 @@ function MarketplaceApp() {
                 setLocationModalOpen(true);
               }}
               aria-label={lang === 'bn' ? 'ডেলিভারি লোকেশন পরিবর্তন করুন' : 'Change delivery location'}
-              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#F7F7F8] hover:bg-[#FFF0F6] border border-neutral-200/90 hover:border-[#E21B70]/40 text-xs text-[#2E3138] lg:max-w-[140px] xl:max-w-[260px] min-w-0 transition-colors"
+              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#F7F7F8] hover:bg-[#FFF0F6] border border-neutral-200/90 hover:border-[#E21B70]/40 text-xs text-[#2E3138] shrink-0 max-w-[240px] xl:max-w-[290px] 2xl:max-w-[320px] min-w-0 transition-colors"
             >
               <MapPin className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
               <span className="flex items-center gap-1 min-w-0">
-                <span className="hidden xl:inline text-[11px] font-medium text-neutral-500 shrink-0">
+                <span className="text-[11px] font-medium text-neutral-500 shrink-0 whitespace-nowrap">
                   {lang === 'bn' ? 'লোকেশন:' : 'Deliver to:'}
                 </span>
                 <span className="font-bold truncate">
@@ -2245,7 +2337,7 @@ function MarketplaceApp() {
                   customerLocationActive ? 'bg-emerald-500 animate-pulse' : 'bg-neutral-400'
                 }`}
               />
-              <span>
+              <span className="hidden xl:inline">
                 {customerLocationActive
                   ? lang === 'bn'
                     ? 'লোকেশন ON'
@@ -2254,6 +2346,7 @@ function MarketplaceApp() {
                   ? 'লোকেশন OFF'
                   : 'Location OFF'}
               </span>
+              <span className="xl:hidden">{customerLocationActive ? 'ON' : 'OFF'}</span>
             </button>
 
             <button
@@ -2261,7 +2354,7 @@ function MarketplaceApp() {
               data-testid="header-locate-me-btn"
               disabled={locatingGps}
               onClick={() => handleUseCurrentGps(true)}
-              className="hidden lg:inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-[11px] font-bold shadow-xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+              className="hidden lg:inline-flex items-center gap-1.5 px-2 2xl:px-2.5 py-1.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-[11px] font-bold shadow-xs transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
               title={lang === 'bn' ? 'আমার বর্তমান অবস্থান ম্যাপে দেখুন' : 'Locate me & jump to live map'}
             >
               {locatingGps ? (
@@ -2269,7 +2362,7 @@ function MarketplaceApp() {
               ) : (
                 <LocateFixed className="w-3.5 h-3.5 shrink-0" />
               )}
-              <span className="hidden xl:inline">
+              <span className="hidden 2xl:inline">
                 {locatingGps
                   ? lang === 'bn'
                     ? 'খুঁজছে...'
@@ -2278,7 +2371,7 @@ function MarketplaceApp() {
                   ? 'আমার অবস্থান'
                   : 'Locate Me'}
               </span>
-              <span className="xl:hidden">{locatingGps ? '...' : 'GPS'}</span>
+              <span className="2xl:hidden">{locatingGps ? '...' : 'GPS'}</span>
             </button>
           </div>
 
@@ -2288,6 +2381,32 @@ function MarketplaceApp() {
               <div className="w-8 sm:w-20 h-8 sm:h-9 rounded-lg bg-neutral-100" />
             ) : user ? (
               <>
+                {user.role === 'restaurant_owner' && (
+                  <button
+                    type="button"
+                    data-testid="header-partner-dashboard-btn"
+                    onClick={() => {
+                      setView({
+                        type: 'vendor',
+                        onboarding: false,
+                        initialStoreType: isShopsMode ? 'shop' : 'restaurant',
+                      });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-[#FFF0F6] hover:bg-[#FFE4EF] text-[#E21B70] border border-[#E21B70]/30 text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">
+                      {isShopsMode
+                        ? lang === 'bn'
+                          ? 'শপ ড্যাশবোর্ড'
+                          : 'Shop Dashboard'
+                        : lang === 'bn'
+                        ? 'পার্টনার ড্যাশবোর্ড'
+                        : 'Partner Hub'}
+                    </span>
+                  </button>
+                )}
                 {isPrivilegedAdmin && (
                   <>
                     <button
@@ -2296,7 +2415,7 @@ function MarketplaceApp() {
                         setView({ type: 'vendor' });
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      className="hidden xl:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#FFF0F6] hover:bg-[#FFE4EF] text-[#E21B70] border border-[#E21B70]/30 text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+                      className="hidden 2xl:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#FFF0F6] hover:bg-[#FFE4EF] text-[#E21B70] border border-[#E21B70]/30 text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
                     >
                       <Store className="w-3.5 h-3.5" />
                       <span>{lang === 'bn' ? 'আমার স্টোর' : 'My Store'}</span>
@@ -2311,9 +2430,10 @@ function MarketplaceApp() {
                       className="hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#2E3138] hover:bg-black text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
                     >
                       <Shield className="w-3.5 h-3.5 text-[#E21B70]" />
-                      <span>
+                      <span className="hidden 2xl:inline">
                         {user.role === 'super_admin' ? 'Super Admin' : 'Admin'}
                       </span>
+                      <span className="2xl:hidden">Admin</span>
                     </button>
                   </>
                 )}
@@ -2331,7 +2451,7 @@ function MarketplaceApp() {
                     {user.fullName.split(' ')[0]}
                   </span>
                   {!user.isSandbox && (
-                    <span className="hidden xl:inline px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                    <span className="hidden 2xl:inline px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">
                       {user.role === 'super_admin' ? 'ADMIN' : user.role.toUpperCase()}
                     </span>
                   )}
@@ -2346,10 +2466,15 @@ function MarketplaceApp() {
                       setAuthMode('register');
                       setAuthModalOpen(true);
                     }}
-                    className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E21B70]/40 bg-[#FFF0F6] hover:bg-[#FFE4EF] text-[#E21B70] text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+                    className="hidden lg:inline-flex items-center gap-1 px-2 2xl:px-2.5 py-1.5 rounded-lg border border-[#E21B70]/40 bg-[#FFF0F6] hover:bg-[#FFE4EF] text-[#E21B70] text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'অ্যাকাউন্ট তৈরি' : 'Create Account'}</span>
+                    <span className="hidden 2xl:inline">
+                      {lang === 'bn' ? 'অ্যাকাউন্ট তৈরি' : 'Create Account'}
+                    </span>
+                    <span className="2xl:hidden">
+                      {lang === 'bn' ? 'সাইন আপ' : 'Sign Up'}
+                    </span>
                   </button>
                 )}
               </>
@@ -2362,7 +2487,7 @@ function MarketplaceApp() {
                   setAuthModalOpen(true);
                 }}
                 style={{ backgroundColor: sc.accentColor }}
-                className="p-1.5 sm:px-3 sm:py-1.5 rounded-lg hover:opacity-90 text-white text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 transition-opacity"
+                className="p-1.5 sm:px-2.5 xl:px-3 sm:py-1.5 rounded-lg hover:opacity-90 text-white text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 transition-opacity"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span className="hidden xl:inline">
@@ -2393,7 +2518,7 @@ function MarketplaceApp() {
                 }
                 setEmailTrackModalOpen(true);
               }}
-              className={`hidden sm:inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+              className={`hidden sm:inline-flex items-center gap-1 px-2 xl:px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
                 lastTrackedOrder
                   ? 'border-emerald-300 bg-emerald-50/70 text-[#2E3138] hover:border-emerald-500'
                   : 'border-neutral-300 hover:border-[#E21B70] text-[#2E3138]'
@@ -2805,6 +2930,101 @@ function MarketplaceApp() {
           </div>
         </div>
 
+        {/* Responsive Mobile & Tablet "Deliver to:" Row inside Header (< lg) */}
+        <div className="lg:hidden border-t border-neutral-100 bg-[#FAFAFB] px-2.5 sm:px-5 py-1.5">
+          <div className="max-w-[1400px] mx-auto flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              data-testid="mobile-header-deliver-to-btn"
+              onClick={() => {
+                setLocationRouteOrigin({
+                  name: selectedArea.name,
+                  nameBn: selectedArea.nameBn,
+                  lat: selectedArea.lat,
+                  lng: selectedArea.lng,
+                });
+                setLocationModalTab('map');
+                setLocationModalOpen(true);
+              }}
+              aria-label={lang === 'bn' ? 'ডেলিভারি লোকেশন পরিবর্তন করুন' : 'Change delivery location'}
+              className="flex-1 min-w-0 flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#FFF0F6] border border-neutral-200/90 hover:border-[#E21B70]/40 text-xs text-[#2E3138] transition-colors"
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <MapPin className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
+                <span className="text-[11px] font-medium text-neutral-500 shrink-0 whitespace-nowrap">
+                  {lang === 'bn' ? 'লোকেশন:' : 'Deliver to:'}
+                </span>
+                <span className="font-bold truncate">
+                  {lang === 'bn' ? selectedArea.nameBn : selectedArea.name}, BD
+                </span>
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="mobile-customer-location-toggle-btn"
+              onClick={() => setCustomerLocationActive((v) => !v)}
+              aria-pressed={customerLocationActive}
+              aria-label={
+                customerLocationActive
+                  ? lang === 'bn'
+                    ? 'লোকেশন চালু আছে'
+                    : 'Location ON'
+                  : lang === 'bn'
+                  ? 'লোকেশন বন্ধ আছে'
+                  : 'Location OFF'
+              }
+              className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
+                customerLocationActive
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-neutral-100 border-neutral-200 text-neutral-600'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  customerLocationActive ? 'bg-emerald-500 animate-pulse' : 'bg-neutral-400'
+                }`}
+              />
+              <span className="sm:hidden">{customerLocationActive ? 'ON' : 'OFF'}</span>
+              <span className="hidden sm:inline">
+                {customerLocationActive
+                  ? lang === 'bn'
+                    ? 'লোকেশন ON'
+                    : 'Location ON'
+                  : lang === 'bn'
+                  ? 'লোকেশন OFF'
+                  : 'Location OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="mobile-locate-me-btn"
+              disabled={locatingGps}
+              onClick={() => handleUseCurrentGps(true)}
+              aria-label={lang === 'bn' ? 'আমার অবস্থান খুঁজুন' : 'Locate Me'}
+              className="px-2.5 py-1.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs disabled:opacity-60 transition-colors"
+            >
+              {locatingGps ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="sm:hidden">{locatingGps ? '...' : 'GPS'}</span>
+              <span className="hidden sm:inline">
+                {locatingGps
+                  ? lang === 'bn'
+                    ? 'খুঁজছে...'
+                    : 'Locating...'
+                  : lang === 'bn'
+                  ? 'আমার অবস্থান'
+                  : 'Locate Me'}
+              </span>
+            </button>
+          </div>
+        </div>
+
         {/* Sub-Navigation Row on Storefront Home (Mega Menu Trigger + Delivery / Pickup Tabs + Pill Search) */}
         {view.type === 'home' && (
           <div className="hidden lg:block border-t border-neutral-100 bg-white">
@@ -2945,14 +3165,26 @@ function MarketplaceApp() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => openPartnerPortal(true)}
+                  onClick={() => openPartnerPortal(true, isShopsMode ? 'shop' : 'restaurant')}
                   className="text-xs font-bold text-[#E21B70] hover:underline whitespace-nowrap shrink-0"
                 >
                   <span className="hidden xl:inline">
-                    {lang === 'bn' ? '+ আপনার রেস্টুরেন্ট যুক্ত করুন' : '+ List Your Restaurant'}
+                    {isShopsMode
+                      ? lang === 'bn'
+                        ? '+ আপনার শপ / দোকান যুক্ত করুন'
+                        : '+ List Your Shop'
+                      : lang === 'bn'
+                      ? '+ আপনার রেস্টুরেন্ট যুক্ত করুন'
+                      : '+ List Your Restaurant'}
                   </span>
                   <span className="xl:hidden">
-                    {lang === 'bn' ? '+ পার্টনার' : '+ Partner'}
+                    {isShopsMode
+                      ? lang === 'bn'
+                        ? '+ শপ যোগ'
+                        : '+ Add Shop'
+                      : lang === 'bn'
+                      ? '+ পার্টনার'
+                      : '+ Partner'}
                   </span>
                 </button>
               </div>
@@ -2995,7 +3227,7 @@ function MarketplaceApp() {
             setLocationModalTab('zones');
             setLocationModalOpen(true);
           }}
-          onOpenPartnerPortal={() => openPartnerPortal(true)}
+          onOpenPartnerPortal={() => openPartnerPortal(true, isShopsMode ? 'shop' : 'restaurant')}
           onOpenRiderPortal={() => {
             setView({ type: 'rider', onboarding: true });
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3486,56 +3718,9 @@ function MarketplaceApp() {
                 );
               })()}
 
-              {/* Mobile Location + Search + Mode Switcher + Weather */}
+              {/* Mobile Mode Switcher + Weather + Filters */}
               <div className="lg:hidden space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLocationRouteOrigin({
-                        name: selectedArea.name,
-                        nameBn: selectedArea.nameBn,
-                        lat: selectedArea.lat,
-                        lng: selectedArea.lng,
-                      });
-                      setLocationModalTab('map');
-                      setLocationModalOpen(true);
-                    }}
-                    className="flex-1 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-neutral-200 hover:border-[#E21B70]/40 text-xs"
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <MapPin className="w-4 h-4 text-[#E21B70] shrink-0" />
-                      <span className="truncate font-semibold text-[#2E3138]">
-                        {lang === 'bn' ? selectedArea.nameBn : selectedArea.name}, BD
-                      </span>
-                    </span>
-                    <ChevronDown className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="mobile-locate-me-btn"
-                    disabled={locatingGps}
-                    onClick={() => handleUseCurrentGps(true)}
-                    className="px-2.5 py-2 rounded-xl bg-[#E21B70] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-60"
-                  >
-                    {locatingGps ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <LocateFixed className="w-3.5 h-3.5" />
-                    )}
-                    <span>{lang === 'bn' ? 'GPS' : 'Locate'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobileFiltersOpen((v) => !v)}
-                    className="px-3 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-                  >
-                    <Filter className="w-3.5 h-3.5 text-[#E21B70]" />
-                    <span>{t(lang, 'filters')}</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="inline-flex rounded-lg border border-neutral-200 p-0.5 bg-[#F7F7F7]">
                     <button
                       type="button"
@@ -3573,16 +3758,26 @@ function MarketplaceApp() {
                       {t(lang, 'shops')}
                     </button>
                   </div>
-                  {weather && (
-                    <span className="inline-flex items-center gap-1 text-neutral-600 tabular-nums">
-                      {weather.isRaining ? (
-                        <CloudRain className="w-3.5 h-3.5 text-[#E21B70]" />
-                      ) : (
-                        <CloudSun className="w-3.5 h-3.5 text-[#E21B70]" />
-                      )}
-                      <span>{weather.tempC}°C · {lang === 'bn' ? weather.labelBn : weather.labelEn}</span>
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2 ml-auto">
+                    {weather && (
+                      <span className="hidden sm:inline-flex items-center gap-1 text-neutral-600 tabular-nums">
+                        {weather.isRaining ? (
+                          <CloudRain className="w-3.5 h-3.5 text-[#E21B70]" />
+                        ) : (
+                          <CloudSun className="w-3.5 h-3.5 text-[#E21B70]" />
+                        )}
+                        <span>{weather.tempC}°C · {lang === 'bn' ? weather.labelBn : weather.labelEn}</span>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setMobileFiltersOpen((v) => !v)}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <Filter className="w-3.5 h-3.5 text-[#E21B70]" />
+                      <span>{t(lang, 'filters')}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {mobileFiltersOpen && (
@@ -4281,11 +4476,15 @@ function MarketplaceApp() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => openPartnerPortal(true)}
+                        onClick={() => openPartnerPortal(true, isShopsMode ? 'shop' : 'restaurant')}
                         style={{ color: sc.accentColor }}
                         className="px-4 py-2.5 rounded-lg border border-[#E21B70]/35 bg-white/85 hover:bg-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
                       >
-                        {t(lang, 'partnerCta')}
+                        {isShopsMode
+                          ? lang === 'bn'
+                            ? 'শপ পার্টনার হোন'
+                            : 'Become a Shop Partner'
+                          : t(lang, 'partnerCta')}
                       </button>
                       <button
                         type="button"
@@ -5111,10 +5310,17 @@ function MarketplaceApp() {
               </p>
               <button
                 type="button"
-                onClick={() => openPartnerPortal(true)}
+                onClick={() => openPartnerPortal(true, isShopsMode ? 'shop' : 'restaurant')}
                 className="block hover:text-[#E21B70]"
               >
                 {t(lang, 'partnerCta')}
+              </button>
+              <button
+                type="button"
+                onClick={() => openPartnerPortal(true, 'shop')}
+                className="block hover:text-[#E21B70]"
+              >
+                {lang === 'bn' ? 'শপ / দোকান পার্টনার হোন' : 'Become a Shop Partner'}
               </button>
               <button
                 type="button"
@@ -6363,7 +6569,11 @@ function MarketplaceApp() {
                     if (signedUser.role === 'super_admin' || signedUser.role === 'admin') {
                       setView({ type: 'admin' });
                     } else if (signedUser.role === 'restaurant_owner') {
-                      setView({ type: 'vendor' });
+                      setView({
+                        type: 'vendor',
+                        onboarding: authMode === 'register',
+                        initialStoreType: pendingVendorStoreType,
+                      });
                     } else if (signedUser.role === 'rider') {
                       setView({ type: 'rider' });
                     }
@@ -6382,39 +6592,79 @@ function MarketplaceApp() {
               >
                 {authMode === 'register' && (
                   <>
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <span className="text-[11px] font-semibold text-neutral-600 block">
-                        {lang === 'bn' ? 'অ্যাকাউন্টের ধরন' : 'Account Type'}
+                        {lang === 'bn' ? 'অ্যাকাউন্টের ধরন নির্বাচন করুন' : 'Select Account Type'}
                       </span>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {[
-                          {
-                            id: 'customer' as const,
-                            label: lang === 'bn' ? 'কাস্টমার' : 'Customer',
-                          },
-                          {
-                            id: 'restaurant_owner' as const,
-                            label: lang === 'bn' ? 'রেস্টুরেন্ট' : 'Restaurant',
-                          },
-                          {
-                            id: 'rider' as const,
-                            label: lang === 'bn' ? 'রাইডার' : 'Rider',
-                          },
-                        ].map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setAuthRole(opt.id)}
-                            className={`py-1.5 px-2 rounded-lg border text-[11px] font-bold transition-colors ${
-                              authRole === opt.id
-                                ? 'bg-[#FFF0F6] border-[#E21B70] text-[#E21B70]'
-                                : 'bg-white border-neutral-200 text-neutral-600 hover:border-neutral-300'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {(
+                          [
+                            {
+                              id: 'customer' as PartnerAccountChoice,
+                              label: lang === 'bn' ? 'কাস্টমার' : 'Customer',
+                              testId: 'auth-role-customer',
+                            },
+                            {
+                              id: 'restaurant' as PartnerAccountChoice,
+                              label: lang === 'bn' ? 'রেস্টুরেন্ট' : 'Restaurant',
+                              testId: 'auth-role-restaurant',
+                            },
+                            {
+                              id: 'shop' as PartnerAccountChoice,
+                              label: lang === 'bn' ? 'শপ / দোকান' : 'Shop Partner',
+                              testId: 'auth-role-shop',
+                            },
+                            {
+                              id: 'rider' as PartnerAccountChoice,
+                              label: lang === 'bn' ? 'রাইডার' : 'Rider',
+                              testId: 'auth-role-rider',
+                            },
+                          ]
+                        ).map((opt) => {
+                          const isSelected =
+                            opt.id === 'shop'
+                              ? authRole === 'restaurant_owner' && pendingVendorStoreType === 'shop'
+                              : opt.id === 'restaurant'
+                              ? authRole === 'restaurant_owner' && pendingVendorStoreType === 'restaurant'
+                              : authRole === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              data-testid={opt.testId}
+                              aria-pressed={isSelected}
+                              onClick={() => {
+                                const cfg = resolveAccountChoiceConfig(opt.id);
+                                setAuthRole(cfg.role);
+                                if (cfg.storeType) {
+                                  setPendingVendorStoreType(cfg.storeType);
+                                  setPendingVendorRedirect(true);
+                                } else {
+                                  setPendingVendorRedirect(false);
+                                }
+                              }}
+                              className={`py-2 px-2 rounded-lg border text-[11px] font-bold transition-colors ${
+                                isSelected
+                                  ? 'bg-[#FFF0F6] border-[#E21B70] text-[#E21B70]'
+                                  : 'bg-white border-neutral-200 text-neutral-600 hover:border-neutral-300'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
                       </div>
+                      {authRole === 'restaurant_owner' && (
+                        <p className="text-[11px] text-[#E21B70] bg-[#FFF0F6] border border-[#E21B70]/25 rounded-lg px-2.5 py-1.5 font-medium">
+                          {pendingVendorStoreType === 'shop'
+                            ? lang === 'bn'
+                              ? 'অ্যাকাউন্ট তৈরি হলেই ৩টি সহজ ধাপে আপনার শপ / দোকান (সুপারশপ, কাঁচাবাজার, ফার্মেসি) সেটআপ করতে পারবেন।'
+                              : 'Next step after Sign Up: complete your easy 3-step Shop / Grocery / Pharmacy onboarding.'
+                            : lang === 'bn'
+                            ? 'অ্যাকাউন্ট তৈরি হলেই আপনার রেস্টুরেন্ট তথ্য ও মেনু যুক্ত করতে পারবেন।'
+                            : 'Next step after Sign Up: complete your 3-step Restaurant partner setup.'}
+                        </p>
+                      )}
                     </div>
                     <label className="block">
                       <span className="text-[11px] font-semibold text-neutral-600">
@@ -6519,33 +6769,66 @@ function MarketplaceApp() {
               <p className="text-[11px] font-bold uppercase text-neutral-500">
                 {lang === 'bn' ? 'টেস্ট / ডেমো অ্যাকাউন্ট (ঐচ্ছিক)' : 'Optional Demo Sandbox Accounts'}
               </p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
                 <button
                   type="button"
+                  data-testid="sandbox-customer-btn"
                   onClick={() => handleSwitchWorkspace('customer', { type: 'customer' })}
-                  className="p-2.5 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-left font-semibold"
+                  className="p-2.5 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-left font-semibold transition-colors"
                 >
                   <User className="w-4 h-4 text-[#E21B70] mb-1" />
-                  Demo Customer
+                  <span className="block text-[#2E3138]">
+                    {lang === 'bn' ? 'ডেমো কাস্টমার' : 'Demo Customer'}
+                  </span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleSwitchWorkspace('restaurant_owner', { type: 'vendor' })}
-                  className="p-2.5 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-left font-semibold"
+                  data-testid="sandbox-vendor-btn"
+                  onClick={() =>
+                    handleSwitchWorkspace('restaurant_owner', {
+                      type: 'vendor',
+                      onboarding: false,
+                      initialStoreType: 'restaurant',
+                    })
+                  }
+                  className="p-2.5 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-left font-semibold transition-colors"
                 >
                   <Store className="w-4 h-4 text-[#E21B70] mb-1" />
-                  Demo Vendor
+                  <span className="block text-[#2E3138]">
+                    {lang === 'bn' ? 'ডেমো রেস্টুরেন্ট' : 'Demo Vendor'}
+                  </span>
                 </button>
                 <button
                   type="button"
+                  data-testid="sandbox-shop-partner-btn"
+                  onClick={() =>
+                    handleSwitchWorkspace('shop_partner', {
+                      type: 'vendor',
+                      onboarding: false,
+                      initialStoreType: 'shop',
+                    })
+                  }
+                  className="p-2.5 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-left font-semibold transition-colors"
+                >
+                  <ShoppingBag className="w-4 h-4 text-[#E21B70] mb-1" />
+                  <span className="block text-[#2E3138]">
+                    {lang === 'bn' ? 'ডেমো শপ পার্টনার' : 'Demo Shop Partner'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="sandbox-rider-btn"
                   onClick={() => handleSwitchWorkspace('rider', { type: 'rider' })}
-                  className="p-2.5 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-left font-semibold"
+                  className="p-2.5 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-left font-semibold transition-colors"
                 >
                   <Bike className="w-4 h-4 text-[#E21B70] mb-1" />
-                  Demo Rider
+                  <span className="block text-[#2E3138]">
+                    {lang === 'bn' ? 'ডেমো রাইডার' : 'Demo Rider'}
+                  </span>
                 </button>
                 <button
                   type="button"
+                  data-testid="sandbox-admin-pin-btn"
                   onClick={() => {
                     if (isPrivilegedAdmin) {
                       setAuthModalOpen(false);
@@ -6557,10 +6840,10 @@ function MarketplaceApp() {
                       setShowAdminPinBox(true);
                     }
                   }}
-                  className="p-2.5 rounded-xl border border-[#E21B70]/40 bg-[#FFF9FB] hover:border-[#E21B70] text-left font-semibold text-[#2E3138]"
+                  className="p-2.5 rounded-xl border border-[#E21B70]/40 bg-[#FFF9FB] hover:border-[#E21B70] text-left font-semibold text-[#2E3138] col-span-2 sm:col-span-2 transition-colors"
                 >
                   <KeyRound className="w-4 h-4 text-[#E21B70] mb-1" />
-                  Admin PIN
+                  <span className="block">Admin PIN</span>
                 </button>
               </div>
               <p className="text-[11px] text-neutral-400">
@@ -6868,18 +7151,20 @@ function MarketplaceApp() {
         </div>
       )}
 
-      {/* Bilingual AI Help & Live Support (Website Live Chat + Messenger + WhatsApp) */}
-      <AiHelpWidget
-        uiLang={lang}
-        area={selectedArea.name}
-        viewType={view.type}
-        hasMobileCartBar={totalCartItems > 0 && !cartOpen && view.type !== 'tracking'}
-        activeOrderNumber={lastTrackedOrder?.orderNumber}
-        accentColor={sc.accentColor}
-        messengerUrl={sc.messengerUrl}
-        whatsappNumber={sc.whatsappNumber}
-        supportEmail={sc.supportEmail}
-      />
+      {/* Bilingual AI Help & Live Support (Customer storefront views only; partner/admin/rider portals use dedicated Contact Admin messaging) */}
+      {view.type !== 'vendor' && view.type !== 'admin' && view.type !== 'rider' && (
+        <AiHelpWidget
+          uiLang={lang}
+          area={selectedArea.name}
+          viewType={view.type}
+          hasMobileCartBar={totalCartItems > 0 && !cartOpen && view.type !== 'tracking'}
+          activeOrderNumber={lastTrackedOrder?.orderNumber}
+          accentColor={sc.accentColor}
+          messengerUrl={sc.messengerUrl}
+          whatsappNumber={sc.whatsappNumber}
+          supportEmail={sc.supportEmail}
+        />
+      )}
 
       {/* Audio Autoplay Unlock Prompt (only appears if browser blocked alert sound before click) */}
       {audioNeedsUnlock && orderSoundEnabled && (

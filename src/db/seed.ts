@@ -1,4 +1,4 @@
-import { count, eq, inArray } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull } from 'drizzle-orm';
 import { db, isTransientDbError, withDbRetry } from './index.ts';
 import { ensureSchemaTables } from './ensure-schema.ts';
 import {
@@ -20,6 +20,7 @@ import {
   FOODRON_SERVICE_AREAS,
 } from '../lib/foodron-directory-logic.ts';
 import { FOODRON_12_SHOPS } from '../lib/foodron-shops-logic.ts';
+import { inferProductPackMeta } from '../lib/product-stock-logic.ts';
 
 let seedPromise: Promise<void> | null = null;
 
@@ -310,31 +311,75 @@ export async function syncFoodronServiceAreasAndDirectory(): Promise<void> {
     }
 
     const existingShopItems = await db
-      .select({ total: count() })
+      .select({
+        id: foodItems.id,
+        name: foodItems.name,
+        stockUnit: foodItems.stockUnit,
+        unitMeasure: foodItems.unitMeasure,
+        stockQuantity: foodItems.stockQuantity,
+        createdAt: foodItems.createdAt,
+        updatedAt: foodItems.updatedAt,
+      })
       .from(foodItems)
       .where(eq(foodItems.restaurantId, shopId));
 
-    if (Number(existingShopItems[0]?.total ?? 0) === 0 && shop.menuItems.length > 0) {
+    if (existingShopItems.length === 0 && shop.menuItems.length > 0) {
       await db.insert(foodItems).values(
-        shop.menuItems.map((item) => ({
-          restaurantId: shopId,
-          category: item.category,
-          name: item.name,
-          nameBn: item.nameBn,
-          description: item.description,
-          imageUrl: item.imageUrl,
-          price: item.price,
-          basePrice: item.basePrice ?? item.price,
-          discountPrice: item.discountPrice ?? null,
-          variationsJson: item.variationsJson,
-          addonsJson: item.addonsJson,
-          inStock: true,
-          isAvailable: item.isAvailable,
-          isVisibleOnStorefront: true,
-          isPopular: item.isPopular,
-          menuVerifiedAt: new Date(shop.menuVerifiedAt),
-        }))
+        shop.menuItems.map((item) => {
+          const pack = inferProductPackMeta(item.name);
+          const initialQty =
+            pack.stockUnit === 'g' || pack.stockUnit === 'ml' ? 2500 : 25;
+          return {
+            restaurantId: shopId,
+            category: item.category,
+            name: item.name,
+            nameBn: item.nameBn,
+            description: item.description,
+            imageUrl: item.imageUrl,
+            price: item.price,
+            basePrice: item.basePrice ?? item.price,
+            discountPrice: item.discountPrice ?? null,
+            variationsJson: item.variationsJson,
+            addonsJson: item.addonsJson,
+            inStock: true,
+            stockUnit: pack.stockUnit,
+            unitMeasure: pack.unitMeasure,
+            stockQuantity: initialQty,
+            isAvailable: item.isAvailable,
+            isVisibleOnStorefront: true,
+            isPopular: item.isPopular,
+            menuVerifiedAt: new Date(shop.menuVerifiedAt),
+          };
+        })
       );
+    } else {
+      for (const existingItem of existingShopItems) {
+        const isUntouchedLegacyRow =
+          existingItem.stockUnit === 'pcs' &&
+          existingItem.unitMeasure === null &&
+          existingItem.stockQuantity === null &&
+          Math.abs(existingItem.updatedAt.getTime() - existingItem.createdAt.getTime()) < 2000;
+        if (isUntouchedLegacyRow) {
+          const pack = inferProductPackMeta(existingItem.name);
+          const initialQty =
+            pack.stockUnit === 'g' || pack.stockUnit === 'ml' ? 2500 : 25;
+          await db
+            .update(foodItems)
+            .set({
+              stockUnit: pack.stockUnit,
+              unitMeasure: pack.unitMeasure,
+              stockQuantity: initialQty,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(foodItems.id, existingItem.id),
+                isNull(foodItems.unitMeasure),
+                isNull(foodItems.stockQuantity)
+              )
+            );
+        }
+      }
     }
   }
 }
@@ -391,6 +436,13 @@ async function runSeedIfEmpty(): Promise<void> {
         email: 'partner@sultansdine.bd',
         fullName: 'Tariqul Islam (Sultan’s Dine)',
         phone: '+8801711000002',
+        role: 'restaurant_owner',
+      },
+      {
+        uid: 'owner-shop-meenabazar-bashundhara',
+        email: 'shop.partner@foodora.bd',
+        fullName: 'Meena Bazar (Demo Shop Partner)',
+        phone: '+8801711000004',
         role: 'restaurant_owner',
       },
       {

@@ -41,7 +41,12 @@ import {
 } from './src/db/schema.ts';
 import { ensureSchemaTables } from './src/db/ensure-schema.ts';
 import { ensureDatabaseSeeded, IMG_BANGLA } from './src/db/seed.ts';
-import { IMG_SHOP_BANNER } from './src/lib/foodron-shops-logic.ts';
+import { IMG_SHOP_BANNER, resolveSandboxDemoPersona } from './src/lib/foodron-shops-logic.ts';
+import {
+  inferProductPackMeta,
+  normalizeProductStockUnit,
+  sanitizePositiveDecimal,
+} from './src/lib/product-stock-logic.ts';
 import {
   buildNotificationRecipientFilter,
   ensureDefaultAiProviders,
@@ -139,6 +144,8 @@ import {
   buildUpdatedRestaurantRatingSummary,
   canActorManageRestaurantOffer,
   buildDefaultSeoJsonLdGraph,
+  buildProductRichJsonLdNode,
+  buildSeoAuditReport,
   injectDynamicSeoHead,
   injectGoogleSiteVerificationMeta,
   normalizeGoogleAnalyticsId,
@@ -147,6 +154,7 @@ import {
   normalizeMetaPixelId,
   resolveAbsoluteSeoUrl,
 } from './src/lib/marketplace-logic.ts';
+import { SHOP_CUISINE_PRESETS } from './src/lib/foodron-shops-logic.ts';
 import {
   computeAffiliateMarkedUpPrice,
   deriveBasePriceFromSitePrice,
@@ -589,6 +597,34 @@ function getRequestOrigin(req: express.Request): string {
   return `${protoHeader || 'http'}://${hostHeader || 'localhost:3000'}`;
 }
 
+const SEO_SITEMAP_OPTIONS = {
+  areas: [
+    'Gulshan 2',
+    'Banani',
+    'Dhanmondi',
+    'Uttara',
+    'Mirpur',
+    'Bashundhara R/A',
+    'Motijheel',
+    'Chattogram',
+    'Sylhet',
+    'Rajshahi',
+    'Khulna',
+  ],
+  cuisines: [
+    'Biriyani',
+    'Burger',
+    'Pizza',
+    'Bangladeshi',
+    'Kabab',
+    'Chinese & Momos',
+    'Bakery & Cakes',
+    'Coffee & Drinks',
+  ],
+  includeShops: true,
+  shopCategories: [...SHOP_CUISINE_PRESETS],
+};
+
 app.get('/robots.txt', (req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -604,38 +640,14 @@ app.get(['/sitemap.xml', '/sitemap.xml/'], async (req, res) => {
     const xml = buildSitemapXml(
       getRequestOrigin(req),
       approved.map((r) => ({ slug: r.slug, updatedAt: r.updatedAt })),
-      {
-        areas: [
-          'Gulshan 2',
-          'Banani',
-          'Dhanmondi',
-          'Uttara',
-          'Mirpur',
-          'Bashundhara R/A',
-          'Motijheel',
-          'Chattogram',
-          'Sylhet',
-          'Rajshahi',
-          'Khulna',
-        ],
-        cuisines: [
-          'Biriyani',
-          'Burger',
-          'Pizza',
-          'Bangladeshi',
-          'Kabab',
-          'Chinese & Momos',
-          'Bakery & Cakes',
-          'Coffee & Drinks',
-        ],
-      }
+      SEO_SITEMAP_OPTIONS
     );
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=900');
     res.send(xml);
   } catch {
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.send(buildSitemapXml(getRequestOrigin(req), []));
+    res.send(buildSitemapXml(getRequestOrigin(req), [], SEO_SITEMAP_OPTIONS));
   }
 });
 
@@ -771,38 +783,42 @@ app.post('/api/auth/sandbox-session', async (req, res) => {
     });
   }
   const schema = z.object({
-    role: z.enum(['customer', 'restaurant_owner', 'rider']),
+    role: z.enum(['customer', 'restaurant_owner', 'shop_partner', 'rider']),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid demo workspace role' });
   }
 
-  const personas: Record<
-    'customer' | 'restaurant_owner' | 'rider',
-    { uid: string; email: string; fullName: string; role: UserRole }
-  > = {
-    customer: {
-      uid: 'demo-customer-uid',
-      email: 'customer@foodora.bd',
-      fullName: 'Rahim Uddin',
-      role: 'customer',
-    },
-    restaurant_owner: {
-      uid: 'demo-vendor-uid',
-      email: 'partner@sultansdine.bd',
-      fullName: "Tariqul Islam (Sultan's Dine)",
-      role: 'restaurant_owner',
-    },
-    rider: {
-      uid: 'demo-rider-uid',
-      email: 'rider@foodora.bd',
-      fullName: 'Kamrul Hasan',
-      role: 'rider',
-    },
-  };
+  const persona = resolveSandboxDemoPersona(parsed.data.role);
+  if (!persona) {
+    return res.status(400).json({ error: 'Invalid demo workspace role' });
+  }
 
-  const p = personas[parsed.data.role];
+  if (parsed.data.role === 'shop_partner') {
+    try {
+      await ensureDatabaseSeeded();
+      await db
+        .insert(users)
+        .values({
+          uid: persona.uid,
+          email: persona.email,
+          fullName: persona.fullName,
+          phone: '+8801711000004',
+          role: persona.role,
+        })
+        .onConflictDoNothing();
+    } catch {
+      // Non-fatal: sandbox token still authenticates against seeded Meena Bazar shop
+    }
+  }
+
+  const p: { uid: string; email: string; fullName: string; role: UserRole } = {
+    uid: persona.uid,
+    email: persona.email,
+    fullName: persona.fullName,
+    role: persona.role,
+  };
   const token = signSandboxToken(p);
   res.json({ token, user: { ...p, isSandbox: true } });
 });
@@ -4361,21 +4377,21 @@ app.post('/api/reviews', requireAuth, async (req: AuthRequest, res) => {
 
 app.post('/api/restaurants/register', requireAuth, async (req: AuthRequest, res) => {
   const schema = z.object({
-    ownerName: z.string().min(2),
-    name: z.string().min(2),
-    nameBn: z.string().min(2),
-    cuisine: z.string().min(2),
-    area: z.string().min(2),
-    address: z.string().min(5),
+    ownerName: z.string().trim().min(2),
+    name: z.string().trim().min(2),
+    nameBn: z.string().trim().optional().default(''),
+    cuisine: z.string().trim().min(2),
+    area: z.string().trim().min(2),
+    address: z.string().trim().min(5),
     lat: z.number(),
     lng: z.number(),
-    phone: z.string().min(6),
-    email: z.string().email(),
-    description: z.string().min(5),
-    tradeLicense: z.string().min(3),
-    nidNumber: z.string().min(5),
+    phone: z.string().trim().min(6),
+    email: z.string().trim().email(),
+    description: z.string().trim().optional().default(''),
+    tradeLicense: z.string().trim().min(3),
+    nidNumber: z.string().trim().min(5),
     payoutMethod: z.string().trim().min(2).max(40),
-    payoutAccount: z.string().min(5),
+    payoutAccount: z.string().trim().min(5),
     logoUrl: z.string().optional().default(''),
     coverUrl: z.string().optional().default(''),
     deliveryFee: z.number().int().min(0).max(300).default(49),
@@ -4386,7 +4402,11 @@ app.post('/api/restaurants/register', requireAuth, async (req: AuthRequest, res)
 
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Please complete all restaurant onboarding fields' });
+    const firstIssue = parsed.error.issues[0];
+    const fieldName = firstIssue?.path?.join('.') || 'onboarding fields';
+    return res.status(400).json({
+      error: `Please complete ${fieldName}: ${firstIssue?.message || 'Please check required partner onboarding fields.'}`,
+    });
   }
 
   const phoneCheck = validateBangladeshPhone(parsed.data.phone);
@@ -4435,10 +4455,15 @@ app.post('/api/restaurants/register', requireAuth, async (req: AuthRequest, res)
       .values({
         ownerUid: req.user!.uid,
         name: parsed.data.name,
-        nameBn: parsed.data.nameBn,
+        nameBn: parsed.data.nameBn || parsed.data.name,
         slug,
         storeType: parsed.data.storeType,
-        description: parsed.data.description,
+        description:
+          parsed.data.description && parsed.data.description.length >= 5
+            ? parsed.data.description
+            : `${parsed.data.name} — Verified ${
+                parsed.data.storeType === 'shop' ? 'shop' : 'kitchen'
+              } in ${parsed.data.area}, Bangladesh.`,
         cuisine: parsed.data.cuisine,
         area: parsed.data.area,
         address: parsed.data.address,
@@ -4693,6 +4718,10 @@ app.post(
       imageUrl: z.string().max(900000).default(IMG_BANGLA),
       price: z.number().int().positive(),
       discountPrice: z.number().int().positive().nullable().optional(),
+      inStock: z.boolean().optional(),
+      stockUnit: z.string().trim().max(24).optional(),
+      unitMeasure: z.number().positive().max(100000).nullable().optional(),
+      stockQuantity: z.number().min(0).max(1000000).nullable().optional(),
       isPopular: z.boolean().default(false),
       variationsJson: z
         .array(z.object({ name: z.string(), priceDelta: z.number() }))
@@ -4718,6 +4747,14 @@ app.post(
 
       const variationsJson = normalizeVariationsList(parsed.data.variationsJson, true);
       const addonsJson = normalizeAddonsList(parsed.data.addonsJson);
+      const inferredPack = inferProductPackMeta(
+        parsed.data.name,
+        parsed.data.stockUnit,
+        parsed.data.unitMeasure
+      );
+      const cleanQty = sanitizePositiveDecimal(parsed.data.stockQuantity, true);
+      const nextInStock =
+        cleanQty !== null ? (cleanQty > 0 ? parsed.data.inStock ?? true : false) : parsed.data.inStock ?? true;
 
       const inserted = await db
         .insert(foodItems)
@@ -4732,6 +4769,10 @@ app.post(
           discountPrice: parsed.data.discountPrice ?? null,
           variationsJson,
           addonsJson,
+          inStock: nextInStock,
+          stockUnit: inferredPack.stockUnit,
+          unitMeasure: inferredPack.unitMeasure,
+          stockQuantity: cleanQty,
           isPopular: parsed.data.isPopular,
         })
         .returning();
@@ -4758,6 +4799,9 @@ app.patch(
       description: z.string().max(4000, 'Description must be 4000 characters or fewer.').optional(),
       imageUrl: z.string().max(900000, 'Image URL or uploaded image data is too large.').optional(),
       inStock: z.boolean().optional(),
+      stockUnit: z.string().trim().max(24).optional(),
+      unitMeasure: z.number().positive().max(100000).nullable().optional(),
+      stockQuantity: z.number().min(0).max(1000000).nullable().optional(),
       isAvailable: z.boolean().optional(),
       isPopular: z.boolean().optional(),
       isVisibleOnStorefront: z.boolean().optional(),
@@ -4802,6 +4846,26 @@ app.patch(
         d.addonsJson !== undefined
           ? normalizeAddonsList(d.addonsJson)
           : itemRows[0].addonsJson;
+      const nextStockUnit =
+        d.stockUnit !== undefined ? normalizeProductStockUnit(d.stockUnit) : itemRows[0].stockUnit;
+      const nextUnitMeasure =
+        d.unitMeasure === undefined
+          ? itemRows[0].unitMeasure
+          : sanitizePositiveDecimal(d.unitMeasure, false);
+      const nextStockQuantity =
+        d.stockQuantity === undefined
+          ? itemRows[0].stockQuantity
+          : d.stockQuantity === null
+          ? null
+          : sanitizePositiveDecimal(d.stockQuantity, true);
+      let nextInStock = d.inStock ?? itemRows[0].inStock;
+      if (d.stockQuantity !== undefined && d.stockQuantity !== null) {
+        if (nextStockQuantity === 0) {
+          nextInStock = false;
+        } else if (nextStockQuantity !== null && nextStockQuantity > 0 && d.inStock === undefined) {
+          nextInStock = true;
+        }
+      }
 
       const updated = await db
         .update(foodItems)
@@ -4811,7 +4875,10 @@ app.patch(
           nameBn: d.nameBn ?? itemRows[0].nameBn,
           description: d.description ?? itemRows[0].description,
           imageUrl: d.imageUrl && d.imageUrl.trim() ? d.imageUrl.trim() : itemRows[0].imageUrl,
-          inStock: d.inStock ?? itemRows[0].inStock,
+          inStock: nextInStock,
+          stockUnit: nextStockUnit,
+          unitMeasure: nextUnitMeasure,
+          stockQuantity: nextStockQuantity,
           isAvailable: d.isAvailable ?? itemRows[0].isAvailable,
           isPopular: d.isPopular ?? itemRows[0].isPopular,
           isVisibleOnStorefront: d.isVisibleOnStorefront ?? itemRows[0].isVisibleOnStorefront,
@@ -9455,6 +9522,9 @@ app.post(
       basePrice: z.number().int().positive().nullable().optional(),
       discountPrice: z.number().int().positive().nullable().optional(),
       inStock: z.boolean().default(true),
+      stockUnit: z.string().trim().max(24).optional(),
+      unitMeasure: z.number().positive().max(100000).nullable().optional(),
+      stockQuantity: z.number().min(0).max(1000000).nullable().optional(),
       isAvailable: z.boolean().default(true),
       isVisibleOnStorefront: z.boolean().default(true),
       isPopular: z.boolean().default(false),
@@ -9488,6 +9558,13 @@ app.post(
               fixedCommission: rest.fixedCommission,
             }).customerPrice
           : parsed.data.price;
+      const inferredPack = inferProductPackMeta(
+        parsed.data.name,
+        parsed.data.stockUnit,
+        parsed.data.unitMeasure
+      );
+      const cleanQty = sanitizePositiveDecimal(parsed.data.stockQuantity, true);
+      const nextInStock = cleanQty === 0 ? false : parsed.data.inStock;
 
       const inserted = await db
         .insert(foodItems)
@@ -9501,7 +9578,10 @@ app.post(
           price: computedPrice,
           basePrice: baseVal,
           discountPrice: parsed.data.discountPrice ?? null,
-          inStock: parsed.data.inStock,
+          inStock: nextInStock,
+          stockUnit: inferredPack.stockUnit,
+          unitMeasure: inferredPack.unitMeasure,
+          stockQuantity: cleanQty,
           isAvailable: parsed.data.isAvailable,
           isVisibleOnStorefront: parsed.data.isVisibleOnStorefront,
           isPopular: parsed.data.isPopular,
@@ -9557,6 +9637,9 @@ app.patch(
       basePrice: z.number().int().positive().nullable().optional(),
       discountPrice: z.number().int().positive().nullable().optional(),
       inStock: z.boolean().optional(),
+      stockUnit: z.string().trim().max(24).optional(),
+      unitMeasure: z.number().positive().max(100000).nullable().optional(),
+      stockQuantity: z.number().min(0).max(1000000).nullable().optional(),
       isAvailable: z.boolean().optional(),
       isVisibleOnStorefront: z.boolean().optional(),
       isPopular: z.boolean().optional(),
@@ -9596,6 +9679,33 @@ app.patch(
         }
       }
 
+      const nextStockUnit =
+        parsed.data.stockUnit !== undefined
+          ? normalizeProductStockUnit(parsed.data.stockUnit)
+          : cur.stockUnit;
+      const nextUnitMeasure =
+        parsed.data.unitMeasure === undefined
+          ? cur.unitMeasure
+          : sanitizePositiveDecimal(parsed.data.unitMeasure, false);
+      const nextStockQuantity =
+        parsed.data.stockQuantity === undefined
+          ? cur.stockQuantity
+          : parsed.data.stockQuantity === null
+          ? null
+          : sanitizePositiveDecimal(parsed.data.stockQuantity, true);
+      let nextInStock = parsed.data.inStock ?? cur.inStock;
+      if (parsed.data.stockQuantity !== undefined && parsed.data.stockQuantity !== null) {
+        if (nextStockQuantity === 0) {
+          nextInStock = false;
+        } else if (
+          nextStockQuantity !== null &&
+          nextStockQuantity > 0 &&
+          parsed.data.inStock === undefined
+        ) {
+          nextInStock = true;
+        }
+      }
+
       const updated = await db
         .update(foodItems)
         .set({
@@ -9609,7 +9719,10 @@ app.patch(
           basePrice: nextBasePrice,
           discountPrice:
             parsed.data.discountPrice === undefined ? cur.discountPrice : parsed.data.discountPrice,
-          inStock: parsed.data.inStock ?? cur.inStock,
+          inStock: nextInStock,
+          stockUnit: nextStockUnit,
+          unitMeasure: nextUnitMeasure,
+          stockQuantity: nextStockQuantity,
           isAvailable: parsed.data.isAvailable ?? cur.isAvailable,
           isVisibleOnStorefront:
             parsed.data.isVisibleOnStorefront ?? cur.isVisibleOnStorefront,
@@ -11798,9 +11911,10 @@ app.get(
   async (req, res) => {
     try {
       const origin = getRequestOrigin(req);
-      const [settings, approved] = await Promise.all([
+      const [settings, approved, productsList] = await Promise.all([
         getPlatformSettingsRow(),
         getApprovedRestaurants(),
+        getStorefrontProducts().catch(() => []),
       ]);
       const sc = mergeStorefrontConfig(settings?.storefrontConfig);
       const verificationToken = (
@@ -11810,21 +11924,43 @@ app.get(
       ).trim();
       const sitemapXml = buildSitemapXml(
         origin,
-        approved.map((r) => ({ slug: r.slug, updatedAt: r.updatedAt }))
+        approved.map((r) => ({ slug: r.slug, updatedAt: r.updatedAt })),
+        SEO_SITEMAP_OPTIONS
       );
       const robotsTxt = buildRobotsTxt(origin);
+      const robotsOk = robotsTxt.includes('Sitemap:');
+      const indexedUrls = (sitemapXml.match(/<url>/g) || []).length;
+      const approvedShops = approved.filter((r) => r.storeType === 'shop').length;
+      const approvedRestaurants = approved.length - approvedShops;
+      const audit = buildSeoAuditReport({
+        origin,
+        titleEn: sc.seoTitleEn,
+        descriptionEn: sc.seoDescriptionEn,
+        keywords: sc.seoKeywords,
+        indexedUrls,
+        robotsOk,
+        googleVerificationConfigured: Boolean(verificationToken),
+        googleAnalyticsId: sc.googleAnalyticsId,
+        googleTagManagerId: sc.googleTagManagerId,
+        approvedStoresCount: approved.length,
+        menuItemsCount: productsList.length,
+      });
       res.json({
         ok: true,
         origin,
         sitemapUrl: `${origin}/sitemap.xml`,
         robotsUrl: `${origin}/robots.txt`,
-        indexedUrls: approved.length + 1,
+        indexedUrls,
+        approvedRestaurants,
+        approvedShops,
+        totalMenuItems: productsList.length,
         googleVerificationConfigured: Boolean(verificationToken),
         verificationPreview: verificationToken
           ? `${verificationToken.slice(0, 6)}...`
           : '',
         sitemapBytes: sitemapXml.length,
-        robotsOk: robotsTxt.includes('Sitemap:'),
+        robotsOk,
+        audit,
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'SEO verification check failed' });
@@ -13367,6 +13503,12 @@ async function injectDynamicSeoIntoHtml(
     const restSlug = typeof req.query.restaurant === 'string' ? req.query.restaurant.trim() : '';
     const areaQuery = typeof req.query.area === 'string' ? req.query.area.trim() : '';
     const cuisineQuery = typeof req.query.cuisine === 'string' ? req.query.cuisine.trim() : '';
+    const tabQuery =
+      typeof req.query.tab === 'string'
+        ? req.query.tab.trim().toLowerCase()
+        : req.path === '/shops'
+        ? 'shops'
+        : '';
 
     const trackingTags = {
       googleAnalyticsId: sc.googleAnalyticsId,
@@ -13378,14 +13520,20 @@ async function injectDynamicSeoIntoHtml(
       const restData = await withQuickSeoTimeout(getRestaurantBySlug(restSlug), null);
       if (restData?.restaurant) {
         const r = restData.restaurant;
+        const isShop = r.storeType === 'shop';
         const canonicalUrl = `${origin}/?restaurant=${encodeURIComponent(r.slug)}`;
         const ogImageUrl = resolveAbsoluteSeoUrl(origin, r.coverUrl, '/og-banner.jpg');
-        const title = `${r.name} — Menu & Online Order | Foodron BD`;
-        const description = `Order ${r.cuisine} online from ${r.name} in ${r.area}, Bangladesh. Fast delivery with bKash, Nagad & Cash on Delivery on Foodron BD.`;
+        const title = isShop
+          ? `${r.name} — Groceries & Online Order | Foodron BD`
+          : `${r.name} — Menu & Online Order | Foodron BD`;
+        const description = isShop
+          ? `Order groceries, ${r.cuisine} & daily essentials online from ${r.name} in ${r.area}, Bangladesh with fast delivery on Foodron BD.`
+          : `Order ${r.cuisine} online from ${r.name} in ${r.area}, Bangladesh. Fast delivery with bKash, Nagad & Cash on Delivery on Foodron BD.`;
+        const storeItems = Array.isArray(restData.items) ? restData.items : [];
         return injectDynamicSeoHead(html, {
           title,
           description,
-          keywords: `${r.name}, ${r.cuisine}, ${r.area} food delivery, ${sc.seoKeywords}`,
+          keywords: `${r.name}, ${r.cuisine}, ${r.area} ${isShop ? 'grocery delivery' : 'food delivery'}, ${sc.seoKeywords}`,
           canonicalUrl,
           ogImageUrl,
           siteName: 'Foodron BD',
@@ -13401,15 +13549,22 @@ async function injectDynamicSeoIntoHtml(
               '@type': 'BreadcrumbList',
               itemListElement: [
                 { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
-                { '@type': 'ListItem', position: 2, name: r.area || 'Dhaka', item: `${origin}/?area=${encodeURIComponent(r.area || 'Dhaka')}` },
+                isShop
+                  ? { '@type': 'ListItem', position: 2, name: 'Shops', item: `${origin}/?tab=shops` }
+                  : {
+                      '@type': 'ListItem',
+                      position: 2,
+                      name: r.area || 'Dhaka',
+                      item: `${origin}/?area=${encodeURIComponent(r.area || 'Dhaka')}`,
+                    },
                 { '@type': 'ListItem', position: 3, name: r.name, item: canonicalUrl },
               ],
             },
-              {
-              '@type': 'Restaurant',
+            {
+              '@type': isShop ? 'GroceryStore' : 'Restaurant',
               name: r.name,
               url: canonicalUrl,
-              servesCuisine: r.cuisine,
+              ...(isShop ? {} : { servesCuisine: r.cuisine }),
               telephone: r.phone || '+8801710000000',
               image: ogImageUrl,
               priceRange: r.priceTier || '৳৳',
@@ -13428,6 +13583,38 @@ async function injectDynamicSeoIntoHtml(
                 reviewCount: Math.max(1, Number(r.reviewCount) || 1),
               },
             },
+            ...(storeItems.length > 0
+              ? [
+                  {
+                    '@type': 'ItemList',
+                    name: `${r.name} Catalog`,
+                    numberOfItems: storeItems.length,
+                    itemListElement: storeItems.slice(0, 16).map((item, idx) => ({
+                      '@type': 'ListItem',
+                      position: idx + 1,
+                      url: canonicalUrl,
+                      item: buildProductRichJsonLdNode({
+                        origin,
+                        id: item.id,
+                        name: item.name,
+                        category: item.category,
+                        description: item.description,
+                        imageUrl: item.imageUrl,
+                        price: Number(item.price) || 0,
+                        discountPrice: item.discountPrice != null ? Number(item.discountPrice) : null,
+                        inStock: Boolean(item.inStock),
+                        isAvailable: true,
+                        deliveryFee: Number(r.deliveryFee) || 49,
+                        restaurantName: r.name,
+                        restaurantSlug: r.slug,
+                        restaurantCuisine: r.cuisine,
+                        rating: r.rating,
+                        reviewCount: r.reviewCount,
+                      }),
+                    })),
+                  },
+                ]
+              : []),
           ],
         });
       }
@@ -13437,6 +13624,54 @@ async function injectDynamicSeoIntoHtml(
     const approvedList = hasDatabaseConfig()
       ? await withQuickSeoTimeout(getApprovedRestaurants(), [])
       : [];
+
+    if (tabQuery === 'shops') {
+      const catLabel = cuisineQuery && cuisineQuery !== 'All' ? cuisineQuery : '';
+      const canonicalUrl = catLabel
+        ? `${origin}/?tab=shops&cuisine=${encodeURIComponent(catLabel)}`
+        : `${origin}/?tab=shops`;
+      const title = catLabel
+        ? `${catLabel} Shops & Online Delivery in Dhaka | Foodron BD`
+        : 'Foodron BD Shops — Online Grocery, Kacha Bazar & Pharmacy in Dhaka';
+      const description = catLabel
+        ? `Order ${catLabel} products online from trusted shops in Dhaka on Foodron BD with fast delivery & bKash/Nagad.`
+        : 'Shop groceries, kacha bazar vegetables, fresh fruits, meat, fish & pharmacy items online in Dhaka with Foodron BD.';
+      return injectDynamicSeoHead(html, {
+        title,
+        description,
+        keywords: `${catLabel ? `${catLabel}, ` : ''}grocery delivery dhaka, kacha bazar online, pharmacy delivery dhaka, ${sc.seoKeywords}`,
+        canonicalUrl,
+        ogImageUrl,
+        siteName: 'Foodron BD',
+        googleSiteVerification: rawToken,
+        trackingTags,
+        jsonLdGraph: [
+          {
+            '@type': 'CollectionPage',
+            name: title,
+            description,
+            url: canonicalUrl,
+          },
+          {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+              { '@type': 'ListItem', position: 2, name: 'Shops', item: `${origin}/?tab=shops` },
+              ...(catLabel
+                ? [{ '@type': 'ListItem', position: 3, name: catLabel, item: canonicalUrl }]
+                : []),
+            ],
+          },
+          ...buildDefaultSeoJsonLdGraph({
+            origin,
+            brandName: 'Foodron BD',
+            description,
+            ogImageUrl,
+            restaurants: approvedList.filter((r) => r.storeType === 'shop'),
+          }),
+        ],
+      });
+    }
 
     if (areaQuery || cuisineQuery) {
       const topic = areaQuery || cuisineQuery;
@@ -13483,10 +13718,10 @@ async function injectDynamicSeoIntoHtml(
     }
 
     return injectDynamicSeoHead(html, {
-      title: sc.seoTitleEn || 'Foodron BD — Order Food Online in Dhaka & Bangladesh',
+      title: sc.seoTitleEn || 'Foodron BD — Food & Grocery Delivery in Dhaka & Bangladesh',
       description:
         sc.seoDescriptionEn ||
-        'Order kacchi biriyani, burgers, pizza & kababs online across Dhaka & Bangladesh on Foodron BD with fast delivery, bKash & Nagad.',
+        'Order kacchi biriyani, burgers, pizza & fresh groceries across Dhaka & Bangladesh on Foodron BD. Fast delivery with bKash, Nagad & live tracking.',
       keywords: sc.seoKeywords,
       canonicalUrl: `${origin}/`,
       ogImageUrl,
@@ -13566,7 +13801,7 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
-    app.get(['/', '/index.html'], async (req, res, next) => {
+    app.get(['/', '/index.html', '/shops'], async (req, res, next) => {
       try {
         const rootHtmlPath = path.resolve(PROJECT_ROOT, 'index.html');
         let html = fs.readFileSync(rootHtmlPath, 'utf8');

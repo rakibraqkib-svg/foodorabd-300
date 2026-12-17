@@ -31,7 +31,9 @@ interface AuthContextValue {
   passwordRecoveryPending: boolean;
   completeSupabasePasswordRecovery: (newPassword: string) => Promise<void>;
   dismissPasswordRecovery: () => void;
-  signInSandboxPersona: (role: 'customer' | 'restaurant_owner' | 'rider') => Promise<AppUser>;
+  signInSandboxPersona: (
+    role: 'customer' | 'restaurant_owner' | 'shop_partner' | 'rider'
+  ) => Promise<AppUser>;
   signOut: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -405,7 +407,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signInSandboxPersona = useCallback(
-    async (role: 'customer' | 'restaurant_owner' | 'rider') => {
+    async (role: 'customer' | 'restaurant_owner' | 'shop_partner' | 'rider') => {
       setError(null);
       await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
       try {

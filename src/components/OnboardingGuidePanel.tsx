@@ -19,6 +19,7 @@ interface OnboardingGuidePanelProps {
   role: PartnerGuideRole;
   appLang: Lang;
   variant: 'banner' | 'full';
+  storeType?: 'restaurant' | 'shop';
   justCreatedAccount?: boolean;
   onOpenFullGuide?: () => void;
   onDismissBanner?: () => void;
@@ -29,12 +30,13 @@ export function OnboardingGuidePanel({
   role,
   appLang,
   variant,
+  storeType = 'restaurant',
   justCreatedAccount = false,
   onOpenFullGuide,
   onDismissBanner,
   onNavigateTab,
 }: OnboardingGuidePanelProps) {
-  const guide = useMemo(() => getPartnerGuide(role), [role]);
+  const guide = useMemo(() => getPartnerGuide(role, storeType), [role, storeType]);
   const [guideLang, setGuideLang] = useState<GuideLanguageMode>(() =>
     getDefaultGuideLanguageMode(appLang)
   );
@@ -67,7 +69,13 @@ export function OnboardingGuidePanel({
                   : guide.badgeEn}
               </span>
               <span aria-hidden="true">·</span>
-              <span>{role === 'rider' ? 'Rider Portal' : 'Restaurant Owner Portal'}</span>
+              <span>
+                {role === 'rider'
+                  ? 'Rider Portal'
+                  : storeType === 'shop'
+                  ? 'Shop Partner Portal'
+                  : 'Restaurant Owner Portal'}
+              </span>
               <span aria-hidden="true">·</span>
               <span>EN + বাংলা</span>
             </div>

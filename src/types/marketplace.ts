@@ -92,6 +92,9 @@ export interface FoodItem {
   variationsJson: Array<{ name: string; priceDelta: number }>;
   addonsJson: Array<{ name: string; price: number }>;
   inStock: boolean;
+  stockUnit?: string;
+  unitMeasure?: number | null;
+  stockQuantity?: number | null;
   isAvailable: boolean;
   isPopular: boolean;
   isVisibleOnStorefront: boolean;

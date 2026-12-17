@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   BarChart3,
   Barcode,
@@ -14,11 +15,14 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  LayoutDashboard,
   Loader2,
+  Mail,
   MapPin,
   MessageSquare,
   Navigation,
   Pencil,
+  Phone,
   Plus,
   RefreshCw,
   Search,
@@ -69,9 +73,11 @@ import {
 } from '../lib/order-security';
 import {
   buildDhakaZoneMapOverlays,
+  buildMessengerUrl,
   buildRestaurantZoneMapOverlay,
   buildRiderAssignedAreaOverlay,
   buildVendorAnalytics,
+  buildWhatsAppSupportUrl,
   CUISINE_PRESET_OPTIONS,
   DEFAULT_DELIVERY_FINANCIAL_CONFIG,
   type DeliveryFinancialConfig,
@@ -84,9 +90,20 @@ import {
   mergeDeliveryFinancialConfig,
   normalizeAddonsList,
   normalizeVariationsList,
+  PRIMARY_SUPER_ADMIN_EMAIL,
   type RestaurantZoneOverride,
   type RiderAssignedAreaOverride,
 } from '../lib/marketplace-logic';
+import { ProductStockControlBar } from './ProductStockControlBar';
+import {
+  getProductStockDisplayMeta,
+  inferProductPackMeta,
+  isProductLowStock,
+  PRODUCT_STOCK_UNITS,
+  resolveRestockPayloadForUnit,
+  sanitizePositiveDecimal,
+  type ProductStockUnit,
+} from '../lib/product-stock-logic';
 import {
   getCompassDirectionMeta,
   resolveVendorLiveMapState,
@@ -96,13 +113,18 @@ import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
 import { OnboardingGuidePanel } from './OnboardingGuidePanel';
+import { ShopPartnerOverview } from './ShopPartnerOverview';
 import { buildOrderBarcodeEntries } from '../lib/barcode';
 import { getGuideStorageKey, shouldAutoShowOnboardingGuide } from '../lib/partner-guides';
 import {
+  buildShopPartnerDashboardStats,
   normalizeStoreType,
   SHOP_CUISINE_PRESETS,
   SHOP_PRODUCT_CATEGORIES,
   type StoreType,
+  validateFullVendorOnboarding,
+  validateVendorOnboardingStep,
+  type VendorOnboardingDraft,
 } from '../lib/foodron-shops-logic';
 import type {
   AppUser,
@@ -152,6 +174,7 @@ interface VendorDashboardProps {
 }
 
 type VendorTab =
+  | 'overview'
   | 'orders'
   | 'menu'
   | 'offers'
@@ -204,7 +227,14 @@ export function VendorDashboard({
   const [unreadMessages, setUnreadMessages] = useState(0);
 
   const [showOnboarding, setShowOnboarding] = useState(initialOnboarding);
-  const [tab, setTab] = useState<VendorTab>('orders');
+  const [tab, setTab] = useState<VendorTab>(() =>
+    initialStoreType === 'shop' ? 'overview' : 'orders'
+  );
+  const userPickedTabRef = useRef(false);
+  const selectTab = useCallback((nextTab: VendorTab) => {
+    userPickedTabRef.current = true;
+    setTab(nextTab);
+  }, []);
   const [justRegisteredVendor, setJustRegisteredVendor] = useState(false);
   const [guideBannerDismissed, setGuideBannerDismissed] = useState(false);
   const [trendRange, setTrendRange] = useState<'daily' | 'monthly'>('daily');
@@ -248,7 +278,10 @@ export function VendorDashboard({
 
   // Menu & Stock filter + expandable tools
   const [menuSearch, setMenuSearch] = useState('');
-  const [stockFilter, setStockFilter] = useState<'all' | 'in_stock' | 'out_of_stock'>('all');
+  const [stockFilter, setStockFilter] = useState<'all' | 'in_stock' | 'low_stock' | 'out_of_stock'>(
+    'all'
+  );
+  const [stockUnitFilter, setStockUnitFilter] = useState<'all' | ProductStockUnit>('all');
   const [showAddProductPanel, setShowAddProductPanel] = useState(false);
   const [showPosSyncPanel, setShowPosSyncPanel] = useState(false);
   const [targetStoreId, setTargetStoreId] = useState<number>(0);
@@ -321,6 +354,7 @@ export function VendorDashboard({
   const [regLogoUrl, setRegLogoUrl] = useState('');
   const [regCoverUrl, setRegCoverUrl] = useState('');
   const [submittingReg, setSubmittingReg] = useState(false);
+  const [onboardingStepError, setOnboardingStepError] = useState<string | null>(null);
 
   // Add Branch modal state (1 restaurant per owner, unlimited branches)
   const [showAddBranchModal, setShowAddBranchModal] = useState(false);
@@ -346,6 +380,11 @@ export function VendorDashboard({
   const [newDesc, setNewDesc] = useState('');
   const [newPrice, setNewPrice] = useState('350');
   const [newDiscountPrice, setNewDiscountPrice] = useState('');
+  const [newStockUnit, setNewStockUnit] = useState<ProductStockUnit>(
+    initialStoreType === 'shop' ? 'kg' : 'pcs'
+  );
+  const [newUnitMeasure, setNewUnitMeasure] = useState<string>('1');
+  const [newStockQuantity, setNewStockQuantity] = useState<string>('25');
   const [newImageUrl, setNewImageUrl] = useState('');
   const [newVariations, setNewVariations] = useState<Array<{ name: string; priceDelta: number }>>([
     { name: 'Regular', priceDelta: 0 },
@@ -579,6 +618,12 @@ export function VendorDashboard({
         if (!silent) setRevealedApiKey('');
 
         if (res.restaurant) {
+          if (
+            !userPickedTabRef.current &&
+            normalizeStoreType(res.restaurant.storeType) === 'shop'
+          ) {
+            setTab('overview');
+          }
           if (targetId !== -1) {
             setSelectedRestaurantId(res.restaurant.id);
           }
@@ -679,6 +724,26 @@ export function VendorDashboard({
     setBranchCopyMenu(true);
     setShowAddBranchModal(true);
   }, [primaryOwnedRestaurant, restaurant]);
+
+  useEffect(() => {
+    setStoreType(initialStoreType);
+    setCuisine((prev) => {
+      if (initialStoreType === 'shop' && (CUISINE_PRESET_OPTIONS as readonly string[]).includes(prev)) {
+        return 'Supermarket';
+      }
+      if (initialStoreType === 'restaurant' && (SHOP_CUISINE_PRESETS as readonly string[]).includes(prev)) {
+        return 'Bangladeshi';
+      }
+      return prev;
+    });
+  }, [initialStoreType]);
+
+  useEffect(() => {
+    if (user.fullName && !ownerName.trim()) setOwnerName(user.fullName);
+    if (user.email && (!email.trim() || email === 'partner@restaurant.bd')) {
+      setEmail(user.email);
+    }
+  }, [user.fullName, user.email]);
 
   useEffect(() => {
     if (initialOnboarding && !isSuperAdmin && ownRestaurantIds.length >= 1) {
@@ -800,30 +865,66 @@ export function VendorDashboard({
     },
   });
 
+  const currentOnboardingDraft = useMemo<VendorOnboardingDraft>(
+    () => ({
+      storeType,
+      ownerName,
+      restName,
+      restNameBn,
+      cuisine,
+      area,
+      address,
+      phone,
+      email,
+      tradeLicense,
+      nidNumber,
+      payoutMethod,
+      payoutAccount,
+    }),
+    [
+      storeType,
+      ownerName,
+      restName,
+      restNameBn,
+      cuisine,
+      area,
+      address,
+      phone,
+      email,
+      tradeLicense,
+      nidNumber,
+      payoutMethod,
+      payoutAccount,
+    ]
+  );
+
+  const goToOnboardingStep = (targetStep: 1 | 2 | 3) => {
+    setOnboardingStepError(null);
+    if (targetStep <= step) {
+      setStep(targetStep);
+      return;
+    }
+    for (let s = 1 as 1 | 2 | 3; s < targetStep; s = (s + 1) as 1 | 2 | 3) {
+      const check = validateVendorOnboardingStep(s, currentOnboardingDraft, lang);
+      if (!check.valid) {
+        setStep(check.step);
+        setOnboardingStepError(check.message);
+        return;
+      }
+    }
+    setStep(targetStep);
+  };
+
   const handleRegisterRestaurant = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
-    const phoneCheck = validateBangladeshPhone(phone);
-    if (phoneCheck.valid === false) {
-      showNotice(phoneCheck.reason, false);
+    setOnboardingStepError(null);
+    const fullCheck = validateFullVendorOnboarding(currentOnboardingDraft, lang);
+    if (!fullCheck.valid) {
+      setStep(fullCheck.step);
+      setOnboardingStepError(fullCheck.message);
+      showNotice(fullCheck.message, false);
       return;
-    }
-    const tradeCheck = validateBangladeshTradeLicense(tradeLicense, { required: true });
-    if (tradeCheck.valid === false) {
-      showNotice(tradeCheck.reason, false);
-      return;
-    }
-    const nidCheck = validateBangladeshNid(nidNumber, { required: true });
-    if (nidCheck.valid === false) {
-      showNotice(nidCheck.reason, false);
-      return;
-    }
-    if (['bkash', 'nagad', 'rocket', 'upay'].includes(payoutMethod.trim().toLowerCase())) {
-      const payoutPhoneCheck = validateBangladeshPhone(payoutAccount);
-      if (payoutPhoneCheck.valid === false) {
-        showNotice(`Invalid ${payoutMethod} account: ${payoutPhoneCheck.reason}`, false);
-        return;
-      }
     }
     setSubmittingReg(true);
     try {
@@ -886,7 +987,9 @@ export function VendorDashboard({
       );
       await loadWorkspace(res.restaurant.id);
     } catch (err: unknown) {
-      showNotice(err instanceof Error ? err.message : 'Registration failed', false);
+      const errMsg = err instanceof Error ? err.message : 'Registration failed';
+      setOnboardingStepError(errMsg);
+      showNotice(errMsg, false);
     } finally {
       setSubmittingReg(false);
     }
@@ -1037,6 +1140,9 @@ export function VendorDashboard({
     try {
       const cleanedVars = normalizeVariationsList(newVariations, true);
       const cleanedAddons = normalizeAddonsList(newAddons);
+      const parsedMeasure = sanitizePositiveDecimal(newUnitMeasure, false);
+      const parsedStockQty =
+        newStockQuantity.trim() === '' ? null : sanitizePositiveDecimal(newStockQuantity, true);
       await apiFetch('/api/vendor/menu', {
         method: 'POST',
         body: JSON.stringify({
@@ -1048,6 +1154,10 @@ export function VendorDashboard({
           imageUrl: newImageUrl.trim() || targetRest.coverUrl,
           price: Number(newPrice) || 250,
           discountPrice: newDiscountPrice ? Number(newDiscountPrice) : null,
+          stockUnit: newStockUnit,
+          unitMeasure: parsedMeasure,
+          stockQuantity: parsedStockQty,
+          inStock: parsedStockQty === null ? true : parsedStockQty > 0,
           variationsJson: cleanedVars,
           addonsJson: cleanedAddons,
           isPopular: true,
@@ -1057,14 +1167,17 @@ export function VendorDashboard({
       setNewNameBn('');
       setNewDesc('');
       setNewDiscountPrice('');
+      setNewStockUnit(isShopWorkspace ? 'kg' : 'pcs');
+      setNewUnitMeasure('1');
+      setNewStockQuantity('25');
       setNewImageUrl('');
       setNewVariations([{ name: 'Regular', priceDelta: 0 }]);
       setNewAddons([]);
       setShowAddProductPanel(false);
       showNotice(
         lang === 'bn'
-          ? 'নতুন খাবার ও ভ্যারিয়েন্ট মেনুতে যুক্ত হয়েছে।'
-          : 'New menu item & variants published.',
+          ? 'নতুন পণ্য, ইউনিট ও স্টক মেনুতে যুক্ত হয়েছে।'
+          : 'New product, unit & stock published.',
         true
       );
       await loadWorkspace(selectedRestaurantId);
@@ -1083,6 +1196,12 @@ export function VendorDashboard({
     try {
       const cleanedVars = normalizeVariationsList(editingItem.variationsJson, true);
       const cleanedAddons = normalizeAddonsList(editingItem.addonsJson);
+      const cleanedQty =
+        editingItem.stockQuantity === null || editingItem.stockQuantity === undefined
+          ? null
+          : sanitizePositiveDecimal(editingItem.stockQuantity, true);
+      const cleanedMeasure = sanitizePositiveDecimal(editingItem.unitMeasure, false);
+      const syncedInStock = cleanedQty === 0 ? false : cleanedQty !== null && cleanedQty > 0 ? true : editingItem.inStock;
       await apiFetch(`/api/vendor/menu/${editingItem.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
@@ -1093,18 +1212,21 @@ export function VendorDashboard({
           imageUrl: editingItem.imageUrl,
           price: Number(editingItem.price),
           discountPrice: editingItem.discountPrice ? Number(editingItem.discountPrice) : null,
+          stockUnit: editingItem.stockUnit || 'pcs',
+          unitMeasure: cleanedMeasure,
+          stockQuantity: cleanedQty,
           variationsJson: cleanedVars,
           addonsJson: cleanedAddons,
           isPopular: editingItem.isPopular,
-          inStock: editingItem.inStock,
+          inStock: syncedInStock,
           isAvailable: editingItem.isAvailable,
         }),
       });
       setEditingItem(null);
       showNotice(
         lang === 'bn'
-          ? 'প্রোডাক্ট, ভ্যারিয়েন্ট ও স্টক আপডেট হয়েছে।'
-          : 'Product details, variants & stock updated.',
+          ? 'প্রোডাক্ট, ইউনিট, ভ্যারিয়েন্ট ও স্টক আপডেট হয়েছে।'
+          : 'Product details, unit & stock updated.',
         true
       );
       await loadWorkspace(selectedRestaurantId);
@@ -1140,9 +1262,13 @@ export function VendorDashboard({
     const key = `stock-${nextInStock ? 'in' : 'out'}-${item.id}`;
     await withBusy(key, async () => {
       try {
+        const restockPatch =
+          nextInStock && item.stockQuantity === 0
+            ? resolveRestockPayloadForUnit(item.stockUnit, item.stockQuantity)
+            : { inStock: nextInStock };
         await apiFetch(`/api/vendor/menu/${item.id}`, {
           method: 'PATCH',
-          body: JSON.stringify({ inStock: nextInStock }),
+          body: JSON.stringify(restockPatch),
         });
         const stockMeta = getDishStockStatusMeta(nextInStock, item.isAvailable, lang);
         showNotice(
@@ -1155,6 +1281,46 @@ export function VendorDashboard({
         await onMenuMutated?.();
       } catch (err: unknown) {
         showNotice(err instanceof Error ? err.message : 'Could not update stock', false);
+      }
+    });
+  };
+
+  const handleUpdateItemStockDetails = async (
+    item: FoodItem,
+    patch: {
+      inStock?: boolean;
+      stockUnit?: ProductStockUnit;
+      stockQuantity?: number | null;
+      unitMeasure?: number | null;
+    }
+  ) => {
+    const key = `stock-detail-${item.id}`;
+    await withBusy(key, async () => {
+      try {
+        await apiFetch(`/api/vendor/menu/${item.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        });
+        const nextDisplay = getProductStockDisplayMeta({
+          inStock: patch.inStock ?? item.inStock,
+          isAvailable: item.isAvailable,
+          stockQuantity:
+            patch.stockQuantity !== undefined ? patch.stockQuantity : item.stockQuantity,
+          stockUnit: patch.stockUnit ?? item.stockUnit,
+          unitMeasure: patch.unitMeasure !== undefined ? patch.unitMeasure : item.unitMeasure,
+          productName: item.name,
+          lang,
+        });
+        showNotice(
+          lang === 'bn'
+            ? `${item.nameBn}: ${nextDisplay.label}`
+            : `${item.name}: ${nextDisplay.label}`,
+          true
+        );
+        await loadWorkspace(selectedRestaurantId, true);
+        await onMenuMutated?.();
+      } catch (err: unknown) {
+        showNotice(err instanceof Error ? err.message : 'Could not update unit stock', false);
       }
     });
   };
@@ -1460,6 +1626,7 @@ export function VendorDashboard({
       });
       setMessages((prev) => [...prev, res.message]);
       setMsgText('');
+      emitLocalRealtimeSignal('message:created', { restaurantId: targetRestId });
       setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     } catch (err: unknown) {
       showNotice(err instanceof Error ? err.message : 'Failed to send message to Admin', false);
@@ -1911,19 +2078,32 @@ export function VendorDashboard({
   // Filtered Menu Items & Stock counts
   const stockStats = useMemo(() => {
     const total = menuItems.length;
-    const inStock = menuItems.filter((m) => m.inStock).length;
-    const outOfStock = menuItems.filter((m) => !m.inStock).length;
+    const inStock = menuItems.filter(
+      (m) => m.inStock && (m.stockQuantity === null || m.stockQuantity === undefined || m.stockQuantity > 0)
+    ).length;
+    const lowStock = menuItems.filter((m) =>
+      isProductLowStock(m.inStock, m.stockQuantity, m.stockUnit)
+    ).length;
+    const outOfStock = menuItems.filter((m) => !m.inStock || m.stockQuantity === 0).length;
     const hidden = menuItems.filter(
       (m) => !m.isAvailable || m.isVisibleOnStorefront === false
     ).length;
-    return { total, inStock, outOfStock, hidden };
+    return { total, inStock, lowStock, outOfStock, hidden };
   }, [menuItems]);
 
   const filteredMenuItems = useMemo(() => {
     const q = menuSearch.trim().toLowerCase();
     return menuItems.filter((item) => {
-      if (stockFilter === 'in_stock' && !item.inStock) return false;
-      if (stockFilter === 'out_of_stock' && item.inStock) return false;
+      const isOut = !item.inStock || item.stockQuantity === 0;
+      if (stockFilter === 'in_stock' && isOut) return false;
+      if (stockFilter === 'low_stock' && !isProductLowStock(item.inStock, item.stockQuantity, item.stockUnit)) {
+        return false;
+      }
+      if (stockFilter === 'out_of_stock' && !isOut) return false;
+      if (stockUnitFilter !== 'all') {
+        const resolved = inferProductPackMeta(item.name, item.stockUnit, item.unitMeasure).stockUnit;
+        if (resolved !== stockUnitFilter) return false;
+      }
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
@@ -1932,7 +2112,7 @@ export function VendorDashboard({
         (item.restaurantName || '').toLowerCase().includes(q)
       );
     });
-  }, [menuItems, menuSearch, stockFilter]);
+  }, [menuItems, menuSearch, stockFilter, stockUnitFilter]);
 
   const pendingRiderAppsCount = riderApps.filter((a) => a.status === 'pending').length;
   const ownRiders = useMemo(
@@ -1991,6 +2171,19 @@ export function VendorDashboard({
         : item.name,
   }));
 
+  const shopOverviewStats = useMemo(
+    () =>
+      buildShopPartnerDashboardStats({
+        store: activeStoreForActions || restaurant,
+        menuItems,
+        orders,
+        ledger,
+        payouts,
+        unreadMessages,
+      }),
+    [activeStoreForActions, restaurant, menuItems, orders, ledger, payouts, unreadMessages]
+  );
+
   const navItems: Array<{
     id: VendorTab;
     labelBn: string;
@@ -1999,6 +2192,12 @@ export function VendorDashboard({
     badge?: number;
     badgeTone?: 'pink' | 'amber';
   }> = [
+    {
+      id: 'overview',
+      labelBn: isShopWorkspace ? 'শপ ড্যাশবোর্ড' : 'ড্যাশবোর্ড ওভারভিউ',
+      labelEn: isShopWorkspace ? 'Shop Dashboard' : 'Dashboard Overview',
+      icon: LayoutDashboard,
+    },
     {
       id: 'orders',
       labelBn: 'অর্ডার ও ডিসপ্যাচ',
@@ -2044,8 +2243,8 @@ export function VendorDashboard({
     },
     {
       id: 'messages',
-      labelBn: 'অ্যাডমিন মেসেজ',
-      labelEn: 'Message Admin',
+      labelBn: 'অ্যাডমিন যোগাযোগ',
+      labelEn: 'Contact Admin',
       icon: MessageSquare,
       badge: unreadMessages > 0 ? unreadMessages : undefined,
       badgeTone: 'pink',
@@ -2580,7 +2779,13 @@ export function VendorDashboard({
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10">
         <div className="h-44 rounded-2xl bg-white border border-neutral-200 flex items-center justify-center text-sm text-neutral-500">
-          {lang === 'bn' ? 'রেস্টুরেন্ট ড্যাশবোর্ড লোড হচ্ছে...' : 'Loading Restaurant Partner Hub...'}
+          {initialStoreType === 'shop' || isShopWorkspace
+            ? lang === 'bn'
+              ? 'শপ পার্টনার ড্যাশবোর্ড লোড হচ্ছে...'
+              : 'Loading Shop Partner Hub...'
+            : lang === 'bn'
+            ? 'রেস্টুরেন্ট ড্যাশবোর্ড লোড হচ্ছে...'
+            : 'Loading Restaurant Partner Hub...'}
         </div>
       </div>
     );
@@ -2618,8 +2823,8 @@ export function VendorDashboard({
                   <h1 className="text-sm sm:text-base font-bold text-[#2E3138] leading-tight">
                     {isAllStoresView
                       ? lang === 'bn'
-                        ? `সকল নিজস্ব রেস্টুরেন্ট (${allRestaurants.length})`
-                        : `All My Restaurants (${allRestaurants.length})`
+                        ? `সকল নিজস্ব স্টোর (${allRestaurants.length})`
+                        : `All My Stores & Shops (${allRestaurants.length})`
                       : lang === 'bn'
                       ? restaurant.nameBn
                       : restaurant.name}
@@ -2756,6 +2961,37 @@ export function VendorDashboard({
           {restaurant && (
             <button
               type="button"
+              data-testid="vendor-header-contact-admin-btn"
+              onClick={() => {
+                setShowOnboarding(false);
+                setTab('messages');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                tab === 'messages' && !showOnboarding
+                  ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                  : 'bg-[#FFF0F6] text-[#E21B70] border-[#E21B70]/30 hover:bg-[#FFE4EF]'
+              }`}
+              title={lang === 'bn' ? 'অ্যাডমিনের সাথে যোগাযোগ করুন' : 'Contact Platform Admin'}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'অ্যাডমিন যোগাযোগ' : 'Contact Admin'}</span>
+              {unreadMessages > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
+                    tab === 'messages' && !showOnboarding
+                      ? 'bg-white/25 text-white'
+                      : 'bg-[#E21B70] text-white'
+                  }`}
+                >
+                  {unreadMessages}
+                </span>
+              )}
+            </button>
+          )}
+
+          {restaurant && (
+            <button
+              type="button"
               onClick={openAddBranchModal}
               className="px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold inline-flex items-center gap-1"
             >
@@ -2863,11 +3099,11 @@ export function VendorDashboard({
               <button
                 key={s.id}
                 type="button"
-                onClick={() => setStep(s.id)}
+                onClick={() => goToOnboardingStep(s.id)}
                 className={`py-2.5 px-3 rounded-xl border text-center ${
                   step === s.id
                     ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
-                    : 'border-neutral-200 text-neutral-600'
+                    : 'border-neutral-200 text-neutral-600 hover:border-neutral-300'
                 }`}
               >
                 {s.label}
@@ -2875,7 +3111,7 @@ export function VendorDashboard({
             ))}
           </div>
 
-          <form onSubmit={handleRegisterRestaurant} className="space-y-4">
+          <form onSubmit={handleRegisterRestaurant} noValidate className="space-y-4">
             {step === 1 && (
               <div className="space-y-3">
                 {/* Store Type Selection (Restaurant vs Shop/Dokandar) */}
@@ -2946,8 +3182,12 @@ export function VendorDashboard({
                     </label>
                     <input
                       required
+                      data-testid="onboarding-owner-name-input"
                       value={ownerName}
-                      onChange={(e) => setOwnerName(e.target.value)}
+                      onChange={(e) => {
+                        setOwnerName(e.target.value);
+                        setOnboardingStepError(null);
+                      }}
                       className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                     />
                   </div>
@@ -3001,8 +3241,12 @@ export function VendorDashboard({
                     </label>
                     <input
                       required
+                      data-testid="onboarding-store-name-input"
                       value={restName}
-                      onChange={(e) => setRestName(e.target.value)}
+                      onChange={(e) => {
+                        setRestName(e.target.value);
+                        setOnboardingStepError(null);
+                      }}
                       placeholder={
                         isShopOnboarding
                           ? 'e.g. Mohakhali Kacha Bazar Fresh'
@@ -3013,12 +3257,20 @@ export function VendorDashboard({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                      {isShopOnboarding ? 'শপ / দোকানের নাম (বাংলা)' : 'রেস্টুরেন্টের নাম (বাংলা)'}
+                      {isShopOnboarding
+                        ? lang === 'bn'
+                          ? 'শপ / দোকানের নাম (বাংলা — ঐচ্ছিক)'
+                          : 'Shop Name (Bangla — Optional)'
+                        : lang === 'bn'
+                        ? 'রেস্টুরেন্টের নাম (বাংলা — ঐচ্ছিক)'
+                        : 'Restaurant Name (Bangla — Optional)'}
                     </label>
                     <input
-                      required
                       value={restNameBn}
-                      onChange={(e) => setRestNameBn(e.target.value)}
+                      onChange={(e) => {
+                        setRestNameBn(e.target.value);
+                        setOnboardingStepError(null);
+                      }}
                       placeholder={
                         isShopOnboarding
                           ? 'যেমন: মহাখালী কাঁচাবাজার ফ্রেশ'
@@ -3033,11 +3285,11 @@ export function VendorDashboard({
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
                     {isShopOnboarding
                       ? lang === 'bn'
-                        ? 'শপ বিবরণ'
-                        : 'Shop Description'
+                        ? 'শপ বিবরণ (ঐচ্ছিক)'
+                        : 'Shop Description (Optional)'
                       : lang === 'bn'
-                      ? 'রেস্টুরেন্ট বিবরণ'
-                      : 'Short Description'}
+                      ? 'রেস্টুরেন্ট বিবরণ (ঐচ্ছিক)'
+                      : 'Short Description (Optional)'}
                   </label>
                   <textarea
                     rows={2}
@@ -3131,13 +3383,25 @@ export function VendorDashboard({
                   </div>
                 </div>
 
+                {onboardingStepError && (
+                  <div
+                    role="alert"
+                    data-testid="onboarding-step-error"
+                    className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{onboardingStepError}</span>
+                  </div>
+                )}
+
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={() => setStep(2)}
-                    className="px-5 py-2.5 rounded-xl bg-[#E21B70] text-white text-xs font-semibold"
+                    data-testid="onboarding-next-step2-btn"
+                    onClick={() => goToOnboardingStep(2)}
+                    className="px-5 py-2.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold"
                   >
-                    {lang === 'bn' ? 'পরবর্তী ধাপ' : 'Next: Location'} →
+                    {lang === 'bn' ? 'পরবর্তী ধাপ: ঠিকানা' : 'Next: Location'} →
                   </button>
                 </div>
               </div>
@@ -3185,19 +3449,35 @@ export function VendorDashboard({
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                      {isShopOnboarding
-                        ? lang === 'bn'
-                          ? 'বিস্তারিত শপ / দোকানের ঠিকানা'
-                          : 'Full Shop Address'
-                        : lang === 'bn'
-                        ? 'বিস্তারিত কিচেন ঠিকানা'
-                        : 'Full Kitchen Address'}
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-semibold text-neutral-700">
+                        {isShopOnboarding
+                          ? lang === 'bn'
+                            ? 'বিস্তারিত শপ / দোকানের ঠিকানা'
+                            : 'Full Shop Address'
+                          : lang === 'bn'
+                          ? 'বিস্তারিত কিচেন ঠিকানা'
+                          : 'Full Kitchen Address'}
+                      </label>
+                      <button
+                        type="button"
+                        data-testid="onboarding-fill-area-address-btn"
+                        onClick={() => {
+                          setAddress(`${area}, Dhaka, Bangladesh`);
+                          setOnboardingStepError(null);
+                        }}
+                        className="text-[11px] font-bold text-[#E21B70] hover:underline"
+                      >
+                        {lang === 'bn' ? 'এলাকার ঠিকানা বসান' : 'Use Selected Area'}
+                      </button>
+                    </div>
                     <input
                       required
                       value={address}
-                      onChange={(e) => setAddress(e.target.value)}
+                      onChange={(e) => {
+                        setAddress(e.target.value);
+                        setOnboardingStepError(null);
+                      }}
                       placeholder={`Road 12, House 8, ${area}, Bangladesh`}
                       className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                     />
@@ -3240,18 +3520,30 @@ export function VendorDashboard({
                   }}
                 />
 
+                {onboardingStepError && (
+                  <div
+                    role="alert"
+                    data-testid="onboarding-step-error"
+                    className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{onboardingStepError}</span>
+                  </div>
+                )}
+
                 <div className="flex justify-between">
                   <button
                     type="button"
-                    onClick={() => setStep(1)}
+                    onClick={() => goToOnboardingStep(1)}
                     className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold"
                   >
                     ← {lang === 'bn' ? 'পূর্ববর্তী' : 'Back'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setStep(3)}
-                    className="px-5 py-2.5 rounded-xl bg-[#E21B70] text-white text-xs font-semibold"
+                    data-testid="onboarding-next-step3-btn"
+                    onClick={() => goToOnboardingStep(3)}
+                    className="px-5 py-2.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold"
                   >
                     {lang === 'bn' ? 'পরবর্তী: লাইসেন্স ও পেআউট' : 'Next: KYC & Payouts'} →
                   </button>
@@ -3385,16 +3677,49 @@ export function VendorDashboard({
                   </div>
                 </div>
 
+                <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="space-y-0.5 text-emerald-900">
+                    <p className="font-bold flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>
+                        {restName || (isShopOnboarding ? 'New Shop' : 'New Restaurant')} · {cuisine}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-emerald-800">
+                      {area} — {address || (lang === 'bn' ? 'ঠিকানা দিন' : 'Address needed')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => goToOnboardingStep(1)}
+                    className="text-[11px] font-bold text-[#E21B70] hover:underline"
+                  >
+                    {lang === 'bn' ? 'তথ্য এডিট করুন' : 'Edit Profile'}
+                  </button>
+                </div>
+
+                {onboardingStepError && (
+                  <div
+                    role="alert"
+                    data-testid="onboarding-step-error"
+                    className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{onboardingStepError}</span>
+                  </div>
+                )}
+
                 <div className="flex justify-between pt-2">
                   <button
                     type="button"
-                    onClick={() => setStep(2)}
+                    onClick={() => goToOnboardingStep(2)}
                     className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold"
                   >
                     ← {lang === 'bn' ? 'পূর্ববর্তী' : 'Back'}
                   </button>
                   <button
                     type="submit"
+                    data-testid="onboarding-submit-btn"
                     disabled={submittingReg}
                     className="px-6 py-2.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold disabled:opacity-50"
                   >
@@ -3402,6 +3727,10 @@ export function VendorDashboard({
                       ? lang === 'bn'
                         ? 'আবেদন জমা হচ্ছে...'
                         : 'Submitting...'
+                      : isShopOnboarding
+                      ? lang === 'bn'
+                        ? 'শপ পার্টনার আবেদন জমা দিন'
+                        : 'Submit Shop Partner Application'
                       : lang === 'bn'
                       ? 'আবেদন জমা দিন'
                       : 'Submit Partner Application'}
@@ -3410,6 +3739,77 @@ export function VendorDashboard({
               </div>
             )}
           </form>
+
+          <div
+            data-testid="vendor-onboarding-contact-admin"
+            className="rounded-2xl border border-[#E21B70]/25 bg-[#FFF0F6]/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold text-[#2E3138] flex items-center gap-1.5">
+                <MessageSquare className="w-3.5 h-3.5 text-[#E21B70]" />
+                <span>
+                  {lang === 'bn'
+                    ? 'অনুমোদন বা সেটআপে সহায়তা প্রয়োজন? সরাসরি অ্যাডমিনের সাথে যোগাযোগ করুন'
+                    : 'Need Help or Store Approval? Contact Platform Admin Directly'}
+                </span>
+              </p>
+              <p className="text-[11px] text-neutral-600">
+                {lang === 'bn'
+                  ? 'যেকোনো রেস্টুরেন্ট বা শপ পার্টনার আবেদন, ডকুমেন্ট ভেরিফিকেশন বা মেনু সেটআপে অ্যাডমিন টিম সরাসরি সাহায্য করে।'
+                  : 'All restaurants and shops can reach Platform Admin for approval updates, verification, or setup help.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {restaurant && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowOnboarding(false);
+                    setTab('messages');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'লাইভ চ্যাট' : 'Live Admin Chat'}</span>
+                </button>
+              )}
+              <a
+                href="tel:+8801712345678"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 text-xs font-semibold text-[#2E3138]"
+              >
+                <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                <span>+8801712345678</span>
+              </a>
+              <a
+                href={buildWhatsAppSupportUrl(
+                  '8801712345678',
+                  `Hello Foodron BD Admin! Partner inquiry from ${user.fullName || user.email}`
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-xs font-semibold text-emerald-800"
+              >
+                <span>WhatsApp</span>
+              </a>
+              <a
+                href={buildMessengerUrl()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-200 hover:bg-sky-100 text-xs font-semibold text-sky-800"
+              >
+                <span>Messenger</span>
+              </a>
+              <a
+                href={`mailto:${PRIMARY_SUPER_ADMIN_EMAIL}?subject=${encodeURIComponent(
+                  'Foodron BD Partner Support'
+                )}`}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 text-xs font-semibold text-neutral-700"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#E21B70]" />
+                <span>Email</span>
+              </a>
+            </div>
+          </div>
         </div>
       ) : (
         <>
@@ -3466,7 +3866,13 @@ export function VendorDashboard({
             <aside className="hidden lg:flex w-[240px] shrink-0 flex-col gap-3 sticky top-20">
               <div className="bg-white rounded-2xl border border-neutral-200 p-3 space-y-1">
                 <p className="px-2.5 pt-1 pb-2 text-[11px] font-bold uppercase tracking-wider text-neutral-400">
-                  {lang === 'bn' ? 'রেস্টুরেন্ট ওয়ার্কস্পেস' : 'Restaurant Hub'}
+                  {isShopWorkspace
+                    ? lang === 'bn'
+                      ? 'শপ ওয়ার্কস্পেস'
+                      : 'Shop Hub'
+                    : lang === 'bn'
+                    ? 'স্টোর ওয়ার্কস্পেস'
+                    : 'Store & Shop Hub'}
                 </p>
                 {navItems.map((item) => {
                   const Icon = item.icon;
@@ -3476,7 +3882,7 @@ export function VendorDashboard({
                       key={item.id}
                       type="button"
                       data-testid={`vendor-nav-${item.id}`}
-                      onClick={() => setTab(item.id)}
+                      onClick={() => selectTab(item.id)}
                       className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${
                         active
                           ? 'bg-[#E21B70] text-white'
@@ -3515,7 +3921,11 @@ export function VendorDashboard({
                   </span>
                 </div>
                 <p className="text-[11px] text-neutral-500 leading-relaxed">
-                  {lang === 'bn'
+                  {isShopWorkspace
+                    ? lang === 'bn'
+                      ? 'আপনি শুধুমাত্র আপনার নিজের শপের অর্ডার, প্রোডাক্ট স্টক, রাইডার নিয়োগ ও অ্যাডমিন মেসেজ দেখতে ও পরিচালনা করতে পারবেন।'
+                      : 'Orders, product inventory, rider dispatch, job posts, and admin messages are strictly scoped to your owned shop(s).'
+                    : lang === 'bn'
                     ? 'আপনি শুধুমাত্র আপনার নিজের রেস্টুরেন্টের অর্ডার, স্টক, রাইডার নিয়োগ ও অ্যাডমিন মেসেজ দেখতে ও পরিচালনা করতে পারবেন।'
                     : 'Orders, product stock, rider dispatch, job posts, and admin messages are strictly scoped to your owned restaurant(s).'}
                 </p>
@@ -3533,7 +3943,7 @@ export function VendorDashboard({
                       key={item.id}
                       type="button"
                       data-testid={`vendor-mobile-nav-${item.id}`}
-                      onClick={() => setTab(item.id)}
+                      onClick={() => selectTab(item.id)}
                       className={`px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border whitespace-nowrap ${
                         active
                           ? 'bg-[#E21B70] text-white border-[#E21B70]'
@@ -3604,9 +4014,10 @@ export function VendorDashboard({
                     role="vendor"
                     appLang={lang}
                     variant="banner"
+                    storeType={isShopWorkspace ? 'shop' : 'restaurant'}
                     justCreatedAccount={justRegisteredVendor}
                     onOpenFullGuide={() => {
-                      setTab('guide');
+                      selectTab('guide');
                       setJustRegisteredVendor(false);
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
@@ -3623,6 +4034,79 @@ export function VendorDashboard({
                 );
               })()}
 
+              {restaurant && restaurant.status === 'pending' && (
+                <div
+                  data-testid="vendor-pending-approval-banner"
+                  className="rounded-2xl border border-amber-200 bg-amber-50/90 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="space-y-0.5">
+                    <p className="text-xs sm:text-sm font-bold text-amber-900">
+                      {isShopWorkspace
+                        ? lang === 'bn'
+                          ? 'আপনার শপ অ্যাকাউন্ট অনুমোদনের অপেক্ষায় আছে'
+                          : 'Your Shop Partner Account is Pending Admin Approval'
+                        : lang === 'bn'
+                        ? 'আপনার পার্টনার অ্যাকাউন্ট অনুমোদনের অপেক্ষায় আছে'
+                        : 'Your Partner Account is Pending Admin Approval'}
+                    </p>
+                    <p className="text-[11px] text-amber-800">
+                      {isShopWorkspace
+                        ? lang === 'bn'
+                          ? 'অনুমোদনের আগেই আপনি শপের পণ্য ও স্টক যোগ করতে পারেন এবং দ্রুত অনুমোদনের জন্য অ্যাডমিনকে মেসেজ পাঠাতে পারেন।'
+                          : 'While awaiting approval, you can add your Shop products & stock or contact Admin directly for fast review.'
+                        : lang === 'bn'
+                        ? 'অনুমোদনের আগেই আপনি মেনু যোগ করতে পারেন বা অ্যাডমিনের সাথে যোগাযোগ করতে পারেন।'
+                        : 'While awaiting approval, you can set up your menu or message Admin directly.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setTab('menu')}
+                      className="px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold"
+                    >
+                      {isShopWorkspace
+                        ? lang === 'bn'
+                          ? 'শপের পণ্য যোগ করুন'
+                          : 'Add Shop Products'
+                        : lang === 'bn'
+                        ? 'মেনু যোগ করুন'
+                        : 'Add Menu Items'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab('messages')}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-semibold"
+                    >
+                      {lang === 'bn' ? 'অ্যাডমিনের সাথে যোগাযোগ' : 'Contact Admin'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ---------------- TAB 0: SHOP / PARTNER DASHBOARD OVERVIEW ---------------- */}
+              {tab === 'overview' && (
+                <ShopPartnerOverview
+                  lang={lang}
+                  summary={shopOverviewStats}
+                  menuItems={menuItems}
+                  trendRange={trendRange}
+                  trendSeries={activeTrendSeries}
+                  busyActions={busyActions}
+                  isAllStoresView={isAllStoresView}
+                  onChangeTrendRange={setTrendRange}
+                  onToggleStoreOpen={handleToggleOpen}
+                  onNavigateTab={(nextTab) => selectTab(nextTab)}
+                  onQuickAddProduct={() => {
+                    selectTab('menu');
+                    setShowAddProductPanel(true);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onOrderAction={(orderId, nextStatus) => handleOrderStatus(orderId, nextStatus)}
+                  onRestockItem={(item) => handleSetItemStock(item, true)}
+                />
+              )}
+
               {/* ---------------- TAB 1: ORDERS & DISPATCH ---------------- */}
               {tab === 'orders' && (
                 <div className="space-y-4">
@@ -3635,7 +4119,13 @@ export function VendorDashboard({
                     </div>
                     <div className="bg-white rounded-2xl border border-neutral-200 p-4">
                       <p className="text-xs text-neutral-500">
-                        {lang === 'bn' ? 'প্রস্তুতি / অপেক্ষমাণ' : 'Pending / Kitchen'}
+                        {isShopWorkspace
+                          ? lang === 'bn'
+                            ? 'প্যাকিং / অপেক্ষমাণ'
+                            : 'Pending / Packing'
+                          : lang === 'bn'
+                          ? 'প্রস্তুতি / অপেক্ষমাণ'
+                          : 'Pending / Kitchen'}
                       </p>
                       <p className="text-2xl font-bold text-[#E21B70] mt-1">
                         {pendingOrdersCount}
@@ -3651,7 +4141,13 @@ export function VendorDashboard({
                     </div>
                     <div className="bg-white rounded-2xl border border-neutral-200 p-4">
                       <p className="text-xs text-neutral-500">
-                        {lang === 'bn' ? 'নিট রেস্টুরেন্ট আয়' : 'Net Vendor Earnings'}
+                        {isShopWorkspace
+                          ? lang === 'bn'
+                            ? 'নিট শপ আয়'
+                            : 'Net Shop Earnings'
+                          : lang === 'bn'
+                          ? 'নিট রেস্টুরেন্ট আয়'
+                          : 'Net Vendor Earnings'}
                       </p>
                       <p className="text-2xl font-bold text-emerald-700 mt-1">
                         {formatBdt(totalNet, lang)}
@@ -3996,7 +4492,15 @@ export function VendorDashboard({
                                     {busyActions[`order-${ord.id}-preparing`] && (
                                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                     )}
-                                    <span>{lang === 'bn' ? 'রান্না শুরু করুন' : 'Start Preparing'}</span>
+                                    <span>
+                                      {isShopWorkspace
+                                        ? lang === 'bn'
+                                          ? 'প্যাকিং শুরু করুন'
+                                          : 'Start Packing'
+                                        : lang === 'bn'
+                                        ? 'রান্না শুরু করুন'
+                                        : 'Start Preparing'}
+                                    </span>
                                   </button>
                                 )}
                                 {isSelfDelivery &&
@@ -4180,7 +4684,7 @@ export function VendorDashboard({
               {tab === 'menu' && (
                 <div className="space-y-4">
                   {/* Stock KPI Row */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 tabular-nums">
                     <div className="bg-white rounded-2xl border border-neutral-200 p-4">
                       <p className="text-xs text-neutral-500">
                         {lang === 'bn' ? 'মোট পণ্য' : 'Total Products'}
@@ -4197,13 +4701,21 @@ export function VendorDashboard({
                     </div>
                     <div className="bg-white rounded-2xl border border-neutral-200 p-4">
                       <p className="text-xs text-neutral-500">
-                        {lang === 'bn' ? 'স্টক আউট' : 'Out of Stock'}
+                        {lang === 'bn' ? 'কম স্টক' : 'Low Stock'}
                       </p>
-                      <p className="text-2xl font-bold text-amber-700 mt-1">
-                        {stockStats.outOfStock}
+                      <p className="text-2xl font-bold text-amber-600 mt-1">
+                        {stockStats.lowStock}
                       </p>
                     </div>
                     <div className="bg-white rounded-2xl border border-neutral-200 p-4">
+                      <p className="text-xs text-neutral-500">
+                        {lang === 'bn' ? 'স্টক আউট' : 'Out of Stock'}
+                      </p>
+                      <p className="text-2xl font-bold text-red-600 mt-1">
+                        {stockStats.outOfStock}
+                      </p>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-neutral-200 p-4 col-span-2 sm:col-span-1">
                       <p className="text-xs text-neutral-500">
                         {lang === 'bn' ? 'লুকানো / বন্ধ' : 'Unavailable'}
                       </p>
@@ -4219,6 +4731,7 @@ export function VendorDashboard({
                       {[
                         { id: 'all' as const, en: 'All Items', bn: 'সব পণ্য' },
                         { id: 'in_stock' as const, en: 'In Stock', bn: 'স্টকে আছে' },
+                        { id: 'low_stock' as const, en: 'Low Stock', bn: 'কম স্টক' },
                         { id: 'out_of_stock' as const, en: 'Out of Stock', bn: 'স্টক শেষ' },
                       ].map((sf) => (
                         <button
@@ -4235,13 +4748,36 @@ export function VendorDashboard({
                         </button>
                       ))}
 
+                      <select
+                        data-testid="vendor-stock-unit-filter"
+                        aria-label={lang === 'bn' ? 'ইউনিট অনুযায়ী ফিল্টার' : 'Filter by unit'}
+                        value={stockUnitFilter}
+                        onChange={(e) => setStockUnitFilter(e.target.value as 'all' | ProductStockUnit)}
+                        className="px-2.5 py-1.5 text-xs font-semibold border border-neutral-200 rounded-lg bg-white text-[#2E3138] focus:outline-none focus:border-[#E21B70]"
+                      >
+                        <option value="all">{lang === 'bn' ? 'সব ইউনিট' : 'All Units'}</option>
+                        {PRODUCT_STOCK_UNITS.map((u) => (
+                          <option key={u.value} value={u.value}>
+                            {lang === 'bn' ? u.labelBn : u.labelEn}
+                          </option>
+                        ))}
+                      </select>
+
                       <div className="relative w-52">
                         <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="search"
                           value={menuSearch}
                           onChange={(e) => setMenuSearch(e.target.value)}
-                          placeholder={lang === 'bn' ? 'খাবার খুঁজুন...' : 'Search menu...'}
+                          placeholder={
+                            isShopWorkspace
+                              ? lang === 'bn'
+                                ? 'শপ পণ্য খুঁজুন...'
+                                : 'Search shop products...'
+                              : lang === 'bn'
+                              ? 'খাবার খুঁজুন...'
+                              : 'Search menu...'
+                          }
                           className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-neutral-200 rounded-lg focus:outline-none focus:border-[#E21B70]"
                         />
                       </div>
@@ -4300,25 +4836,27 @@ export function VendorDashboard({
                           </span>
                         </h2>
 
-                        {/* Free TheMealDB Recipe Quick-Fill */}
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={mealQuery}
-                            onChange={(e) => setMealQuery(e.target.value)}
-                            placeholder="Recipe idea: biryani..."
-                            className="px-2.5 py-1.5 text-xs bg-neutral-50 border border-neutral-200 rounded-lg w-44"
-                          />
-                          <button
-                            type="button"
-                            onClick={handleSearchMeals}
-                            disabled={loadingMeals}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#FFF0F6] border border-[#E21B70]/25 text-[#E21B70] text-xs font-semibold inline-flex items-center gap-1"
-                          >
-                            <Sparkles className="w-3.5 h-3.5" />
-                            <span>{loadingMeals ? '...' : lang === 'bn' ? 'আইডিয়া' : 'Quick-Fill'}</span>
-                          </button>
-                        </div>
+                        {/* Free TheMealDB Recipe Quick-Fill (for restaurant kitchens) */}
+                        {!isShopWorkspace && (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={mealQuery}
+                              onChange={(e) => setMealQuery(e.target.value)}
+                              placeholder="Recipe idea: biryani..."
+                              className="px-2.5 py-1.5 text-xs bg-neutral-50 border border-neutral-200 rounded-lg w-44"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleSearchMeals}
+                              disabled={loadingMeals}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#FFF0F6] border border-[#E21B70]/25 text-[#E21B70] text-xs font-semibold inline-flex items-center gap-1"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>{loadingMeals ? '...' : lang === 'bn' ? 'আইডিয়া' : 'Quick-Fill'}</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       {mealResults.length > 0 && (
@@ -4438,7 +4976,13 @@ export function VendorDashboard({
                         </div>
                         <div>
                           <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                            {lang === 'bn' ? 'ছবি আপলোড / URL' : 'Dish Photo'}
+                            {isShopWorkspace
+                              ? lang === 'bn'
+                                ? 'পণ্যের ছবি / URL'
+                                : 'Product Photo'
+                              : lang === 'bn'
+                              ? 'ছবি আপলোড / URL'
+                              : 'Dish Photo'}
                           </label>
                           <div className="flex items-center gap-1.5">
                             <label className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-neutral-200 bg-neutral-50 hover:border-[#E21B70] text-xs font-semibold shrink-0">
@@ -4460,6 +5004,88 @@ export function VendorDashboard({
                               onChange={(e) => setNewImageUrl(e.target.value)}
                               placeholder="https://..."
                               className="flex-1 min-w-0 px-2.5 py-2 text-xs border border-neutral-200 rounded-lg"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Unit, Pack Size & Stock Quantity Setup */}
+                      <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-[#2E3138]">
+                            {lang === 'bn'
+                              ? 'ইউনিট ও প্রারম্ভিক স্টক পরিমাণ (কেজি / লিটার / পিস)'
+                              : 'Measurement Unit & Opening Stock (kg / liter / pic)'}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {PRODUCT_STOCK_UNITS.map((u) => (
+                              <button
+                                key={u.value}
+                                type="button"
+                                data-testid={`add-unit-pill-${u.value}`}
+                                onClick={() => setNewStockUnit(u.value)}
+                                className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                                  newStockUnit === u.value
+                                    ? 'bg-[#E21B70] text-white border-[#E21B70]'
+                                    : 'bg-white text-neutral-700 border-neutral-200 hover:border-[#E21B70]'
+                                }`}
+                              >
+                                {lang === 'bn' ? u.shortBn : u.shortEn}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn' ? 'ইউনিট নির্বাচন করুন' : 'Unit Type'}
+                            </label>
+                            <select
+                              data-testid="add-product-stock-unit"
+                              value={newStockUnit}
+                              onChange={(e) => setNewStockUnit(e.target.value as ProductStockUnit)}
+                              className="w-full px-3 py-2 text-xs font-semibold border border-neutral-200 rounded-lg bg-white"
+                            >
+                              {PRODUCT_STOCK_UNITS.map((u) => (
+                                <option key={u.value} value={u.value}>
+                                  {lang === 'bn' ? u.labelBn : u.labelEn}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn'
+                                ? 'প্রতি প্যাকের পরিমাপ (যেমন: 1, 500, 12)'
+                                : 'Pack Size / Weight (e.g. 1, 500, 12)'}
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              data-testid="add-product-unit-measure"
+                              value={newUnitMeasure}
+                              onChange={(e) => setNewUnitMeasure(e.target.value)}
+                              placeholder="e.g. 1"
+                              className="w-full px-3 py-2 text-xs border border-neutral-200 rounded-lg bg-white tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                              {lang === 'bn'
+                                ? 'মোট স্টক পরিমাণ (খালি রাখলে আনলিমিটেড)'
+                                : 'Opening Stock Qty (blank = ∞ Unlimited)'}
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              data-testid="add-product-stock-qty"
+                              value={newStockQuantity}
+                              onChange={(e) => setNewStockQuantity(e.target.value)}
+                              placeholder="e.g. 25"
+                              className="w-full px-3 py-2 text-xs border border-neutral-200 rounded-lg bg-white tabular-nums"
                             />
                           </div>
                         </div>
@@ -4811,16 +5437,30 @@ export function VendorDashboard({
                   <div className="bg-white rounded-2xl border border-neutral-200 overflow-hidden">
                     {filteredMenuItems.length === 0 ? (
                       <div className="p-8 text-center text-sm text-neutral-500">
-                        {lang === 'bn'
+                        {isShopWorkspace
+                          ? lang === 'bn'
+                            ? 'কোনো শপ পণ্য পাওয়া যায়নি।'
+                            : 'No shop products match your filter.'
+                          : lang === 'bn'
                           ? 'কোনো মেনু আইটেম পাওয়া যায়নি।'
                           : 'No menu products match your filter.'}
                       </div>
                     ) : (
                       <div className="divide-y divide-neutral-100">
-                        {filteredMenuItems.map((item) => (
+                        {filteredMenuItems.map((item) => {
+                          const stockDisplay = getProductStockDisplayMeta({
+                            inStock: item.inStock,
+                            isAvailable: item.isAvailable,
+                            stockQuantity: item.stockQuantity,
+                            stockUnit: item.stockUnit,
+                            unitMeasure: item.unitMeasure,
+                            productName: item.name,
+                            lang,
+                          });
+                          return (
                           <div
                             key={item.id}
-                            className="p-4 flex flex-wrap items-center justify-between gap-4 hover:bg-neutral-50/70 transition-colors"
+                            className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-neutral-50/70 transition-colors"
                           >
                             <div className="flex items-center gap-3 min-w-0 flex-1">
                               <img
@@ -4832,6 +5472,9 @@ export function VendorDashboard({
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="text-[11px] text-neutral-500 uppercase font-medium">
                                     {item.category}
+                                  </span>
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700 border border-neutral-200 tabular-nums">
+                                    {stockDisplay.packLabel}
                                   </span>
                                   {isAllStoresView && item.restaurantName && (
                                     <span className="text-[11px] text-[#E21B70] font-semibold">
@@ -4868,7 +5511,14 @@ export function VendorDashboard({
                               </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 shrink-0">
+                              <ProductStockControlBar
+                                item={item}
+                                lang={lang}
+                                busy={Boolean(busyActions[`stock-detail-${item.id}`])}
+                                onUpdateStock={handleUpdateItemStockDetails}
+                              />
+
                               <div
                                 role="group"
                                 aria-label={
@@ -4876,7 +5526,7 @@ export function VendorDashboard({
                                     ? `${item.nameBn} খাবারের অবস্থা`
                                     : `${item.name} stock status`
                                 }
-                                className="inline-flex items-center rounded-lg border border-neutral-200 bg-neutral-50 p-0.5 gap-1"
+                                className="inline-flex items-center rounded-lg border border-neutral-200 bg-neutral-50 p-0.5 gap-1 w-fit"
                               >
                                 <button
                                   type="button"
@@ -4886,7 +5536,7 @@ export function VendorDashboard({
                                     Boolean(busyActions[`stock-in-${item.id}`]) ||
                                     Boolean(busyActions[`stock-out-${item.id}`])
                                   }
-                                  title="Available · খাবার আছে"
+                                  title="Available · স্টকে আছে"
                                   onClick={() => handleSetItemStock(item, true)}
                                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-70 ${
                                     item.inStock
@@ -4909,7 +5559,7 @@ export function VendorDashboard({
                                     Boolean(busyActions[`stock-in-${item.id}`]) ||
                                     Boolean(busyActions[`stock-out-${item.id}`])
                                   }
-                                  title="Sold Out · খাবার শেষ"
+                                  title="Sold Out · স্টক শেষ"
                                   onClick={() => handleSetItemStock(item, false)}
                                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors disabled:opacity-70 ${
                                     !item.inStock
@@ -4995,7 +5645,8 @@ export function VendorDashboard({
                               </button>
                             </div>
                           </div>
-                        ))}
+                        );
+                        })}
                       </div>
                     )}
                   </div>
@@ -5090,6 +5741,8 @@ export function VendorDashboard({
                       >
                         {lang === 'bn'
                           ? 'আইটেম ভিত্তিক ডিসকাউন্ট দাম এডিট করুন →'
+                          : isShopWorkspace
+                          ? 'Edit Per-Product Offer Prices →'
                           : 'Edit Per-Dish Offer Prices →'}
                       </button>
                     </div>
@@ -6453,52 +7106,127 @@ export function VendorDashboard({
                 </div>
               )}
 
-              {/* ---------------- TAB 4: MESSAGE ADMIN ---------------- */}
+              {/* ---------------- TAB 4: CONTACT ADMIN ---------------- */}
               {tab === 'messages' && (
-                <div className="bg-white rounded-2xl border border-neutral-200 overflow-hidden flex flex-col h-[560px]">
-                  <div className="px-5 py-3.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2 bg-neutral-50/70">
-                    <div>
-                      <h2 className="font-bold text-sm text-[#2E3138] flex items-center gap-2">
-                        <MessageSquare className="w-4 h-4 text-[#E21B70]" />
-                        <span>
+                <div
+                  data-testid="vendor-messages-panel"
+                  className="bg-white rounded-2xl border border-neutral-200 overflow-hidden flex flex-col min-h-[580px] max-h-[680px]"
+                >
+                  <div className="px-5 py-3.5 border-b border-neutral-200 flex flex-col gap-3 bg-neutral-50/70">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="font-bold text-sm text-[#2E3138] flex items-center gap-2">
+                          <MessageSquare className="w-4 h-4 text-[#E21B70]" />
+                          <span>
+                            {lang === 'bn'
+                              ? 'অ্যাডমিন ও সাপোর্ট টিমের সাথে সরাসরি যোগাযোগ'
+                              : 'Direct Contact with Platform Admin'}
+                          </span>
+                          {activeStoreForActions && (
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                                normalizeStoreType(activeStoreForActions.storeType) === 'shop'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-[#FFF0F6] text-[#E21B70]'
+                              }`}
+                            >
+                              {normalizeStoreType(activeStoreForActions.storeType) === 'shop'
+                                ? lang === 'bn'
+                                  ? 'শপ'
+                                  : 'Shop'
+                                : lang === 'bn'
+                                ? 'রেস্টুরেন্ট'
+                                : 'Restaurant'}
+                            </span>
+                          )}
+                        </h2>
+                        <p className="text-[11px] text-neutral-500">
                           {lang === 'bn'
-                            ? 'অ্যাডমিন ও সাপোর্ট টিমের সাথে সরাসরি মেসেজ'
-                            : 'Direct Chat with Platform Admin'}
-                        </span>
-                      </h2>
-                      <p className="text-[11px] text-neutral-500">
-                        {lang === 'bn'
-                          ? 'পেআউট, রাইডার, অর্ডার বা মেনু সংক্রান্ত যেকোনো সাহায্য সরাসরি অ্যাডমিনকে জানান।'
-                          : 'Ask Admin about payouts, dispatch support, store verification, or menu approvals.'}
-                      </p>
+                            ? 'পেআউট, রাইডার, অর্ডার, অনুমোদন বা মেনু/স্টক সংক্রান্ত যেকোনো সাহায্য সরাসরি অ্যাডমিনকে জানান।'
+                            : 'Contact Admin directly for store approvals, payouts, dispatch support, or menu/stock updates.'}
+                        </p>
+                      </div>
+
+                      {allRestaurants.length > 1 && (
+                        <select
+                          value={activeMsgStoreId}
+                          onChange={(e) => setMsgStoreId(Number(e.target.value))}
+                          aria-label="Select store thread"
+                          className="px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-[#2E3138]"
+                        >
+                          {allRestaurants.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {normalizeStoreType(r.storeType) === 'shop' ? '[Shop] ' : '[Rest] '}
+                              {lang === 'bn' ? r.nameBn : r.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
 
-                    {allRestaurants.length > 1 && (
-                      <select
-                        value={activeMsgStoreId}
-                        onChange={(e) => setMsgStoreId(Number(e.target.value))}
-                        aria-label="Select store thread"
-                        className="px-3 py-1.5 rounded-lg border border-neutral-200 bg-white text-xs font-semibold text-[#2E3138]"
+                    <div
+                      data-testid="vendor-admin-direct-contact-bar"
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      <a
+                        href="tel:+8801712345678"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 text-[11px] font-semibold text-[#2E3138]"
                       >
-                        {allRestaurants.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {lang === 'bn' ? r.nameBn : r.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
+                        <Phone className="w-3 h-3 text-emerald-600" />
+                        <span>
+                          {lang === 'bn' ? 'অ্যাডমিন কল:' : 'Call Admin:'} +8801712345678
+                        </span>
+                      </a>
+                      <a
+                        href={buildWhatsAppSupportUrl(
+                          '8801712345678',
+                          `Hello Foodron BD Admin! From ${
+                            activeStoreForActions?.name || restaurant?.name || user.fullName
+                          }`
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800"
+                      >
+                        <span>WhatsApp</span>
+                      </a>
+                      <a
+                        href={buildMessengerUrl()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 hover:bg-sky-100 text-[11px] font-semibold text-sky-800"
+                      >
+                        <span>Messenger</span>
+                      </a>
+                      <a
+                        href={`mailto:${PRIMARY_SUPER_ADMIN_EMAIL}?subject=${encodeURIComponent(
+                          `Store Support - ${
+                            activeStoreForActions?.name || restaurant?.name || 'Partner'
+                          }`
+                        )}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 text-[11px] font-semibold text-neutral-700"
+                      >
+                        <Mail className="w-3 h-3 text-[#E21B70]" />
+                        <span>{PRIMARY_SUPER_ADMIN_EMAIL}</span>
+                      </a>
+                    </div>
                   </div>
 
                   <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-[#FAFAFB]">
                     {visibleMessages.length === 0 ? (
-                      <div className="h-full flex items-center justify-center text-center text-xs text-neutral-500">
-                        {lang === 'bn'
-                          ? 'এখনো কোনো মেসেজ নেই। অ্যাডমিনকে প্রথম মেসেজ পাঠান।'
-                          : 'No messages yet. Start a direct conversation with Admin below.'}
+                      <div className="h-full flex flex-col items-center justify-center text-center text-xs text-neutral-500 gap-2">
+                        <MessageSquare className="w-6 h-6 text-[#E21B70]/60" />
+                        <p>
+                          {lang === 'bn'
+                            ? 'এখনো কোনো মেসেজ নেই। নিচের কুইক টপিক বা বক্স থেকে অ্যাডমিনকে মেসেজ পাঠান।'
+                            : 'No messages yet. Pick a quick topic or send a direct message to Admin below.'}
+                        </p>
                       </div>
                     ) : (
                       visibleMessages.map((msg) => {
-                        const isMine = msg.senderRole === 'restaurant_owner';
+                        const isFromAdmin =
+                          msg.senderRole === 'admin' || msg.senderRole === 'super_admin';
+                        const isMine = !isFromAdmin;
                         return (
                           <div
                             key={msg.id}
@@ -6538,12 +7266,63 @@ export function VendorDashboard({
                     <div ref={chatEndRef} />
                   </div>
 
+                  <div className="px-3.5 pt-2.5 pb-1 border-t border-neutral-200 bg-neutral-50/60 flex flex-wrap gap-1.5">
+                    {(lang === 'bn'
+                      ? [
+                          {
+                            label: 'অনুমোদন / ভেরিফিকেশন',
+                            text: 'হ্যালো অ্যাডমিন, আমাদের স্টোর অনুমোদন ও ভেরিফিকেশন স্ট্যাটাসটি একটু চেক করবেন কি?',
+                          },
+                          {
+                            label: 'পেআউট সহায়তা',
+                            text: 'হ্যালো অ্যাডমিন, আমাদের পেআউট সেটেলমেন্ট নিয়ে একটু কথা বলতে চাই।',
+                          },
+                          {
+                            label: 'মেনু / স্টক আপডেট',
+                            text: 'হ্যালো অ্যাডমিন, আমাদের পণ্য/মেনু ও স্টক আপডেট সংক্রান্ত সহায়তা প্রয়োজন।',
+                          },
+                          {
+                            label: 'রাইডার ডিসপ্যাচ',
+                            text: 'হ্যালো অ্যাডমিন, চলমান অর্ডারের রাইডার ডিসপ্যাচ সাপোর্ট প্রয়োজন।',
+                          },
+                        ]
+                      : [
+                          {
+                            label: 'Approval Check',
+                            text: 'Hello Admin, please check our store approval and verification status.',
+                          },
+                          {
+                            label: 'Payout Support',
+                            text: 'Hello Admin, we need an update regarding our pending payout settlement.',
+                          },
+                          {
+                            label: 'Menu / Stock Help',
+                            text: 'Hello Admin, we need assistance with our product/menu listing and stock.',
+                          },
+                          {
+                            label: 'Rider Dispatch',
+                            text: 'Hello Admin, we need rider dispatch support for an active order.',
+                          },
+                        ]
+                    ).map((topic) => (
+                      <button
+                        key={topic.label}
+                        type="button"
+                        onClick={() => setMsgText(topic.text)}
+                        className="px-2.5 py-1 rounded-lg border border-neutral-200 bg-white hover:border-[#E21B70] hover:text-[#E21B70] text-[11px] font-semibold text-neutral-700"
+                      >
+                        + {topic.label}
+                      </button>
+                    ))}
+                  </div>
+
                   <form
                     onSubmit={handleSendAdminMessage}
-                    className="p-3.5 border-t border-neutral-200 bg-white flex items-center gap-2"
+                    className="p-3.5 bg-white flex items-center gap-2"
                   >
                     <input
                       type="text"
+                      data-testid="vendor-message-input"
                       value={msgText}
                       onChange={(e) => setMsgText(e.target.value)}
                       placeholder={
@@ -6555,6 +7334,7 @@ export function VendorDashboard({
                     />
                     <button
                       type="submit"
+                      data-testid="vendor-message-send-btn"
                       disabled={sendingMsg || !msgText.trim()}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold disabled:opacity-50"
                     >
@@ -6572,12 +7352,20 @@ export function VendorDashboard({
                     <div>
                       <h2 className="font-bold text-base text-[#2E3138]">
                         {lang === 'bn'
-                          ? 'দৈনিক ও মাসিক অর্ডার, আয় এবং জনপ্রিয় খাবার বিশ্লেষণ'
+                          ? isShopWorkspace
+                            ? 'দৈনিক ও মাসিক অর্ডার, আয় এবং শীর্ষ বিক্রিত পণ্য বিশ্লেষণ'
+                            : 'দৈনিক ও মাসিক অর্ডার, আয় এবং জনপ্রিয় খাবার বিশ্লেষণ'
+                          : isShopWorkspace
+                          ? 'Order Trends, Revenue & Top-Selling Product Analytics'
                           : 'Order Trends, Revenue & Top-Selling Food Analytics'}
                       </h2>
                       <p className="text-xs text-neutral-500 mt-0.5">
                         {lang === 'bn'
-                          ? 'আপনার কিচেনের রিয়েল-টাইম অর্ডার ডেটা থেকে তৈরি চার্ট'
+                          ? isShopWorkspace
+                            ? 'আপনার শপের রিয়েল-টাইম অর্ডার ডেটা থেকে তৈরি চার্ট'
+                            : 'আপনার কিচেনের রিয়েল-টাইম অর্ডার ডেটা থেকে তৈরি চার্ট'
+                          : isShopWorkspace
+                          ? 'Live performance metrics computed from non-cancelled shop orders'
                           : 'Live performance metrics computed from non-cancelled restaurant orders'}
                       </p>
                     </div>
@@ -6861,13 +7649,15 @@ export function VendorDashboard({
                         <h3 className="font-bold text-sm text-[#2E3138] mb-3">
                           {lang === 'bn'
                             ? 'শীর্ষ বিক্রিত পণ্যের তালিকা'
+                            : isShopWorkspace
+                            ? 'Top Product Revenue Breakdown'
                             : 'Top Dish Revenue Breakdown'}
                         </h3>
                         <table className="w-full text-xs text-left tabular-nums">
                           <thead>
                             <tr className="border-b border-neutral-200 text-neutral-500">
                               <th className="py-2">#</th>
-                              <th className="py-2">Dish</th>
+                              <th className="py-2">{isShopWorkspace ? 'Product' : 'Dish'}</th>
                               <th className="py-2 text-right">Qty Sold</th>
                               <th className="py-2 text-right">Revenue</th>
                             </tr>
@@ -7572,8 +8362,9 @@ export function VendorDashboard({
                   role="vendor"
                   appLang={lang}
                   variant="full"
+                  storeType={isShopWorkspace ? 'shop' : 'restaurant'}
                   justCreatedAccount={justRegisteredVendor}
-                  onNavigateTab={(targetTab) => setTab(targetTab as VendorTab)}
+                  onNavigateTab={(targetTab) => selectTab(targetTab as VendorTab)}
                 />
               )}
             </main>
@@ -7740,13 +8531,90 @@ export function VendorDashboard({
                           setEditingItem({ ...editingItem, isPopular: e.target.checked })
                         }
                       />
-                      <span>Popular Dish</span>
+                      <span>{isShopWorkspace ? 'Bestseller Product' : 'Popular Dish'}</span>
                     </label>
                   </div>
                 </div>
 
+                {/* Unit, Pack Size & Numeric Stock inside Edit Modal */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-neutral-50 border border-neutral-200">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                      {lang === 'bn' ? 'ইউনিট (Unit)' : 'Stock Unit'}
+                    </label>
+                    <select
+                      data-testid="edit-product-stock-unit"
+                      value={
+                        inferProductPackMeta(
+                          editingItem.name,
+                          editingItem.stockUnit,
+                          editingItem.unitMeasure
+                        ).stockUnit
+                      }
+                      onChange={(e) =>
+                        setEditingItem({
+                          ...editingItem,
+                          stockUnit: e.target.value as ProductStockUnit,
+                        })
+                      }
+                      className="w-full px-3 py-2 text-xs font-semibold border border-neutral-200 rounded-lg bg-white"
+                    >
+                      {PRODUCT_STOCK_UNITS.map((u) => (
+                        <option key={u.value} value={u.value}>
+                          {lang === 'bn' ? u.labelBn : u.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                      {lang === 'bn' ? 'প্যাক সাইজ (যেমন 1, 500)' : 'Pack Size (e.g. 1, 500)'}
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      data-testid="edit-product-unit-measure"
+                      value={editingItem.unitMeasure ?? ''}
+                      onChange={(e) =>
+                        setEditingItem({
+                          ...editingItem,
+                          unitMeasure: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                      placeholder="1"
+                      className="w-full px-3 py-2 text-xs border border-neutral-200 rounded-lg bg-white tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                      {lang === 'bn' ? 'বর্তমান স্টক (খালি = ∞)' : 'Stock Quantity (blank = ∞)'}
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      data-testid="edit-product-stock-qty"
+                      value={editingItem.stockQuantity ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const parsed = raw === '' ? null : Math.max(0, Number(raw));
+                        setEditingItem({
+                          ...editingItem,
+                          stockQuantity: parsed,
+                          inStock: parsed === null ? editingItem.inStock : parsed > 0,
+                        });
+                      }}
+                      placeholder="∞ Unlimited"
+                      className="w-full px-3 py-2 text-xs border border-neutral-200 rounded-lg bg-white tabular-nums"
+                    />
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-neutral-700">Dish Image</label>
+                  <label className="block text-xs font-semibold text-neutral-700">
+                    {isShopWorkspace ? 'Product Image' : 'Dish Image'}
+                  </label>
                   <div className="flex items-center gap-2">
                     <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-200 bg-neutral-50 hover:border-[#E21B70] text-xs font-semibold">
                       <Upload className="w-3.5 h-3.5 text-[#E21B70]" />

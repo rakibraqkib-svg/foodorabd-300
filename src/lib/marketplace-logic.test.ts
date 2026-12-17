@@ -3738,6 +3738,99 @@ test('buildReorderCartPayload populates CartItemInput[] with live menu pricing, 
   assert.equal(blocked.ok, false);
 });
 
+test('buildSitemapXml with Shops, GroceryStore JSON-LD, hreflang injection, and buildSeoAuditReport work end-to-end', async () => {
+  const {
+    buildSitemapXml,
+    buildRobotsTxt,
+    buildDefaultSeoJsonLdGraph,
+    injectDynamicSeoHead,
+    buildSeoAuditReport,
+    RECOMMENDED_BANGLADESH_SEO_PRESET,
+  } = await import('./marketplace-logic');
+
+  const robots = buildRobotsTxt('https://foodronbd.com');
+  assert.ok(robots.includes('Disallow: /*?order=*'));
+  assert.ok(robots.includes('Disallow: /*token=*'));
+  assert.ok(robots.includes('Sitemap: https://foodronbd.com/sitemap.xml'));
+
+  const xml = buildSitemapXml(
+    'https://foodronbd.com/',
+    [
+      { slug: 'sultans-dine', updatedAt: '2026-12-01T00:00:00Z' },
+      { slug: 'mohakhali-kacha-bazar', updatedAt: '2026-12-02T00:00:00Z' },
+    ],
+    {
+      areas: ['Gulshan 2'],
+      cuisines: ['Biriyani'],
+      includeShops: true,
+      shopCategories: ['Kacha Bazar', 'Pharmacy'],
+    }
+  );
+  assert.ok(xml.includes('<loc>https://foodronbd.com/?tab=shops</loc>'));
+  assert.ok(xml.includes('<loc>https://foodronbd.com/?tab=shops&amp;cuisine=Kacha%20Bazar</loc>'));
+  assert.ok(xml.includes('<loc>https://foodronbd.com/?restaurant=mohakhali-kacha-bazar</loc>'));
+
+  const graph = buildDefaultSeoJsonLdGraph({
+    origin: 'https://foodronbd.com',
+    brandName: 'Foodron BD',
+    description: RECOMMENDED_BANGLADESH_SEO_PRESET.seoDescriptionEn,
+    ogImageUrl: 'https://foodronbd.com/og-banner.jpg',
+    restaurants: [
+      {
+        name: 'Mohakhali Kacha Bazar',
+        slug: 'mohakhali-kacha-bazar',
+        storeType: 'shop',
+        cuisine: 'Kacha Bazar',
+        area: 'Gulshan 2',
+      },
+    ],
+  });
+  assert.ok(graph.some((n) => n['@type'] === 'GroceryStore' && n.name === 'Mohakhali Kacha Bazar'));
+
+  const headHtml = injectDynamicSeoHead(
+    '<html><head><title>Old</title></head><body></body></html>',
+    {
+      title: RECOMMENDED_BANGLADESH_SEO_PRESET.seoTitleEn,
+      description: RECOMMENDED_BANGLADESH_SEO_PRESET.seoDescriptionEn,
+      canonicalUrl: 'https://foodronbd.com/?tab=shops',
+      ogImageUrl: 'https://foodronbd.com/og-banner.jpg',
+    }
+  );
+  assert.ok(headHtml.includes('hreflang="en-BD" href="https://foodronbd.com/?tab=shops"'));
+  assert.ok(headHtml.includes('hreflang="bn-BD"'));
+  assert.ok(headHtml.includes('property="og:image:width" content="1200"'));
+
+  const strongAudit = buildSeoAuditReport({
+    origin: 'https://foodronbd.com',
+    titleEn: RECOMMENDED_BANGLADESH_SEO_PRESET.seoTitleEn,
+    descriptionEn: RECOMMENDED_BANGLADESH_SEO_PRESET.seoDescriptionEn,
+    keywords: RECOMMENDED_BANGLADESH_SEO_PRESET.seoKeywords,
+    indexedUrls: 36,
+    robotsOk: true,
+    googleVerificationConfigured: true,
+    googleAnalyticsId: 'G-ABC123456',
+    approvedStoresCount: 24,
+    menuItemsCount: 160,
+  });
+  assert.equal(strongAudit.score, 100);
+  assert.equal(strongAudit.grade, 'Excellent');
+
+  const weakAudit = buildSeoAuditReport({
+    origin: 'http://localhost:3000',
+    titleEn: 'Short',
+    descriptionEn: 'Too short',
+    keywords: 'food',
+    indexedUrls: 1,
+    robotsOk: false,
+    googleVerificationConfigured: false,
+    approvedStoresCount: 0,
+    menuItemsCount: 0,
+  });
+  assert.ok(weakAudit.score < 50);
+  assert.equal(weakAudit.grade, 'Needs Attention');
+});
+
+
 
 
 

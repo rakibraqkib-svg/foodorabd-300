@@ -363,8 +363,169 @@ export const VENDOR_ONBOARDING_GUIDE: PartnerGuideData = {
     'ভেরিফিকেশন, কমিশন বা পেআউট নিয়ে কোনো প্রশ্ন থাকলে Message Admin ট্যাব থেকে সরাসরি অ্যাডমিনকে মেসেজ পাঠান বা Live Support ব্যবহার করুন।',
 };
 
-export function getPartnerGuide(role: PartnerGuideRole): PartnerGuideData {
-  return role === 'rider' ? RIDER_ONBOARDING_GUIDE : VENDOR_ONBOARDING_GUIDE;
+export const SHOP_ONBOARDING_GUIDE: PartnerGuideData = {
+  role: 'vendor',
+  badgeEn: 'Shop Partner Manual',
+  badgeBn: 'নতুন শপ পার্টনার গাইড',
+  welcomeTitleEn: 'Welcome to Foodron BD Shop Partner Hub',
+  welcomeTitleBn: 'Foodron BD শপ পার্টনার ড্যাশবোর্ডে স্বাগতম',
+  welcomeSubtitleEn:
+    'Everything you need to run your grocery, kacha bazar, pharmacy, or daily essentials store: add SKUs & pack sizes, pack orders quickly, manage stock toggles, and withdraw earnings.',
+  welcomeSubtitleBn:
+    'আপনার গ্রোসারি, কাঁচাবাজার, ফার্মেসি বা সুপারশপ পরিচালনার সম্পূর্ণ গাইড: পণ্য ও প্যাক সাইজ আপলোড, দ্রুত অর্ডার প্যাকিং, এক-ক্লিক স্টক আপডেট এবং পেআউট গ্রহণ।',
+  bannerDescEn:
+    'Your Shop Partner workspace is ready. Review this quick 5-step Bangla & English Shop Guide to publish products, toggle stock, and dispatch orders.',
+  bannerDescBn:
+    'আপনার শপ পার্টনার ড্যাশবোর্ড প্রস্তুত। পণ্য যোগ করে দ্রুত ডেলিভারি শুরু করতে বাংলা ও ইংরেজি শপ গাইডটি দেখে নিন।',
+  checklistTitleEn: 'Shop Launch Checklist',
+  checklistTitleBn: 'শপ চালু করার জরুরি চেকলিস্ট',
+  checklist: [
+    {
+      id: 'shop-check-status',
+      labelEn: 'Verify your Shop Approval badge and toggle Shop Open when ready for customer baskets.',
+      labelBn: 'আপনার শপ Approved কিনা দেখুন এবং অর্ডার নিতে Shop Open স্ট্যাটাস চালু করুন।',
+    },
+    {
+      id: 'shop-check-catalog',
+      labelEn: 'Add at least 3–5 shop products with clear photos, weight/pack variations, and accurate stock.',
+      labelBn: 'স্পষ্ট ছবি, ওজন/প্যাক সাইজ ও সঠিক স্টকসহ অন্তত ৩–৫টি শপ পণ্য যোগ করুন।',
+    },
+    {
+      id: 'shop-check-sound',
+      labelEn: 'Keep Sound On so new customer basket orders chime immediately at your counter.',
+      labelBn: 'নতুন শপ অর্ডার আসার সাথে সাথে কাউন্টারে সাউন্ড অ্যালার্ট পেতে Sound On রাখুন।',
+    },
+    {
+      id: 'shop-check-payout',
+      labelEn: 'Confirm your bKash / Nagad / Bank payout account and optionally launch a store promo.',
+      labelBn: 'bKash / Nagad বা ব্যাংক পেআউট অ্যাকাউন্ট যাচাই করুন এবং চাইলে একটি শপ ডিসকাউন্ট চালু করুন।',
+    },
+  ],
+  steps: [
+    {
+      id: 'shop-step-1',
+      stepNumber: '01',
+      titleEn: 'Shop Verification, Storefront Look & Open/Paused Control',
+      titleBn: 'শপ ভেরিফিকেশন, লোগো ও Open/Paused নিয়ন্ত্রণ',
+      summaryEn:
+        'Keep your shop logo, cover photo, delivery fee, opening hours, and Shop Open toggle accurate so nearby customers always see live availability.',
+      summaryBn:
+        'কাস্টমারদের সঠিক তথ্য দেখাতে শপের লোগো, কভার ফটো, ডেলিভারি চার্জ ও Shop Open/Paused স্ট্যাটাস আপডেট রাখুন।',
+      bulletsEn: [
+        'Use the top header toggle to mark your Shop Open or Paused instantly during stocktaking or holidays.',
+        'Set your delivery fee, minimum basket amount, and opening hours in Store Settings.',
+        'Need urgent store verification or catalog help? Click Contact Admin anytime from the top bar.',
+      ],
+      bulletsBn: [
+        'স্টক গোছানো বা ছুটির সময় উপরের বাটন থেকে এক ক্লিকে শপ Paused/Open করতে পারবেন।',
+        'Store Settings থেকে ডেলিভারি চার্জ, ন্যূনতম অর্ডার ও খোলার সময় সেট করুন।',
+        'দ্রুত অনুমোদন বা সাপোর্টের জন্য উপরের Contact Admin বাটনে ক্লিক করে সরাসরি মেসেজ পাঠান।',
+      ],
+      actionTargetTab: 'settings',
+      actionLabelEn: 'Open Store Settings',
+      actionLabelBn: 'শপ সেটিংস খুলুন',
+    },
+    {
+      id: 'shop-step-2',
+      stepNumber: '02',
+      titleEn: 'Add Shop Products, Pack Sizes & 1-Click Stock Toggles',
+      titleBn: 'শপ পণ্য, প্যাক সাইজ ও এক-ক্লিক স্টক নিয়ন্ত্রণ',
+      summaryEn:
+        'Organize groceries, fresh produce, pharmacy, and essentials in Products & Stock with bilingual names, weight options, and instant Out-of-Stock toggles.',
+      summaryBn:
+        'Products & Stock ট্যাব থেকে বাংলা ও ইংরেজি নাম, ওজন/প্যাক ভ্যারিয়েশন (যেমন: 500g / 1kg) এবং স্টক স্ট্যাটাসসহ পণ্য তালিকা তৈরি করুন।',
+      bulletsEn: [
+        'Choose relevant categories like Daily Essentials, Vegetables, Fruits, Dairy & Eggs, or Pharmacy & Care.',
+        'Add pack variations (e.g., 500g / 1kg / 5L) instead of creating duplicate product listings.',
+        'Mark temporary shortages Out of Stock with one click — and restock them right from the Shop Dashboard.',
+      ],
+      bulletsBn: [
+        'Daily Essentials, Vegetables, Fruits, Dairy বা Pharmacy ক্যাটাগরিতে পণ্য সাজান।',
+        'একই পণ্যের ভিন্ন ওজন বা সাইজের জন্য (৫০০ গ্রাম / ১ কেজি) ভ্যারিয়েশন অপশন ব্যবহার করুন।',
+        'কোনো পণ্য সাময়িক শেষ হলে ডিলিট না করে এক ক্লিকে Out of Stock করুন এবং পরে Dashboard থেকেই Restock করুন।',
+      ],
+      actionTargetTab: 'menu',
+      actionLabelEn: 'Manage Products & Stock',
+      actionLabelBn: 'পণ্য ও স্টক ম্যানেজ করুন',
+    },
+    {
+      id: 'shop-step-3',
+      stepNumber: '03',
+      titleEn: 'Accept Baskets, Pack Items & Hand Off to Riders',
+      titleBn: 'শপ অর্ডার গ্রহণ, প্যাকিং ও রাইডার হ্যান্ডওভার',
+      summaryEn:
+        'Accept incoming orders right from your Shop Dashboard or Orders & Dispatch, update status through Packing → Ready, and assign a rider cleanly.',
+      summaryBn:
+        'Shop Dashboard বা Orders & Dispatch থেকে নতুন অর্ডার Accept করুন, প্যাকিং শেষে Ready করুন এবং রাইডারের কাছে হস্তান্তর করুন।',
+      bulletsEn: [
+        'Prioritize New Orders in your Shop Dashboard queue to keep delivery times fast.',
+        'Verify fragile bottles, cold items, and packed quantities before tapping Mark Ready.',
+        'Assign a nearby Foodron Express rider or your own shop rider directly from Dispatch.',
+      ],
+      bulletsBn: [
+        'দ্রুত ডেলিভারির জন্য Shop Dashboard-এর নতুন অর্ডারগুলো আগে Accept করুন।',
+        'পণ্য প্যাকিংয়ের সময় পরিমাণ ও ভঙ্গুর প্যাকেট যাচাই করে Mark Ready চাপুন।',
+        'Dispatch থেকে নিকটস্থ Foodron রাইডার বা আপনার নিজস্ব শপ রাইডার অ্যাসাইন করুন।',
+      ],
+      actionTargetTab: 'orders',
+      actionLabelEn: 'Open Orders & Dispatch',
+      actionLabelBn: 'অর্ডার ও ডিসপ্যাচ দেখুন',
+    },
+    {
+      id: 'shop-step-4',
+      stepNumber: '04',
+      titleEn: 'Delivery Fleet, Own Shop Riders & Zone Coverage',
+      titleBn: 'শপ ডেলিভারি ম্যান ও কাস্টম জোন ম্যানেজমেন্ট',
+      summaryEn:
+        'Rely on Foodron Express riders or onboard your own dedicated shop delivery riders with pinned delivery zones.',
+      summaryBn:
+        'Foodron এক্সপ্রেস রাইডারের পাশাপাশি চাইলে আপনার দোকানের নিজস্ব ডেলিভারি ম্যান যুক্ত করে নির্দিষ্ট এলাকায় ডেলিভারি দিতে পারেন।',
+      bulletsEn: [
+        'Add trusted shop delivery riders or post rider jobs inside Delivery Men & Rider Jobs.',
+        'Pin your shop delivery radius inside My Rider Zone for predictable delivery times.',
+      ],
+      bulletsBn: [
+        'Delivery Men & Rider Jobs ট্যাব থেকে নিজস্ব রাইডার যুক্ত করুন বা নিয়োগ বিজ্ঞপ্তি দিন।',
+        'My Rider Zone থেকে আপনার শপের নিজস্ব ডেলিভারি রেডিয়াস নির্ধারণ করুন।',
+      ],
+      actionTargetTab: 'riders',
+      actionLabelEn: 'Open Riders & Zones',
+      actionLabelBn: 'রাইডার ও জোন দেখুন',
+    },
+    {
+      id: 'shop-step-5',
+      stepNumber: '05',
+      titleEn: 'Shop Promos, Revenue Analytics & Fast Payouts',
+      titleBn: 'শপ ডিসকাউন্ট, বিক্রয় বিশ্লেষণ ও পেআউট',
+      summaryEn:
+        'Attract repeat household orders with shop-wide discounts or promo codes, monitor sales trends, and request bKash/Nagad/Bank payouts.',
+      summaryBn:
+        'শপ ডিসকাউন্ট ও কুপন দিয়ে নিয়মিত কাস্টমার বাড়ান, Analytics-এ বিক্রি দেখুন এবং Earnings & Payouts থেকে টাকা উত্তোলন করুন।',
+      bulletsEn: [
+        'Set a storewide % discount or basket voucher in Offers & Coupons.',
+        'Check Net Earnings, commission deductions, and request payouts anytime.',
+      ],
+      bulletsBn: [
+        'Offers & Coupons ট্যাব থেকে শতকরা ছাড় বা মিনিমাম অর্ডার কুপন চালু করুন।',
+        'Earnings & Payouts থেকে প্রতিটি অর্ডারের নিট আয় দেখুন এবং পেআউট রিকোয়েস্ট পাঠান।',
+      ],
+      actionTargetTab: 'earnings',
+      actionLabelEn: 'View Earnings & Payouts',
+      actionLabelBn: 'আয় ও পেআউট দেখুন',
+    },
+  ],
+  supportNoteEn:
+    'Need fast onboarding help or catalog approval? Use Contact Admin inside your Shop Dashboard for direct Admin chat.',
+  supportNoteBn:
+    'দ্রুত অনুমোদন বা ক্যাটালগ সহায়তার জন্য শপ ড্যাশবোর্ডের অ্যাডমিন যোগাযোগ ট্যাব থেকে সরাসরি অ্যাডমিনকে মেসেজ করুন।',
+};
+
+export function getPartnerGuide(
+  role: PartnerGuideRole,
+  storeType: 'restaurant' | 'shop' = 'restaurant'
+): PartnerGuideData {
+  if (role === 'rider') return RIDER_ONBOARDING_GUIDE;
+  return storeType === 'shop' ? SHOP_ONBOARDING_GUIDE : VENDOR_ONBOARDING_GUIDE;
 }
 
 export function getGuideStorageKey(role: PartnerGuideRole, userUid?: string | null): string {

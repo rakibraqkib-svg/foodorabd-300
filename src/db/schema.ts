@@ -117,6 +117,9 @@ export const foodItems = pgTable('food_items', {
     .notNull()
     .default([]),
   inStock: boolean('in_stock').notNull().default(true),
+  stockUnit: text('stock_unit').notNull().default('pcs'), // kg | g | liter | ml | pcs | pack | dozen | box
+  unitMeasure: doublePrecision('unit_measure'),
+  stockQuantity: doublePrecision('stock_quantity'),
   isAvailable: boolean('is_available').notNull().default(true),
   isPopular: boolean('is_popular').notNull().default(false),
   isVisibleOnStorefront: boolean('is_visible_on_storefront').notNull().default(true),
