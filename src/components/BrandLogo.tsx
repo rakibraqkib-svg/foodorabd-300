@@ -13,6 +13,7 @@ interface BrandLogoProps {
   accentColor?: string;
   logoUrl?: string;
   variant?: 'header' | 'footer' | 'modal' | 'preview';
+  tone?: 'light' | 'dark' | 'brand';
   subtitle?: string;
   className?: string;
 }
@@ -46,6 +47,7 @@ export function BrandLogo({
   accentColor = '#E21B70',
   logoUrl = OFFICIAL_FOODRON_LOGO_URL,
   variant = 'header',
+  tone = 'light',
   subtitle,
   className = '',
 }: BrandLogoProps) {
@@ -86,7 +88,11 @@ export function BrandLogo({
   return (
     <span className={`inline-flex items-center gap-1.5 sm:gap-2.5 shrink-0 ${className}`}>
       <span
-        className={`${iconSizeClass} shrink-0 overflow-hidden shadow-[0_3px_12px_rgba(226,27,112,0.28)] ring-1 ring-[#E21B70]/15 inline-flex items-center justify-center bg-[#E21B70] transition-transform duration-200 group-hover:scale-105`}
+        className={`${iconSizeClass} shrink-0 overflow-hidden ${
+          tone === 'brand'
+            ? 'shadow-[0_4px_14px_rgba(0,0,0,0.2)] ring-2 ring-white/45'
+            : 'shadow-[0_3px_12px_rgba(226,27,112,0.28)] ring-1 ring-[#E21B70]/15'
+        } inline-flex items-center justify-center bg-[#E21B70] transition-transform duration-200 group-hover:scale-105`}
       >
         {!imgFailed ? (
           <img
@@ -103,14 +109,34 @@ export function BrandLogo({
 
       <span className="inline-flex flex-col text-left leading-none">
         <span
-          style={{ color: accentColor }}
-          className={`${textSizeClass} font-extrabold tracking-[-0.04em] leading-none whitespace-nowrap`}
+          style={tone === 'brand' ? undefined : { color: accentColor }}
+          className={`${textSizeClass} ${
+            tone === 'brand' ? 'text-white' : ''
+          } font-extrabold tracking-[-0.04em] leading-none whitespace-nowrap`}
         >
           {brandPrefix}
-          <span className="text-[#181A20] font-extrabold">{brandSuffix}</span>
+          <span
+            className={`${
+              tone === 'brand'
+                ? 'text-white/85'
+                : tone === 'dark'
+                ? 'text-white'
+                : 'text-[#181A20]'
+            } font-extrabold`}
+          >
+            {brandSuffix}
+          </span>
         </span>
         {subtitle && (
-          <span className="text-[11px] font-medium text-neutral-500 tracking-tight mt-0.5 whitespace-nowrap">
+          <span
+            className={`text-[11px] font-medium ${
+              tone === 'brand'
+                ? 'text-white/85'
+                : tone === 'dark'
+                ? 'text-neutral-300'
+                : 'text-neutral-500'
+            } tracking-tight mt-0.5 whitespace-nowrap`}
+          >
             {subtitle}
           </span>
         )}

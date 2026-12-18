@@ -760,7 +760,7 @@ export function RestaurantDetailView({
                         !stockMeta.isOrderable ? 'opacity-65' : ''
                       }`}
                     >
-                      <div className="relative aspect-square rounded-xl bg-white border border-neutral-200/80 overflow-hidden p-1.5 group-hover:border-[#E21B70]/50 group-hover:shadow-sm transition-all">
+                      <div className="relative aspect-square rounded-xl bg-white samsung-edge-glitter-border overflow-hidden p-1.5 group-hover:shadow-sm transition-all">
                         <img
                           src={food.imageUrl}
                           alt={food.name}
@@ -771,7 +771,7 @@ export function RestaurantDetailView({
                         {!stockMeta.isOrderable ? (
                           <span
                             data-testid={`dish-stock-badge-${food.id}`}
-                            className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-extrabold shadow-2xs"
+                            className="absolute top-1.5 left-1.5 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-extrabold shadow-2xs"
                           >
                             <X className="w-2.5 h-2.5" />
                             <span>{stockMeta.label}</span>
@@ -779,12 +779,12 @@ export function RestaurantDetailView({
                         ) : stockMeta.tone === 'low_stock' ? (
                           <span
                             data-testid={`dish-stock-badge-${food.id}`}
-                            className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-extrabold shadow-2xs tabular-nums"
+                            className="absolute top-1.5 left-1.5 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-extrabold shadow-2xs tabular-nums"
                           >
                             <span>{stockMeta.label}</span>
                           </span>
                         ) : (
-                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-white/95 border border-neutral-200 text-[#2E3138] text-[9px] font-bold shadow-2xs tabular-nums">
+                          <span className="absolute top-1.5 left-1.5 z-10 px-1.5 py-0.5 rounded bg-white/95 border border-neutral-200 text-[#2E3138] text-[9px] font-bold shadow-2xs tabular-nums">
                             {stockMeta.packLabel}
                           </span>
                         )}
@@ -794,7 +794,7 @@ export function RestaurantDetailView({
                           disabled={itemDisabled}
                           onClick={(e) => handleQuickPlusClick(food, e)}
                           aria-label={`Add ${food.name}`}
-                          className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-white shadow-md border border-neutral-200 flex items-center justify-center text-[#2E3138] hover:bg-[#E21B70] hover:text-white hover:border-[#E21B70] disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-[#2E3138] transition-colors"
+                          className="absolute bottom-2 right-2 z-10 w-8 h-8 rounded-full bg-white shadow-md border border-neutral-200 flex items-center justify-center text-[#2E3138] hover:bg-[#E21B70] hover:text-white hover:border-[#E21B70] disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-[#2E3138] transition-colors"
                         >
                           <Plus className="w-4 h-4" />
                         </button>
@@ -921,7 +921,7 @@ export function RestaurantDetailView({
                           }`}
                         >
                           <div>
-                            <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-neutral-100 mb-2.5">
+                            <div className="relative aspect-[4/3] rounded-xl samsung-edge-glitter-border overflow-hidden bg-neutral-100 mb-2.5">
                               <img
                                 src={food.imageUrl}
                                 alt={food.name}
@@ -930,7 +930,7 @@ export function RestaurantDetailView({
                               />
                               <span
                                 data-testid={`dish-stock-badge-${food.id}`}
-                                className={`absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold shadow-2xs tabular-nums ${
+                                className={`absolute top-1.5 left-1.5 z-10 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold shadow-2xs tabular-nums ${
                                   !stockMeta.isOrderable
                                     ? 'bg-red-600 text-white'
                                     : stockMeta.tone === 'low_stock'
@@ -952,7 +952,7 @@ export function RestaurantDetailView({
                                 disabled={itemDisabled}
                                 onClick={(e) => handleQuickPlusClick(food, e)}
                                 aria-label={`Add ${food.name}`}
-                                className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-white shadow-md border border-neutral-200 flex items-center justify-center text-[#2E3138] hover:bg-[#E21B70] hover:text-white hover:border-[#E21B70] disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-[#2E3138] transition-colors"
+                                className="absolute bottom-2 right-2 z-10 w-8 h-8 rounded-full bg-white shadow-md border border-neutral-200 flex items-center justify-center text-[#2E3138] hover:bg-[#E21B70] hover:text-white hover:border-[#E21B70] disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-[#2E3138] transition-colors"
                               >
                                 <Plus className="w-4 h-4" />
                               </button>

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowUp,
   Bell,
   BellRing,
   Bike,
@@ -22,6 +23,7 @@ import {
   LogOut,
   Mail,
   MapPin,
+  Megaphone,
   Menu,
   MessageCircle,
   Pencil,
@@ -73,6 +75,10 @@ import {
   formatDhakaDateTimeStatus,
   normalizeFoodronServiceArea,
 } from './lib/foodron-directory-logic';
+import {
+  buildTimeMarqueeItems,
+  type MarqueeTickerItem,
+} from './lib/marquee-offers';
 import {
   SHOP_CATEGORIES,
   filterCatalogByStoreType,
@@ -2019,6 +2025,138 @@ function MarketplaceApp() {
     }
   };
 
+  const timeMarqueeItems = useMemo(
+    () =>
+      buildTimeMarqueeItems({
+        lang,
+        coupons,
+        restaurants,
+        notifications,
+        activeOrders: [lastTrackedOrder, featuredActiveOrder],
+        announcementEnabled: sc.announcementBarEnabled,
+        announcementTextEn: sc.announcementTextEn,
+        announcementTextBn: sc.announcementTextBn,
+      }),
+    [
+      lang,
+      coupons,
+      restaurants,
+      notifications,
+      lastTrackedOrder,
+      featuredActiveOrder,
+      sc.announcementBarEnabled,
+      sc.announcementTextEn,
+      sc.announcementTextBn,
+    ]
+  );
+
+  const marqueeDurationSec = Math.max(24, timeMarqueeItems.length * 6);
+
+  const handleMarqueeItemClick = useCallback(
+    (item: MarqueeTickerItem) => {
+      if (item.orderId) {
+        setView({
+          type: 'tracking',
+          orderId: item.orderId,
+          token: item.trackingToken,
+        });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (item.couponCode) {
+        try {
+          navigator.clipboard?.writeText(item.couponCode);
+        } catch {
+          // ignore clipboard restrictions
+        }
+        setCopiedCode(item.couponCode);
+      }
+      if (item.restaurantSlug) {
+        if (item.couponCode) {
+          showToast(
+            lang === 'bn'
+              ? `কুপন ${item.couponCode} কপি হয়েছে — স্টোর খোলা হচ্ছে`
+              : `Coupon ${item.couponCode} copied — opening store`
+          );
+        }
+        void openRestaurant(item.restaurantSlug);
+        return;
+      }
+      if (item.couponCode) {
+        showToast(
+          lang === 'bn'
+            ? `কুপন ${item.couponCode} কপি হয়েছে — অফার রেস্টুরেন্ট দেখুন`
+            : `Coupon ${item.couponCode} copied — showing offer stores`
+        );
+      }
+      setView({ type: 'home' });
+      setOnlyDiscount(true);
+      window.setTimeout(() => {
+        const target =
+          document.getElementById('storefront-daily-deals-section') ||
+          document.getElementById('all-restaurants-heading');
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 60);
+    },
+    [lang, openRestaurant, showToast]
+  );
+
+  const renderMarqueeTrack = (scope: 'desktop' | 'mobile') => (
+    <div
+      className="foodron-marquee-viewport flex-1 min-w-0"
+      role="region"
+      aria-label={lang === 'bn' ? 'লাইভ অফার ও আপডেট নোটিশ' : 'Live offers and update notices'}
+      style={{ '--foodron-marquee-duration': `${marqueeDurationSec}s` } as React.CSSProperties}
+    >
+      <div className="foodron-marquee-track">
+        {[0, 1].map((dupIdx) => (
+          <div
+            key={`${scope}-track-${dupIdx}`}
+            aria-hidden={dupIdx === 1 ? true : undefined}
+            className="flex items-center gap-5 pr-5 shrink-0"
+          >
+            {timeMarqueeItems.map((item) => {
+              const badgeClass =
+                item.kind === 'order_update'
+                  ? 'text-emerald-700 font-extrabold'
+                  : item.kind === 'coupon'
+                  ? 'text-[#E21B70] font-extrabold font-mono-nums'
+                  : item.kind === 'discount'
+                  ? 'text-[#C4135E] font-extrabold'
+                  : 'text-amber-700 font-extrabold';
+              return (
+                <button
+                  key={`${scope}-${dupIdx}-${item.id}`}
+                  type="button"
+                  tabIndex={dupIdx === 1 ? -1 : 0}
+                  data-testid={dupIdx === 0 ? `marquee-item-${scope}-${item.id}` : undefined}
+                  onClick={() => handleMarqueeItemClick(item)}
+                  className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs text-[#2E3138] hover:text-[#E21B70] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#E21B70] focus-visible:rounded"
+                >
+                  <span className={badgeClass}>{item.badge}</span>
+                  <span aria-hidden="true" className="text-neutral-300">
+                    ·
+                  </span>
+                  <span className="font-medium">{item.text}</span>
+                  {item.meta && (
+                    <>
+                      <span aria-hidden="true" className="text-neutral-300">
+                        ·
+                      </span>
+                      <span className="text-[#E21B70] font-bold">{item.meta}</span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
   const focusStorefrontSearchForRewrite = () => {
     if (typeof window === 'undefined') return;
     const isMobileViewport = window.innerWidth < 1024;
@@ -3153,18 +3291,10 @@ function MarketplaceApp() {
                     </span>
                   </span>
                 )}
-
-                <span
-                  data-testid="desktop-live-datetime"
-                  className="hidden xl:inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 samsung-edge-glitter-border text-xs font-semibold text-[#2E3138] tabular-nums whitespace-nowrap shrink-0"
-                >
-                  <Calendar className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
-                  <span>{dhakaDateTime.fullLabel}</span>
-                </span>
               </div>
 
               <div className="flex items-center gap-3 xl:gap-4">
-                <div className="w-56 xl:w-72 2xl:w-96">
+                <div className="w-56 xl:w-96">
                   <SearchBarWithDropdown
                     value={searchQuery}
                     onChange={setSearchQuery}
@@ -3306,6 +3436,29 @@ function MarketplaceApp() {
             testIdPrefix="mobile-search"
             inputId="mobile-search-input"
           />
+        </div>
+      )}
+
+      {/* Non-sticky Desktop Live Time & Marquee Offers / Update Notices Strip */}
+      {view.type === 'home' && (
+        <div className="hidden lg:block bg-white border-b border-neutral-100">
+          <div className="max-w-[1400px] mx-auto px-4 xl:px-6 py-2">
+            <div
+              data-testid="desktop-live-datetime"
+              className="flex items-center gap-3 rounded-xl px-3.5 py-1.5 samsung-edge-glitter-border text-xs text-[#2E3138] min-w-0"
+            >
+              <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums whitespace-nowrap shrink-0">
+                <Calendar className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
+                <span>{dhakaDateTime.fullLabel}</span>
+              </span>
+              <span className="h-4 w-px bg-neutral-200 shrink-0" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#E21B70] whitespace-nowrap shrink-0">
+                <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'bn' ? 'অফার ও নোটিশ' : 'Offers & Updates'}</span>
+              </span>
+              {renderMarqueeTrack('desktop')}
+            </div>
+          </div>
         </div>
       )}
 
@@ -3748,22 +3901,28 @@ function MarketplaceApp() {
               <div className="lg:hidden space-y-2.5">
                 <div
                   data-testid="mobile-live-datetime"
-                  className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 samsung-edge-glitter-border text-[11px] font-semibold text-[#2E3138] tabular-nums"
+                  className="rounded-xl px-3 py-2 samsung-edge-glitter-border text-[11px] text-[#2E3138] space-y-1.5"
                 >
-                  <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                    <Calendar className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
-                    <span className="truncate">{dhakaDateTime.fullLabel}</span>
-                  </span>
-                  {weather && (
-                    <span className="inline-flex items-center gap-1 text-neutral-600 shrink-0 whitespace-nowrap">
-                      {weather.isRaining ? (
-                        <CloudRain className="w-3.5 h-3.5 text-[#E21B70]" />
-                      ) : (
-                        <CloudSun className="w-3.5 h-3.5 text-[#E21B70]" />
-                      )}
-                      <span>{weather.tempC}°C</span>
+                  <div className="flex items-center justify-between gap-2 font-semibold tabular-nums">
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <Calendar className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
+                      <span className="truncate">{dhakaDateTime.fullLabel}</span>
                     </span>
-                  )}
+                    {weather && (
+                      <span className="inline-flex items-center gap-1 text-neutral-600 shrink-0 whitespace-nowrap">
+                        {weather.isRaining ? (
+                          <CloudRain className="w-3.5 h-3.5 text-[#E21B70]" />
+                        ) : (
+                          <CloudSun className="w-3.5 h-3.5 text-[#E21B70]" />
+                        )}
+                        <span>{weather.tempC}°C</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 pt-1.5 border-t border-neutral-100 min-w-0">
+                    <Megaphone className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
+                    {renderMarqueeTrack('mobile')}
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="inline-flex rounded-lg border border-neutral-200 p-0.5 bg-[#F7F7F7]">
@@ -4365,46 +4524,48 @@ function MarketplaceApp() {
                           key={product.id}
                           className="w-[72vw] max-w-[265px] shrink-0 snap-start sm:w-auto sm:max-w-none group bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70]/45 hover:shadow-md transition-all overflow-hidden flex flex-col"
                         >
-                          <div className="relative aspect-[16/10] bg-neutral-100 overflow-hidden">
-                            <img
-                              src={product.imageUrl}
-                              alt={product.name}
-                              referrerPolicy="no-referrer"
-                              onError={(e) => {
-                                const img = e.currentTarget;
-                                if (!img.dataset.fallbackApplied) {
-                                  img.dataset.fallbackApplied = '1';
-                                  img.src =
-                                    product.restaurantCoverUrl ||
-                                    (isShopsMode
-                                      ? '/src/assets/images/shop_supermarket_banner_1797158846780.jpg'
-                                      : '/src/assets/images/food_kacchi_biriyani_1794831373742.jpg');
-                                }
-                              }}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                            {hasOffer ? (
-                              <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-[#E21B70] text-white text-[10px] font-extrabold shadow-xs">
-                                {Math.round(((product.price - finalPrice) / product.price) * 100)}% OFF
-                              </span>
-                            ) : product.isPopular ? (
-                              <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-[#2E3138]/85 text-white text-[10px] font-bold">
-                                {lang === 'bn' ? 'জনপ্রিয়' : 'Best Seller'}
-                              </span>
-                            ) : null}
-                            {!liveStatus.isOpenNow ? (
-                              <span className="absolute inset-0 bg-black/55 flex items-center justify-center text-white text-xs font-bold px-2 text-center">
-                                {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
-                              </span>
-                            ) : !stockMeta.isOrderable ? (
-                              <span className="absolute inset-0 bg-black/55 flex items-center justify-center text-white text-xs font-bold">
-                                {stockMeta.label}
-                              </span>
-                            ) : !liveStatus.orderingEnabled ? (
-                              <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-amber-100/95 text-amber-900 border border-amber-300 text-[10px] font-bold">
-                                {lang === 'bn' ? 'অর্ডার বন্ধ' : 'Paused'}
-                              </span>
-                            ) : null}
+                          <div className="p-2.5 pb-0">
+                            <div className="relative aspect-[16/10] rounded-xl bg-neutral-100 samsung-edge-glitter-border overflow-hidden">
+                              <img
+                                src={product.imageUrl}
+                                alt={product.name}
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  const img = e.currentTarget;
+                                  if (!img.dataset.fallbackApplied) {
+                                    img.dataset.fallbackApplied = '1';
+                                    img.src =
+                                      product.restaurantCoverUrl ||
+                                      (isShopsMode
+                                        ? '/src/assets/images/shop_supermarket_banner_1797158846780.jpg'
+                                        : '/src/assets/images/food_kacchi_biriyani_1794831373742.jpg');
+                                  }
+                                }}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                              {hasOffer ? (
+                                <span className="absolute top-2.5 left-2.5 z-10 px-2 py-0.5 rounded-md bg-[#E21B70] text-white text-[10px] font-extrabold shadow-xs">
+                                  {Math.round(((product.price - finalPrice) / product.price) * 100)}% OFF
+                                </span>
+                              ) : product.isPopular ? (
+                                <span className="absolute top-2.5 left-2.5 z-10 px-2 py-0.5 rounded-md bg-[#2E3138]/85 text-white text-[10px] font-bold">
+                                  {lang === 'bn' ? 'জনপ্রিয়' : 'Best Seller'}
+                                </span>
+                              ) : null}
+                              {!liveStatus.isOpenNow ? (
+                                <span className="absolute inset-0 z-10 bg-black/55 flex items-center justify-center text-white text-xs font-bold px-2 text-center">
+                                  {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
+                                </span>
+                              ) : !stockMeta.isOrderable ? (
+                                <span className="absolute inset-0 z-10 bg-black/55 flex items-center justify-center text-white text-xs font-bold">
+                                  {stockMeta.label}
+                                </span>
+                              ) : !liveStatus.orderingEnabled ? (
+                                <span className="absolute bottom-2 right-2 z-10 px-2 py-0.5 rounded-md bg-amber-100/95 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                                  {lang === 'bn' ? 'অর্ডার বন্ধ' : 'Paused'}
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
 
                           <div className="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
@@ -5293,170 +5454,443 @@ function MarketplaceApp() {
         </div>
       )}
 
-      {/* Foodpanda-Style Cuisine Directory & Marketplace Footer */}
+      {/* Modern Two-Tier Marketplace Footer */}
       <footer
-        className={`bg-white border-t border-neutral-200 mt-14 ${
-          totalCartItems > 0 && !cartOpen && view.type !== 'tracking' ? 'pb-16 lg:pb-20' : ''
+        className={`mt-14 ${
+          totalCartItems > 0 && !cartOpen && view.type !== 'tracking' ? 'pb-16 lg:pb-0' : ''
         }`}
       >
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-10 space-y-8 text-xs text-neutral-600">
-          {/* Popular Dhaka Cuisines Directory */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 pb-8 border-b border-neutral-100">
-            <div className="space-y-1.5">
-              <p className="font-bold text-[#2E3138] underline decoration-neutral-300 underline-offset-4">
-                {lang === 'bn' ? 'ঢাকায় বিরিয়ানি ডেলিভারি' : 'Biriyani Delivery in Dhaka'}
-              </p>
-              <p className="leading-relaxed">
-                Sultan&apos;s Dine, Kacchi Bhai, Tehari Ghar, Haji Biriyani, Star Kabab
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <p className="font-bold text-[#2E3138] underline decoration-neutral-300 underline-offset-4">
-                {lang === 'bn' ? 'বার্গার ও ফাস্ট ফুড' : 'Burgers & Fast Food'}
-              </p>
-              <p className="leading-relaxed">
-                Chillox, Takeout Banani, Madchef, Burger Xpress, Herfy Gulshan
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <p className="font-bold text-[#2E3138] underline decoration-neutral-300 underline-offset-4">
-                {lang === 'bn' ? 'পিজ্জা ও ইতালিয়ান' : 'Pizza & Italian'}
-              </p>
-              <p className="leading-relaxed">
-                Pizza Hut Gulshan 2, Pizzaburg, Bella Italia, Cheez Banani
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <p className="font-bold text-[#2E3138] underline decoration-neutral-300 underline-offset-4">
-                {lang === 'bn' ? 'বাংলাদেশি ও কাবাব' : 'Bangladeshi & Kabab'}
-              </p>
-              <p className="leading-relaxed">
-                Star Kabab, Mezzan Haile Aaiun, Shodeshi Banani, Ghoroa Hotel
-              </p>
+        {/* Upper Soft Rose-Blush Band: Clickable Dhaka Cuisines & Service Areas Directory */}
+        <div className="bg-[#FFF5F9] border-t border-[#F8BBD0]/60">
+          <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-9">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8 text-xs text-[#4A2535]/80">
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleMegaMenuSelectCuisine('Biriyani')}
+                  className="font-bold text-[#2E3138] text-[13px] hover:text-[#E21B70] transition-colors text-left"
+                >
+                  {lang === 'bn' ? 'ঢাকায় বিরিয়ানি ডেলিভারি' : 'Biriyani Delivery in Dhaka'}
+                </button>
+                <div className="flex flex-wrap gap-x-2 gap-y-1 leading-relaxed">
+                  {["Sultan's Dine", 'Kacchi Bhai', 'Tehari Ghar', 'Haji Biriyani'].map(
+                    (name, idx) => (
+                      <React.Fragment key={name}>
+                        {idx > 0 && (
+                          <span className="text-[#E21B70]/35" aria-hidden="true">
+                            ·
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setView({ type: 'home' });
+                            setSearchQuery(name);
+                            requestAnimationFrame(() =>
+                              scrollToStorefrontSection('all-restaurants-heading')
+                            );
+                          }}
+                          className="hover:text-[#E21B70] hover:underline transition-colors text-left"
+                        >
+                          {name}
+                        </button>
+                      </React.Fragment>
+                    )
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleMegaMenuSelectCuisine('Burger')}
+                  className="font-bold text-[#2E3138] text-[13px] hover:text-[#E21B70] transition-colors text-left"
+                >
+                  {lang === 'bn' ? 'বার্গার ও ফাস্ট ফুড' : 'Burgers & Fast Food'}
+                </button>
+                <div className="flex flex-wrap gap-x-2 gap-y-1 leading-relaxed">
+                  {['Chillox', 'Takeout', 'Madchef', 'Burger Xpress', 'Herfy'].map((name, idx) => (
+                    <React.Fragment key={name}>
+                      {idx > 0 && (
+                        <span className="text-[#E21B70]/35" aria-hidden="true">
+                          ·
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setView({ type: 'home' });
+                          setSearchQuery(name);
+                          requestAnimationFrame(() =>
+                            scrollToStorefrontSection('all-restaurants-heading')
+                          );
+                        }}
+                        className="hover:text-[#E21B70] hover:underline transition-colors text-left"
+                      >
+                        {name}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <p className="font-bold text-[#2E3138] text-[13px]">
+                  {lang === 'bn' ? 'জনপ্রিয় ক্যাটাগরি' : 'Popular Categories'}
+                </p>
+                <div className="flex flex-wrap gap-x-2 gap-y-1 leading-relaxed">
+                  {[
+                    { id: 'Pizza', labelEn: 'Pizza & Italian', labelBn: 'পিজ্জা' },
+                    { id: 'Kabab', labelEn: 'Kabab', labelBn: 'কাবাব' },
+                    { id: 'Bangladeshi', labelEn: 'Bangladeshi', labelBn: 'বাংলাদেশি' },
+                    { id: 'Chinese & Momos', labelEn: 'Chinese & Momos', labelBn: 'চাইনিজ ও মোমো' },
+                    { id: 'Bakery & Cakes', labelEn: 'Bakery', labelBn: 'বেকারি ও কেক' },
+                  ].map((cat, idx) => (
+                    <React.Fragment key={cat.id}>
+                      {idx > 0 && (
+                        <span className="text-[#E21B70]/35" aria-hidden="true">
+                          ·
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleMegaMenuSelectCuisine(cat.id)}
+                        className="hover:text-[#E21B70] hover:underline transition-colors text-left"
+                      >
+                        {lang === 'bn' ? cat.labelBn : cat.labelEn}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <p className="font-bold text-[#2E3138] text-[13px]">
+                  {lang === 'bn' ? 'ডেলিভারি এলাকা' : 'Service Areas in Dhaka'}
+                </p>
+                <div className="flex flex-wrap gap-x-2 gap-y-1 leading-relaxed">
+                  {FOODRON_PUBLIC_AREA_PRESETS.map((area, idx) => (
+                    <React.Fragment key={area.name}>
+                      {idx > 0 && (
+                        <span className="text-[#E21B70]/35" aria-hidden="true">
+                          ·
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleMegaMenuSelectArea(area)}
+                        className="hover:text-[#E21B70] hover:underline transition-colors text-left"
+                      >
+                        {lang === 'bn' ? area.nameBn : area.name}
+                      </button>
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
+        </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8 items-start">
-            <div className="space-y-2.5">
-              <BrandLogo
-                brandPrefix={sc.brandPrefix}
-                brandSuffix={sc.brandSuffix}
-                accentColor={sc.accentColor}
-                logoUrl={sc.brandLogoUrl}
-                variant="footer"
-              />
-              <p className="leading-relaxed">
-                {lang === 'bn' ? sc.footerDescBn : sc.footerDescEn}
-              </p>
-              <p className="text-neutral-400">{sc.footerCopyright}</p>
+        {/* Main Brand Color Footer */}
+        <div
+          style={{
+            background: `linear-gradient(135deg, ${sc.accentColor || '#E21B70'} 0%, #C4135E 55%, #920B43 100%)`,
+          }}
+          className={`text-white/90 ${
+            totalCartItems > 0 && !cartOpen && view.type !== 'tracking' ? 'lg:pb-20' : ''
+          }`}
+        >
+          <div className="h-[2px] w-full bg-gradient-to-r from-white/15 via-white/60 to-white/15" />
+
+          <div className="max-w-[1400px] mx-auto px-4 sm:px-6 pt-12 pb-8 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-9 lg:gap-8 items-start">
+              {/* Column 1: Brand, Summary & Socials */}
+              <div className="lg:col-span-4 space-y-4">
+                <BrandLogo
+                  brandPrefix={sc.brandPrefix}
+                  brandSuffix={sc.brandSuffix}
+                  accentColor={sc.accentColor}
+                  logoUrl={sc.brandLogoUrl}
+                  variant="footer"
+                  tone="brand"
+                />
+                <p className="leading-relaxed text-white/85 max-w-sm">
+                  {lang === 'bn' ? sc.footerDescBn : sc.footerDescEn}
+                </p>
+                <div className="flex items-center gap-1.5 text-white/90">
+                  <MapPin className="w-3.5 h-3.5 text-white shrink-0" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'গুলশান · বনানী · বসুন্ধরা আবাসিক এলাকা, ঢাকা'
+                      : 'Gulshan · Banani · Bashundhara R/A, Dhaka'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <a
+                    href={buildXProfileUrl(sc.xUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="footer-x-link"
+                    aria-label={lang === 'bn' ? 'X (Twitter) পেজ ও আপডেট' : 'X (Twitter) · @MrRH16400648'}
+                    title={lang === 'bn' ? 'X (Twitter) · @MrRH16400648' : 'X (Twitter) · @MrRH16400648'}
+                    className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white text-white hover:text-[#C4135E] border border-white/25 inline-flex items-center justify-center transition-colors"
+                  >
+                    <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
+                      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                    </svg>
+                  </a>
+                  <a
+                    href={buildMessengerUrl(sc.messengerUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={lang === 'bn' ? 'Facebook Messenger সাপোর্ট' : 'Facebook Messenger Support'}
+                    title={lang === 'bn' ? 'Facebook Messenger সাপোর্ট' : 'Facebook Messenger Support'}
+                    className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white text-white hover:text-[#C4135E] border border-white/25 inline-flex items-center justify-center transition-colors"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                  <a
+                    href={buildWhatsAppSupportUrl(
+                      sc.whatsappNumber,
+                      lang === 'bn'
+                        ? 'আসসালামু আলাইকুম, Foodron BD WhatsApp সাপোর্টে সাহায্য প্রয়োজন।'
+                        : 'Hello Foodron BD Support, I need assistance.'
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`WhatsApp: ${sc.whatsappNumber || '+8801712345678'}`}
+                    title={`WhatsApp: ${sc.whatsappNumber || '+8801712345678'}`}
+                    className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white text-white hover:text-[#C4135E] border border-white/25 inline-flex items-center justify-center transition-colors"
+                  >
+                    <Phone className="w-4 h-4" />
+                  </a>
+                </div>
+              </div>
+
+              {/* Column 2: Quick Explore */}
+              <div className="lg:col-span-2 space-y-3">
+                <p className="font-bold text-white text-sm">
+                  {lang === 'bn' ? 'দ্রুত লিংক' : 'Explore'}
+                </p>
+                <div className="space-y-2 text-white/85">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      switchFulfillmentTab('delivery');
+                      setView({ type: 'home' });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="block hover:text-white hover:underline transition-colors text-left"
+                  >
+                    {t(lang, 'delivery')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      switchFulfillmentTab('pickup');
+                      setView({ type: 'home' });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="block hover:text-white hover:underline transition-colors text-left"
+                  >
+                    {t(lang, 'pickup')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      switchFulfillmentTab('shops');
+                      setView({ type: 'home' });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="block hover:text-white hover:underline transition-colors text-left"
+                  >
+                    {t(lang, 'shops')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setView({ type: 'home' });
+                      setOnlyDiscount(true);
+                      requestAnimationFrame(() =>
+                        scrollToStorefrontSection('all-restaurants-heading')
+                      );
+                    }}
+                    className="block hover:text-white hover:underline transition-colors text-left"
+                  >
+                    {lang === 'bn' ? 'চলমান অফার ও ছাড়' : 'Active Deals'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrackLookupError(null);
+                      setTrackLookupMode('orderId');
+                      setEmailTrackModalOpen(true);
+                    }}
+                    className="block hover:text-white hover:underline transition-colors text-left"
+                  >
+                    {lang === 'bn' ? 'অর্ডার ট্র্যাক করুন' : 'Track Order'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setView({ type: 'customer' });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="block hover:text-white hover:underline transition-colors text-left"
+                  >
+                    {lang === 'bn' ? 'আমার অর্ডার' : 'My Orders'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Column 3: Partner & Career Portals */}
+              <div className="lg:col-span-3 space-y-3">
+                <p className="font-bold text-white text-sm">
+                  {lang === 'bn' ? 'মার্কেটপ্লেস পোর্টাল' : 'Partner & Careers'}
+                </p>
+                <div className="space-y-2 text-white/85">
+                  <button
+                    type="button"
+                    onClick={() => openPartnerPortal(true, isShopsMode ? 'shop' : 'restaurant')}
+                    className="block hover:text-white hover:underline transition-colors text-left"
+                  >
+                    {t(lang, 'partnerCta')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openPartnerPortal(true, 'shop')}
+                    className="block hover:text-white hover:underline transition-colors text-left"
+                  >
+                    {lang === 'bn' ? 'শপ / দোকান পার্টনার হোন' : 'Become a Shop Partner'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setView({ type: 'rider', onboarding: true });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="block hover:text-white hover:underline transition-colors text-left"
+                  >
+                    {t(lang, 'riderCta')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openAdminOrPromptSignIn}
+                    className="block hover:text-white hover:underline transition-colors text-left"
+                  >
+                    {isPrivilegedAdmin
+                      ? t(lang, 'adminCta')
+                      : lang === 'bn'
+                      ? 'অ্যাডমিন লগইন'
+                      : 'Admin Sign In'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Column 4: Live Support Card */}
+              <div className="lg:col-span-3">
+                <div className="rounded-2xl bg-white/12 border border-white/25 backdrop-blur-xs p-4 space-y-3">
+                  <div className="space-y-1">
+                    <p className="font-bold text-white text-sm">
+                      {lang === 'bn' ? 'যোগাযোগ ও লাইভ সাপোর্ট' : 'Contact & Live Support'}
+                    </p>
+                    <p className="text-[11px] text-white/80">
+                      {lang === 'bn'
+                        ? 'দ্রুত অর্ডার সহায়তা ও পার্টনার সাপোর্ট।'
+                        : 'Fast order help and partner assistance.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('foodora:open-live-chat'))}
+                    className="w-full py-2 px-3.5 rounded-xl bg-white hover:bg-[#FFF0F6] text-[#C4135E] font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {lang === 'bn' ? 'Website Live Chat' : 'Website Live Chat'}
+                    </span>
+                  </button>
+                  <div className="space-y-2 pt-0.5 text-[11px]">
+                    <a
+                      href={buildWhatsAppSupportUrl(
+                        sc.whatsappNumber,
+                        lang === 'bn'
+                          ? 'আসসালামু আলাইকুম, Foodron BD WhatsApp সাপোর্টে সাহায্য প্রয়োজন।'
+                          : 'Hello Foodron BD Support, I need assistance.'
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2 text-white/90 hover:text-white hover:underline transition-colors"
+                    >
+                      <Phone className="w-3.5 h-3.5 shrink-0 text-white" />
+                      <span className="tabular-nums">
+                        WhatsApp: {sc.whatsappNumber || '+8801712345678'}
+                      </span>
+                    </a>
+                    <a
+                      href={buildMessengerUrl(sc.messengerUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2 text-white/90 hover:text-white hover:underline transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0 text-white" />
+                      <span>
+                        {lang === 'bn' ? 'Facebook Messenger' : 'Facebook Messenger'}
+                      </span>
+                    </a>
+                  </div>
+                  <p className="text-[11px] text-white/75 pt-1 border-t border-white/20">
+                    Foodron Rider · Pathao Courier
+                  </p>
+                </div>
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <p className="font-bold text-[#2E3138] text-sm">
-                {lang === 'bn' ? 'মার্কেটপ্লেস পোর্টাল' : 'Partner & Job Portals'}
-              </p>
-              <button
-                type="button"
-                onClick={() => openPartnerPortal(true, isShopsMode ? 'shop' : 'restaurant')}
-                className="block hover:text-[#E21B70]"
-              >
-                {t(lang, 'partnerCta')}
-              </button>
-              <button
-                type="button"
-                onClick={() => openPartnerPortal(true, 'shop')}
-                className="block hover:text-[#E21B70]"
-              >
-                {lang === 'bn' ? 'শপ / দোকান পার্টনার হোন' : 'Become a Shop Partner'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setView({ type: 'rider', onboarding: true });
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="block hover:text-[#E21B70]"
-              >
-                {t(lang, 'riderCta')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTrackLookupError(null);
-                  setTrackLookupMode('orderId');
-                  setEmailTrackModalOpen(true);
-                }}
-                className="block hover:text-[#E21B70]"
-              >
-                {lang === 'bn' ? 'অর্ডার আইডি দিয়ে ট্র্যাক করুন' : 'Track Order by ID'}
-              </button>
-              <button
-                type="button"
-                onClick={openAdminOrPromptSignIn}
-                className="block hover:text-[#E21B70]"
-              >
-                {isPrivilegedAdmin
-                  ? t(lang, 'adminCta')
-                  : lang === 'bn'
-                  ? 'অ্যাডমিন লগইন'
-                  : 'Admin Sign In'}
-              </button>
-            </div>
+            {/* Bottom Legal, Language & Back-to-Top Bar */}
+            <div className="mt-10 pt-6 border-t border-white/20 flex flex-col sm:flex-row items-center justify-between gap-4 sm:pr-44 lg:pr-52 text-[11px] text-white/85">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-center justify-center sm:justify-start gap-x-2.5 gap-y-1 text-center sm:text-left">
+                <span className="text-white font-semibold">{sc.footerCopyright}</span>
+                <span aria-hidden="true" className="hidden sm:inline text-white/50">
+                  ·
+                </span>
+                <span>bKash · Nagad · SSLCommerz · Cash on Delivery</span>
+              </div>
 
-            <div className="space-y-1.5">
-              <p className="font-bold text-[#2E3138] text-sm">
-                {lang === 'bn' ? 'যোগাযোগ ও লাইভ সাপোর্ট' : 'Contact & Live Support'}
-              </p>
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('foodora:open-live-chat'))}
-                className="flex items-center gap-1.5 font-semibold text-[#E21B70] hover:underline"
-              >
-                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{lang === 'bn' ? 'Website Live Chat (AI + হেল্প)' : 'Website Live Chat (AI + Help)'}</span>
-              </button>
-              <a
-                href={buildMessengerUrl(sc.messengerUrl)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 font-semibold text-neutral-700 hover:text-[#E21B70] transition-colors"
-              >
-                <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[#0084FF]" />
-                <span>{lang === 'bn' ? 'Facebook Messenger সাপোর্ট' : 'Facebook Messenger Support'}</span>
-              </a>
-              <a
-                href={buildWhatsAppSupportUrl(
-                  sc.whatsappNumber,
-                  lang === 'bn'
-                    ? 'আসসালামু আলাইকুম, Foodron BD WhatsApp সাপোর্টে সাহায্য প্রয়োজন।'
-                    : 'Hello Foodron BD Support, I need assistance.'
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1.5 font-semibold text-neutral-700 hover:text-[#E21B70] transition-colors"
-              >
-                <Phone className="w-3.5 h-3.5 shrink-0 text-[#16A34A]" />
-                <span>WhatsApp: {sc.whatsappNumber || '+8801712345678'}</span>
-              </a>
-              <a
-                href={buildXProfileUrl(sc.xUrl)}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="footer-x-link"
-                className="flex items-center gap-1.5 font-semibold text-neutral-700 hover:text-[#E21B70] transition-colors"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  className="w-3.5 h-3.5 shrink-0 fill-current text-[#2E3138]"
-                  aria-hidden="true"
+              <div className="flex items-center gap-3 shrink-0">
+                <div
+                  role="group"
+                  aria-label={lang === 'bn' ? 'ভাষা নির্বাচন' : 'Footer language switcher'}
+                  className="inline-flex rounded-lg border border-white/30 p-0.5 bg-white/10"
                 >
-                  <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                </svg>
-                <span>{lang === 'bn' ? 'X (Twitter) পেজ ও আপডেট' : 'X (Twitter) · @MrRH16400648'}</span>
-              </a>
-              <p className="text-[11px] text-neutral-500 pt-1">
-                bKash · Nagad · SSLCommerz · COD · Foodron &amp; Pathao
-              </p>
+                  <button
+                    type="button"
+                    onClick={() => setLang('en')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition-colors ${
+                      lang === 'en' ? 'bg-white text-[#C4135E]' : 'text-white/90 hover:text-white'
+                    }`}
+                  >
+                    EN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLang('bn')}
+                    className={`px-2.5 py-1 rounded-md font-bold transition-colors ${
+                      lang === 'bn' ? 'bg-white text-[#C4135E]' : 'text-white/90 hover:text-white'
+                    }`}
+                  >
+                    বাংলা
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/30 bg-white/15 hover:bg-white/25 text-white font-semibold transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'উপরে যান' : 'Back to top'}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
