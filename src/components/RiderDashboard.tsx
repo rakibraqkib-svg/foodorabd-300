@@ -65,8 +65,13 @@ import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
 import { OnboardingGuidePanel } from './OnboardingGuidePanel';
+import { PartnerVideoGuideCard } from './PartnerVideoGuideCard';
 import { buildOrderBarcodeEntries } from '../lib/barcode';
-import { getGuideStorageKey, shouldAutoShowOnboardingGuide } from '../lib/partner-guides';
+import {
+  getGuideStorageKey,
+  RIDER_ONBOARDING_GUIDE,
+  shouldAutoShowOnboardingGuide,
+} from '../lib/partner-guides';
 import type {
   AppUser,
   DhakaZoneCoverageItem,
@@ -985,6 +990,16 @@ export function RiderDashboard({
 
       {showOnboardingView ? (
         <div className="space-y-6">
+          {RIDER_ONBOARDING_GUIDE.guideVideo && (
+            <div className="max-w-2xl mx-auto">
+              <PartnerVideoGuideCard
+                video={RIDER_ONBOARDING_GUIDE.guideVideo}
+                appLang={lang}
+                variant="collapsible"
+                testId="rider-onboarding-video-guide"
+              />
+            </div>
+          )}
           <form
             onSubmit={handleRegisterRider}
             className="bg-white rounded-2xl border border-neutral-200 p-6 max-w-2xl mx-auto space-y-4"

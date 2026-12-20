@@ -28,6 +28,7 @@ import {
   MessageCircle,
   Pencil,
   Phone,
+  PlayCircle,
   Plus,
   Search,
   Shield,
@@ -58,10 +59,13 @@ import foodBagAnimation from './assets/lottie/foodBag.json';
 import hotFoodClocheAnimation from './assets/lottie/hotFoodCloche.json';
 import { MobileCardSlider } from './components/MobileCardSlider';
 import { OrderTrackingView } from './components/OrderTrackingView';
+import { PartnerVideoGuideCard } from './components/PartnerVideoGuideCard';
 import { RestaurantDetailView } from './components/RestaurantDetailView';
 import { RiderDashboard } from './components/RiderDashboard';
 import { SearchBarWithDropdown } from './components/SearchBarWithDropdown';
+import { SiteGuideVideoModal, type GuideVideoTabId } from './components/SiteGuideVideoModal';
 import { VendorDashboard } from './components/VendorDashboard';
+import { RIDER_ONBOARDING_GUIDE, VENDOR_ONBOARDING_GUIDE } from './lib/partner-guides';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { apiFetch, getAuthToken } from './lib/api';
 import {
@@ -311,6 +315,8 @@ function MarketplaceApp() {
     lng: number;
   } | null>(null);
   const [emailTrackModalOpen, setEmailTrackModalOpen] = useState(false);
+  const [videoGuideModalOpen, setVideoGuideModalOpen] = useState(false);
+  const [videoGuideInitialTab, setVideoGuideInitialTab] = useState<GuideVideoTabId>('site');
   const [trackLookupMode, setTrackLookupMode] = useState<'orderId' | 'email'>('orderId');
   const [trackEmailInput, setTrackEmailInput] = useState('');
   const [trackOrderNumInput, setTrackOrderNumInput] = useState('');
@@ -3406,6 +3412,10 @@ function MarketplaceApp() {
           }}
           onOpenCustomerOrders={() => setView({ type: 'customer' })}
           onOpenLiveSupport={() => window.dispatchEvent(new CustomEvent('foodora:open-live-chat'))}
+          onOpenVideoGuide={() => {
+            setVideoGuideInitialTab('site');
+            setVideoGuideModalOpen(true);
+          }}
           onClose={() => setMegaMenuOpen(false)}
         />
       </header>
@@ -4711,6 +4721,18 @@ function MarketplaceApp() {
                             : 'Explore Nearby Map'}
                         </span>
                       </button>
+                      <button
+                        type="button"
+                        data-testid="hero-video-guide-btn"
+                        onClick={() => {
+                          setVideoGuideInitialTab('site');
+                          setVideoGuideModalOpen(true);
+                        }}
+                        className="px-4 py-2.5 rounded-lg border border-neutral-200 bg-white/95 hover:border-[#E21B70] text-[#2E3138] hover:text-[#E21B70] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <PlayCircle className="w-3.5 h-3.5 text-[#E21B70]" />
+                        <span>{lang === 'bn' ? 'ভিডিও গাইড' : 'Video Guide'}</span>
+                      </button>
                     </div>
                   </div>
 
@@ -5739,6 +5761,18 @@ function MarketplaceApp() {
                     className="block hover:text-white hover:underline transition-colors text-left"
                   >
                     {lang === 'bn' ? 'আমার অর্ডার' : 'My Orders'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="footer-video-guide-btn"
+                    onClick={() => {
+                      setVideoGuideInitialTab('site');
+                      setVideoGuideModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 hover:text-white hover:underline transition-colors text-left font-semibold"
+                  >
+                    <PlayCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'bn' ? 'ভিডিও গাইড (বাংলা)' : 'Video Guide (Bangla)'}</span>
                   </button>
                 </div>
               </div>
@@ -7162,6 +7196,24 @@ function MarketplaceApp() {
                             : 'Next step after Sign Up: complete your 3-step Restaurant partner setup.'}
                         </p>
                       )}
+                      {authRole === 'restaurant_owner' &&
+                        pendingVendorStoreType !== 'shop' &&
+                        VENDOR_ONBOARDING_GUIDE.guideVideo && (
+                          <PartnerVideoGuideCard
+                            video={VENDOR_ONBOARDING_GUIDE.guideVideo}
+                            appLang={lang}
+                            variant="compact"
+                            testId="auth-vendor-video-guide"
+                          />
+                        )}
+                      {authRole === 'rider' && RIDER_ONBOARDING_GUIDE.guideVideo && (
+                        <PartnerVideoGuideCard
+                          video={RIDER_ONBOARDING_GUIDE.guideVideo}
+                          appLang={lang}
+                          variant="compact"
+                          testId="auth-rider-video-guide"
+                        />
+                      )}
                     </div>
                     <label className="block">
                       <span className="text-[11px] font-semibold text-neutral-600">
@@ -7731,11 +7783,22 @@ function MarketplaceApp() {
         }}
         onOpenCustomerOrders={() => setView({ type: 'customer' })}
         onOpenLiveSupport={() => window.dispatchEvent(new CustomEvent('foodora:open-live-chat'))}
+        onOpenVideoGuide={() => {
+          setVideoGuideInitialTab('site');
+          setVideoGuideModalOpen(true);
+        }}
         onSwitchFulfillment={(tab) => {
           setView({ type: 'home' });
           switchFulfillmentTab(tab);
         }}
         onClose={() => setMobileMegaMenuOpen(false)}
+      />
+
+      <SiteGuideVideoModal
+        open={videoGuideModalOpen}
+        lang={lang}
+        initialTab={videoGuideInitialTab}
+        onClose={() => setVideoGuideModalOpen(false)}
       />
 
       {/* Toast Notification */}

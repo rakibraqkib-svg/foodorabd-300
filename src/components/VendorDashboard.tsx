@@ -113,9 +113,14 @@ import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
 import { OnboardingGuidePanel } from './OnboardingGuidePanel';
+import { PartnerVideoGuideCard } from './PartnerVideoGuideCard';
 import { ShopPartnerOverview } from './ShopPartnerOverview';
 import { buildOrderBarcodeEntries } from '../lib/barcode';
-import { getGuideStorageKey, shouldAutoShowOnboardingGuide } from '../lib/partner-guides';
+import {
+  getGuideStorageKey,
+  shouldAutoShowOnboardingGuide,
+  VENDOR_ONBOARDING_GUIDE,
+} from '../lib/partner-guides';
 import {
   buildShopPartnerDashboardStats,
   normalizeStoreType,
@@ -3077,6 +3082,15 @@ export function VendorDashboard({
                 : 'Complete business verification, store coordinates, and payout setup.'}
             </p>
           </div>
+
+          {!isShopOnboarding && VENDOR_ONBOARDING_GUIDE.guideVideo && (
+            <PartnerVideoGuideCard
+              video={VENDOR_ONBOARDING_GUIDE.guideVideo}
+              appLang={lang}
+              variant="collapsible"
+              testId="vendor-onboarding-video-guide"
+            />
+          )}
 
           <div className="grid grid-cols-3 gap-2 text-xs font-semibold">
             {[

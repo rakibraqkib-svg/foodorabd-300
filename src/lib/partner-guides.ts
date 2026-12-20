@@ -23,6 +23,15 @@ export interface GuideChecklistItem {
   labelBn: string;
 }
 
+export interface GuideVideoMeta {
+  youtubeId: string;
+  url: string;
+  titleEn: string;
+  titleBn: string;
+  subtitleEn: string;
+  subtitleBn: string;
+}
+
 export interface PartnerGuideData {
   role: PartnerGuideRole;
   badgeEn: string;
@@ -33,6 +42,7 @@ export interface PartnerGuideData {
   welcomeSubtitleBn: string;
   bannerDescEn: string;
   bannerDescBn: string;
+  guideVideo?: GuideVideoMeta;
   checklistTitleEn: string;
   checklistTitleBn: string;
   checklist: GuideChecklistItem[];
@@ -55,6 +65,16 @@ export const RIDER_ONBOARDING_GUIDE: PartnerGuideData = {
     'Your rider account is ready. Review the 5-step Bangla & English Rider User Guide inside your dashboard before starting your first shift.',
   bannerDescBn:
     'আপনার রাইডার অ্যাকাউন্ট তৈরি হয়েছে। প্রথম ডেলিভারি শুরু করার আগে আপনার ড্যাশবোর্ডের বাংলা ও ইংরেজি রাইডার গাইডটি দেখে নিন।',
+  guideVideo: {
+    youtubeId: 'oSaQaYsBsZ8',
+    url: 'https://youtu.be/oSaQaYsBsZ8',
+    titleEn: 'Cycle Rider Onboarding Video Guide',
+    titleBn: 'সাইকেল রাইডার ভিডিও গাইড',
+    subtitleEn:
+      'Watch how to join Foodron BD with your bicycle, go online, use live GPS, and earn from every delivery.',
+    subtitleBn:
+      'সাইকেল নিয়ে কীভাবে ফুডরন বিডিতে রাইডার হিসেবে যুক্ত হবেন, আবেদন করবেন ও আয় শুরু করবেন তা ভিডিওতে দেখুন।',
+  },
   checklistTitleEn: 'First-Shift Readiness Checklist',
   checklistTitleBn: 'প্রথম শিফট শুরুর পূর্বশর্ত',
   checklist: [
@@ -216,6 +236,16 @@ export const VENDOR_ONBOARDING_GUIDE: PartnerGuideData = {
     'Your restaurant workspace is ready. Read the 5-step Bangla & English Owner User Guide to upload your menu and start receiving orders.',
   bannerDescBn:
     'আপনার রেস্টুরেন্ট ড্যাশবোর্ড প্রস্তুত। মেনু যোগ করে দ্রুত অর্ডার পেতে বাংলা ও ইংরেজি ওনার ইউজার গাইডটি দেখে নিন।',
+  guideVideo: {
+    youtubeId: 'tlW_jFTOfUM',
+    url: 'https://youtu.be/tlW_jFTOfUM',
+    titleEn: 'Restaurant Partner Video Guide',
+    titleBn: 'রেস্টুরেন্ট পার্টনার ভিডিও গাইড',
+    subtitleEn:
+      'Watch how to register your restaurant, manage menus & live orders, collect payments, and grow your food business.',
+    subtitleBn:
+      'কীভাবে রেস্টুরেন্ট পার্টনার হয়ে মেনু সাজাবেন, অর্ডার গ্রহণ করবেন ও পেমেন্ট নেবেন তা ভিডিওতে দেখুন।',
+  },
   checklistTitleEn: 'Store Launch Checklist',
   checklistTitleBn: 'স্টোর চালু করার জরুরি চেকলিস্ট',
   checklist: [
@@ -520,6 +550,17 @@ export const SHOP_ONBOARDING_GUIDE: PartnerGuideData = {
     'দ্রুত অনুমোদন বা ক্যাটালগ সহায়তার জন্য শপ ড্যাশবোর্ডের অ্যাডমিন যোগাযোগ ট্যাব থেকে সরাসরি অ্যাডমিনকে মেসেজ করুন।',
 };
 
+export const SITE_BANGLA_GUIDE_VIDEO: GuideVideoMeta = {
+  youtubeId: 'ULrMP19UBbM',
+  url: 'https://youtu.be/ULrMP19UBbM',
+  titleEn: 'How Foodron BD Works — Bangla Guide',
+  titleBn: 'Foodron BD যেভাবে কাজ করে — বাংলা গাইড',
+  subtitleEn:
+    'Step-by-step Bangla walkthrough showing location selection, menus, cart, checkout, live rider tracking, and support.',
+  subtitleBn:
+    'লোকেশন সেট করা, খাবার খোঁজা, অর্ডার, কার্ট, লাইভ ট্র্যাকিং ও সাপোর্ট — প্রতিটি ধাপ অ্যারো চিহ্নসহ সহজ বাংলা ভিডিওতে দেখুন।',
+};
+
 export function getPartnerGuide(
   role: PartnerGuideRole,
   storeType: 'restaurant' | 'shop' = 'restaurant'
@@ -535,6 +576,11 @@ export function getGuideStorageKey(role: PartnerGuideRole, userUid?: string | nu
 
 export function getDefaultGuideLanguageMode(_appLang: Lang): GuideLanguageMode {
   return 'both';
+}
+
+export function getYouTubeEmbedUrl(youtubeId: string): string {
+  const safeId = youtubeId.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  return `https://www.youtube-nocookie.com/embed/${safeId}?rel=0&modestbranding=1`;
 }
 
 export function shouldAutoShowOnboardingGuide(opts: {

@@ -10,6 +10,7 @@ import {
   LocateFixed,
   MapPin,
   MessageCircle,
+  PlayCircle,
   ShoppingBag,
   Sparkles,
   Store,
@@ -54,6 +55,7 @@ interface MegaMenuSharedProps {
   onOpenTrackOrder: () => void;
   onOpenCustomerOrders: () => void;
   onOpenLiveSupport: () => void;
+  onOpenVideoGuide?: () => void;
   onSwitchFulfillment?: (tab: 'delivery' | 'pickup' | 'shops') => void;
   onClose: () => void;
 }
@@ -133,6 +135,7 @@ export function DesktopMegaMenuPanel(
     onOpenTrackOrder,
     onOpenCustomerOrders,
     onOpenLiveSupport,
+    onOpenVideoGuide,
     onClose,
   } = props;
 
@@ -395,6 +398,22 @@ export function DesktopMegaMenuPanel(
                     {lang === 'bn' ? 'আমার অর্ডার' : 'My Orders'}
                   </span>
                 </button>
+                {onOpenVideoGuide && (
+                  <button
+                    type="button"
+                    data-testid="mega-portal-video-guide"
+                    onClick={() => {
+                      onClose();
+                      onOpenVideoGuide();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg hover:bg-[#FFF0F6] text-left text-xs font-bold text-[#2E3138] hover:text-[#E21B70] transition-colors"
+                  >
+                    <PlayCircle className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
+                    <span className="truncate">
+                      {lang === 'bn' ? 'ভিডিও গাইড (বাংলা)' : 'Video Guide (Bangla)'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="mega-portal-support"
@@ -469,6 +488,7 @@ export function MobileMegaMenuDrawer(
     onOpenTrackOrder,
     onOpenCustomerOrders,
     onOpenLiveSupport,
+    onOpenVideoGuide,
     onSwitchFulfillment,
     onClose,
   } = props;
@@ -779,6 +799,22 @@ export function MobileMegaMenuDrawer(
               </span>
               <ChevronRight className="w-4 h-4 text-neutral-400" />
             </button>
+            {onOpenVideoGuide && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenVideoGuide();
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-[#E21B70]/30 bg-white flex items-center justify-between text-xs font-bold text-[#2E3138]"
+              >
+                <span className="flex items-center gap-2">
+                  <PlayCircle className="w-4 h-4 text-[#E21B70]" />
+                  <span>{lang === 'bn' ? 'ভিডিও গাইড (বাংলা)' : 'Video Guide (Bangla)'}</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-neutral-400" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

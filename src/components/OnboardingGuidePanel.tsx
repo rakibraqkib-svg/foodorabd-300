@@ -14,6 +14,7 @@ import {
   type PartnerGuideRole,
 } from '../lib/partner-guides';
 import type { Lang } from '../types/marketplace';
+import { PartnerVideoGuideCard } from './PartnerVideoGuideCard';
 
 interface OnboardingGuidePanelProps {
   role: PartnerGuideRole;
@@ -273,6 +274,17 @@ export function OnboardingGuidePanel({
           </div>
         </div>
       </section>
+
+      {/* Embedded YouTube Video Guide */}
+      {guide.guideVideo && (
+        <PartnerVideoGuideCard
+          video={guide.guideVideo}
+          appLang={appLang}
+          guideLang={guideLang}
+          variant="full"
+          testId={`${role}-guide-video`}
+        />
+      )}
 
       {/* 5 Step-by-Step Operations Manual Sections */}
       <section className="bg-white rounded-2xl border border-neutral-200 divide-y divide-neutral-100">

@@ -4,7 +4,9 @@ import {
   getDefaultGuideLanguageMode,
   getGuideStorageKey,
   getPartnerGuide,
+  getYouTubeEmbedUrl,
   shouldAutoShowOnboardingGuide,
+  SITE_BANGLA_GUIDE_VIDEO,
 } from './partner-guides';
 
 test('getPartnerGuide returns separate bilingual 5-step manuals for riders and restaurant owners', () => {
@@ -91,4 +93,28 @@ test('getGuideStorageKey namespaces per role and user uid and default language m
   assert.ok(vendorKey.includes('vendor'));
   assert.equal(getDefaultGuideLanguageMode('en'), 'both');
   assert.equal(getDefaultGuideLanguageMode('bn'), 'both');
+});
+
+test('partner, rider, and site guides expose valid YouTube video guides and embed URLs', () => {
+  const riderGuide = getPartnerGuide('rider');
+  const vendorGuide = getPartnerGuide('vendor');
+
+  assert.equal(SITE_BANGLA_GUIDE_VIDEO.youtubeId, 'ULrMP19UBbM');
+  assert.equal(SITE_BANGLA_GUIDE_VIDEO.url, 'https://youtu.be/ULrMP19UBbM');
+  assert.equal(riderGuide.guideVideo?.youtubeId, 'oSaQaYsBsZ8');
+  assert.equal(riderGuide.guideVideo?.url, 'https://youtu.be/oSaQaYsBsZ8');
+  assert.equal(vendorGuide.guideVideo?.youtubeId, 'tlW_jFTOfUM');
+  assert.equal(vendorGuide.guideVideo?.url, 'https://youtu.be/tlW_jFTOfUM');
+  assert.equal(
+    getYouTubeEmbedUrl('ULrMP19UBbM'),
+    'https://www.youtube-nocookie.com/embed/ULrMP19UBbM?rel=0&modestbranding=1'
+  );
+  assert.equal(
+    getYouTubeEmbedUrl('oSaQaYsBsZ8'),
+    'https://www.youtube-nocookie.com/embed/oSaQaYsBsZ8?rel=0&modestbranding=1'
+  );
+  assert.equal(
+    getYouTubeEmbedUrl('tlW_jFTOfUM'),
+    'https://www.youtube-nocookie.com/embed/tlW_jFTOfUM?rel=0&modestbranding=1'
+  );
 });
