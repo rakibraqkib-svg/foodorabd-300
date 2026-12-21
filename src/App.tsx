@@ -63,9 +63,11 @@ import { PartnerVideoGuideCard } from './components/PartnerVideoGuideCard';
 import { RestaurantDetailView } from './components/RestaurantDetailView';
 import { RiderDashboard } from './components/RiderDashboard';
 import { SearchBarWithDropdown } from './components/SearchBarWithDropdown';
+import { SidebarOfferSlider } from './components/SidebarOfferSlider';
 import { SiteGuideVideoModal, type GuideVideoTabId } from './components/SiteGuideVideoModal';
 import { VendorDashboard } from './components/VendorDashboard';
 import { RIDER_ONBOARDING_GUIDE, VENDOR_ONBOARDING_GUIDE } from './lib/partner-guides';
+import { buildSidebarOffers } from './lib/sidebar-offers';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { apiFetch, getAuthToken } from './lib/api';
 import {
@@ -1808,6 +1810,17 @@ function MarketplaceApp() {
   const activeModeProducts = useMemo(
     () => filterCatalogByStoreType(storefrontProducts, isShopsMode ? 'shop' : 'restaurant'),
     [storefrontProducts, isShopsMode]
+  );
+
+  const sidebarOffers = useMemo(
+    () =>
+      buildSidebarOffers({
+        coupons,
+        products: activeModeProducts,
+        restaurants: activeModeRestaurants,
+        lang,
+      }),
+    [coupons, activeModeProducts, activeModeRestaurants, lang]
   );
 
   const storeProductCategoriesById = useMemo(() => {
@@ -3721,6 +3734,22 @@ function MarketplaceApp() {
                   </div>
                 </div>
               )}
+
+              {/* Live Available Offers Slider with Price Details */}
+              <SidebarOfferSlider
+                offers={sidebarOffers}
+                lang={lang}
+                accentColor={sc.accentColor}
+                copiedCode={copiedCode}
+                onCopyCode={(code) => {
+                  navigator.clipboard?.writeText(code)?.catch(() => {});
+                  setCopiedCode(code);
+                  showToast(lang === 'bn' ? `কুপন ${code} কপি হয়েছে` : `Coupon ${code} copied`);
+                }}
+                onOpenRestaurant={(slug) => void openRestaurant(slug)}
+                onQuickAddProduct={handleQuickAddProduct}
+                onFilterDeals={() => setOnlyDiscount(true)}
+              />
 
               {/* Clean Filters Card */}
               <div className="bg-white rounded-2xl border border-neutral-200 p-4 space-y-5 sticky top-32">
@@ -5772,7 +5801,7 @@ function MarketplaceApp() {
                     className="inline-flex items-center gap-1.5 hover:text-white hover:underline transition-colors text-left font-semibold"
                   >
                     <PlayCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{lang === 'bn' ? 'ভিডিও গাইড (বাংলা)' : 'Video Guide (Bangla)'}</span>
+                    <span>{lang === 'bn' ? 'ভিডিও গাইড (বাংলা / EN)' : 'Video Guide (EN / বাংলা)'}</span>
                   </button>
                 </div>
               </div>

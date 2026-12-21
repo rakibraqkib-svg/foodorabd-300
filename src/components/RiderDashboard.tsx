@@ -60,7 +60,11 @@ import {
 } from '../lib/marketplace-logic';
 import { emitLocalRealtimeSignal, playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
 import { getCompassDirectionMeta, shouldCruiseRiderAlongRoute } from '../lib/rider-motion';
-import { validateBangladeshPhone, validateRiderNidOrLicense } from '../lib/order-security';
+import {
+  validateBangladeshNid,
+  validateBangladeshPhone,
+  validateRiderNidOrLicense,
+} from '../lib/order-security';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
@@ -480,7 +484,7 @@ export function RiderDashboard({
       setRegisterError(phoneCheck.reason);
       return;
     }
-    const nidCheck = validateRiderNidOrLicense(nidNumber, vehicleType);
+    const nidCheck = validateBangladeshNid(nidNumber, { required: true });
     if (nidCheck.valid === false) {
       setRegisterError(nidCheck.reason);
       return;
@@ -497,7 +501,7 @@ export function RiderDashboard({
             email: (email || user.email).trim(),
             vehicleType,
             zone: targetZone,
-            nidNumber: nidNumber.trim(),
+            nidNumber: nidCheck.normalized,
             lat: applyCoords.lat,
             lng: applyCoords.lng,
           }),
@@ -514,7 +518,7 @@ export function RiderDashboard({
             password: password.trim() || undefined,
             vehicleType,
             zone: targetZone,
-            nidNumber: nidNumber.trim(),
+            nidNumber: nidCheck.normalized,
             lat: applyCoords.lat,
             lng: applyCoords.lng,
           }),
@@ -548,7 +552,7 @@ export function RiderDashboard({
       setJobAppError(phoneCheck.reason);
       return;
     }
-    const nidCheck = validateRiderNidOrLicense(jobAppNid, jobAppVehicle);
+    const nidCheck = validateBangladeshNid(jobAppNid, { required: true });
     if (nidCheck.valid === false) {
       setJobAppError(nidCheck.reason);
       return;
@@ -563,7 +567,7 @@ export function RiderDashboard({
           email: jobAppEmail.trim(),
           vehicleType: jobAppVehicle.trim() || 'Motorbike',
           zone: jobAppZone.trim() || applyingJob.zone,
-          nidNumber: jobAppNid.trim(),
+          nidNumber: nidCheck.normalized,
           experienceNote: jobAppNote.trim(),
         }),
       });
@@ -1202,42 +1206,47 @@ export function RiderDashboard({
 
             <div>
               <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                {isBicycleVehicleType(vehicleType)
-                  ? lang === 'bn'
-                    ? 'জাতীয় পরিচয়পত্র (NID) নম্বর (ঐচ্ছিক)'
-                    : 'NID Number (Optional)'
-                  : lang === 'bn'
-                  ? 'জাতীয় পরিচয়পত্র (NID) / ড্রাইভিং লাইসেন্স নম্বর'
-                  : 'NID / Driving License Number'}
+                {lang === 'bn'
+                  ? 'বৈধ জাতীয় পরিচয়পত্র (NID) নম্বর *'
+                  : 'Valid Bangladesh NID Number *'}
               </label>
               <input
-                required={!isBicycleVehicleType(vehicleType)}
+                required
+                inputMode="numeric"
+                maxLength={22}
+                data-testid="rider-apply-nid-input"
                 value={nidNumber}
                 onChange={(e) => setNidNumber(e.target.value)}
                 placeholder={
-                  isBicycleVehicleType(vehicleType)
-                    ? lang === 'bn'
-                      ? 'সাইকেলের জন্য ড্রাইভিং লাইসেন্সের দরকার নেই (NID ঐচ্ছিক)'
-                      : 'No driving license needed for Bicycle (NID optional)'
-                    : '10/13/17-digit NID or BRTA License (e.g. DK0123456CL0001)'
+                  lang === 'bn'
+                    ? '১০, ১৩ বা ১৭ সংখ্যার NID (যেমন: 1995269123456)'
+                    : '10, 13, or 17-digit NID (e.g. 1995269123456)'
                 }
                 className={`w-full px-3 py-2 text-sm border rounded-lg ${
-                  nidNumber.trim() && !validateRiderNidOrLicense(nidNumber, vehicleType).valid
+                  nidNumber.trim() && !validateBangladeshNid(nidNumber, { required: true }).valid
                     ? 'border-red-400 bg-red-50/40'
+                    : nidNumber.trim() && validateBangladeshNid(nidNumber, { required: true }).valid
+                    ? 'border-emerald-400 bg-emerald-50/30'
                     : 'border-neutral-200'
                 }`}
               />
               {nidNumber.trim() && (() => {
-                const res = validateRiderNidOrLicense(nidNumber, vehicleType);
+                const res = validateBangladeshNid(nidNumber, { required: true });
                 return res.valid === false ? (
                   <p className="text-[11px] text-red-600 mt-1">{res.reason}</p>
-                ) : null;
+                ) : (
+                  <p className="text-[11px] text-emerald-700 mt-1">
+                    {lang === 'bn'
+                      ? '✓ বৈধ জাতীয় পরিচয়পত্র (NID) নম্বর'
+                      : '✓ Valid Bangladesh NID number'}
+                  </p>
+                );
               })()}
               {isBicycleVehicleType(vehicleType) && (
-                <p className="text-[11px] text-emerald-700 mt-1">
+                <p className="text-[11px] text-neutral-600 mt-1">
                   {lang === 'bn'
-                    ? 'সাইকেল রাইডারদের জন্য ড্রাইভিং লাইসেন্স লাগবে না।'
-                    : 'Bicycle selected — no driving license required.'}
+                    ? 'সাইকেল রাইডারদের ড্রাইভিং লাইসেন্স লাগবে না, তবে বৈধ NID নম্বর বাধ্যতামূলক।'
+                    : 'No driving license needed for Bicycle, but a valid NID number is required.'}
                 </p>
               )}
             </div>
@@ -4262,31 +4271,48 @@ export function RiderDashboard({
               </div>
               <div>
                 <label className="block font-semibold text-neutral-700 mb-1">
-                  {isBicycleVehicleType(jobAppVehicle)
-                    ? 'NID Number (Optional — No driving license needed)'
-                    : 'NID / Driving License Number *'}
+                  {lang === 'bn'
+                    ? 'বৈধ জাতীয় পরিচয়পত্র (NID) নম্বর *'
+                    : 'Valid Bangladesh NID Number *'}
                 </label>
                 <input
-                  required={!isBicycleVehicleType(jobAppVehicle)}
+                  required
+                  inputMode="numeric"
+                  maxLength={22}
+                  data-testid="rider-job-nid-input"
                   value={jobAppNid}
                   onChange={(e) => setJobAppNid(e.target.value)}
                   placeholder={
-                    isBicycleVehicleType(jobAppVehicle)
-                      ? 'National ID (no driving license needed for Bicycle)'
-                      : '10/13/17-digit NID or BRTA License (e.g. DK0123456CL0001)'
+                    lang === 'bn'
+                      ? '১০, ১৩ বা ১৭ সংখ্যার NID (যেমন: 1995269123456)'
+                      : '10, 13, or 17-digit NID (e.g. 1995269123456)'
                   }
                   className={`w-full px-3 py-2 border rounded-lg text-sm ${
-                    jobAppNid.trim() && !validateRiderNidOrLicense(jobAppNid, jobAppVehicle).valid
+                    jobAppNid.trim() && !validateBangladeshNid(jobAppNid, { required: true }).valid
                       ? 'border-red-400 bg-red-50/40'
+                      : jobAppNid.trim() && validateBangladeshNid(jobAppNid, { required: true }).valid
+                      ? 'border-emerald-400 bg-emerald-50/30'
                       : 'border-neutral-200'
                   }`}
                 />
-                {jobAppNid.trim() && (() => {
-                  const res = validateRiderNidOrLicense(jobAppNid, jobAppVehicle);
+                {jobAppNid.trim() ? (() => {
+                  const res = validateBangladeshNid(jobAppNid, { required: true });
                   return res.valid === false ? (
                     <p className="text-[10px] text-red-600 mt-0.5">{res.reason}</p>
-                  ) : null;
-                })()}
+                  ) : (
+                    <p className="text-[10px] text-emerald-700 mt-0.5">
+                      {lang === 'bn'
+                        ? '✓ বৈধ জাতীয় পরিচয়পত্র (NID) নম্বর'
+                        : '✓ Valid Bangladesh NID number'}
+                    </p>
+                  );
+                })() : (
+                  <p className="text-[10px] text-neutral-500 mt-0.5">
+                    {lang === 'bn'
+                      ? 'সকল রাইডার জবের আবেদনের জন্য বৈধ NID নম্বর বাধ্যতামূলক।'
+                      : 'A valid 10, 13, or 17-digit NID is required for all rider jobs.'}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block font-semibold text-neutral-700 mb-1">

@@ -7059,7 +7059,7 @@ app.post('/api/rider-jobs/:id/apply', optionalAuth, async (req: AuthRequest, res
   if (jobPhoneCheck.valid === false) {
     return res.status(400).json({ error: jobPhoneCheck.reason });
   }
-  const jobNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  const jobNidCheck = validateBangladeshNid(parsed.data.nidNumber, { required: true });
   if (jobNidCheck.valid === false) {
     return res.status(400).json({ error: jobNidCheck.reason });
   }
@@ -7740,7 +7740,7 @@ app.post('/api/riders/apply', async (req, res) => {
   if (riderPhoneCheck.valid === false) {
     return res.status(400).json({ error: riderPhoneCheck.reason });
   }
-  const riderNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  const riderNidCheck = validateBangladeshNid(parsed.data.nidNumber, { required: true });
   if (riderNidCheck.valid === false) {
     return res.status(400).json({ error: riderNidCheck.reason });
   }
@@ -7913,7 +7913,7 @@ app.post('/api/riders/register', requireAuth, async (req: AuthRequest, res) => {
   if (regPhoneCheck.valid === false) {
     return res.status(400).json({ error: regPhoneCheck.reason });
   }
-  const regNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  const regNidCheck = validateBangladeshNid(parsed.data.nidNumber, { required: true });
   if (regNidCheck.valid === false) {
     return res.status(400).json({ error: regNidCheck.reason });
   }
@@ -13812,6 +13812,25 @@ async function startServer() {
       } catch {
         return next();
       }
+    });
+    app.get('/figma-prototype.html', (_req, res, next) => {
+      const protoPath = path.resolve(PROJECT_ROOT, 'public', 'figma-prototype.html');
+      if (fs.existsSync(protoPath)) {
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.sendFile(protoPath);
+      }
+      return next();
+    });
+    app.get('/foodronbd-figma-kit.svg', (req, res, next) => {
+      const svgPath = path.resolve(PROJECT_ROOT, 'public', 'foodronbd-figma-kit.svg');
+      if (fs.existsSync(svgPath)) {
+        res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+        if (req.query.download === '1') {
+          res.setHeader('Content-Disposition', 'attachment; filename="foodronbd-figma-kit.svg"');
+        }
+        return res.sendFile(svgPath);
+      }
+      return next();
     });
     app.use(vite.middlewares);
   } else {

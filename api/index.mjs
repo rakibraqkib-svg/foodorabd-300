@@ -18914,7 +18914,7 @@ app.post("/api/rider-jobs/:id/apply", optionalAuth, async (req, res) => {
   if (jobPhoneCheck.valid === false) {
     return res.status(400).json({ error: jobPhoneCheck.reason });
   }
-  const jobNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  const jobNidCheck = validateBangladeshNid(parsed.data.nidNumber, { required: true });
   if (jobNidCheck.valid === false) {
     return res.status(400).json({ error: jobNidCheck.reason });
   }
@@ -19422,7 +19422,7 @@ app.post("/api/riders/apply", async (req, res) => {
   if (riderPhoneCheck.valid === false) {
     return res.status(400).json({ error: riderPhoneCheck.reason });
   }
-  const riderNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  const riderNidCheck = validateBangladeshNid(parsed.data.nidNumber, { required: true });
   if (riderNidCheck.valid === false) {
     return res.status(400).json({ error: riderNidCheck.reason });
   }
@@ -19553,7 +19553,7 @@ app.post("/api/riders/register", requireAuth, async (req, res) => {
   if (regPhoneCheck.valid === false) {
     return res.status(400).json({ error: regPhoneCheck.reason });
   }
-  const regNidCheck = validateRiderNidOrLicense(parsed.data.nidNumber, parsed.data.vehicleType);
+  const regNidCheck = validateBangladeshNid(parsed.data.nidNumber, { required: true });
   if (regNidCheck.valid === false) {
     return res.status(400).json({ error: regNidCheck.reason });
   }

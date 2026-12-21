@@ -26,6 +26,8 @@ export interface GuideChecklistItem {
 export interface GuideVideoMeta {
   youtubeId: string;
   url: string;
+  youtubeIdEn?: string;
+  urlEn?: string;
   titleEn: string;
   titleBn: string;
   subtitleEn: string;
@@ -68,6 +70,8 @@ export const RIDER_ONBOARDING_GUIDE: PartnerGuideData = {
   guideVideo: {
     youtubeId: 'oSaQaYsBsZ8',
     url: 'https://youtu.be/oSaQaYsBsZ8',
+    youtubeIdEn: 'MAkePLzRaow',
+    urlEn: 'https://youtu.be/MAkePLzRaow',
     titleEn: 'Cycle Rider Onboarding Video Guide',
     titleBn: 'সাইকেল রাইডার ভিডিও গাইড',
     subtitleEn:
@@ -239,6 +243,8 @@ export const VENDOR_ONBOARDING_GUIDE: PartnerGuideData = {
   guideVideo: {
     youtubeId: 'tlW_jFTOfUM',
     url: 'https://youtu.be/tlW_jFTOfUM',
+    youtubeIdEn: '5yMB3DIEaxE',
+    urlEn: 'https://youtu.be/5yMB3DIEaxE',
     titleEn: 'Restaurant Partner Video Guide',
     titleBn: 'রেস্টুরেন্ট পার্টনার ভিডিও গাইড',
     subtitleEn:
@@ -560,6 +566,42 @@ export const SITE_BANGLA_GUIDE_VIDEO: GuideVideoMeta = {
   subtitleBn:
     'লোকেশন সেট করা, খাবার খোঁজা, অর্ডার, কার্ট, লাইভ ট্র্যাকিং ও সাপোর্ট — প্রতিটি ধাপ অ্যারো চিহ্নসহ সহজ বাংলা ভিডিওতে দেখুন।',
 };
+
+export const SITE_ENGLISH_GUIDE_VIDEO: GuideVideoMeta = {
+  youtubeId: 'u5jzrmhQ598',
+  url: 'https://youtu.be/u5jzrmhQ598',
+  titleEn: 'How Foodron BD Works — English Guide',
+  titleBn: 'Foodron BD যেভাবে কাজ করে — ইংরেজি গাইড',
+  subtitleEn:
+    'Step-by-step English walkthrough showing location selection, menus, cart, checkout, live rider tracking, and support.',
+  subtitleBn:
+    'লোকেশন সেট করা, খাবার খোঁজা, অর্ডার, কার্ট, লাইভ ট্র্যাকিং ও সাপোর্ট — প্রতিটি ধাপ অ্যারো চিহ্নসহ সহজ ইংরেজি ভিডিওতে দেখুন।',
+};
+
+export const ORDER_NOW_MARKETING_VIDEO: GuideVideoMeta = {
+  youtubeId: 'dQtjXhYHya8',
+  url: 'https://youtu.be/dQtjXhYHya8',
+  titleEn: 'Order Now — Foodron BD Promo',
+  titleBn: 'এখনই অর্ডার করুন — Foodron BD প্রোমো',
+  subtitleEn:
+    'Order your favorite meals fast on Foodron BD, apply promo code FOODORA50, and track your delivery live to your doorstep.',
+  subtitleBn:
+    'Foodron BD-তে পছন্দের খাবার দ্রুত অর্ডার করুন, FOODORA50 প্রোমো কোড ব্যবহার করুন এবং লাইভ ট্র্যাকিংসহ ডেলিভারি পান।',
+};
+
+export function getSiteGuideVideoByLang(lang: Lang): GuideVideoMeta {
+  return lang === 'bn' ? SITE_BANGLA_GUIDE_VIDEO : SITE_ENGLISH_GUIDE_VIDEO;
+}
+
+export function resolveGuideVideo(
+  video: GuideVideoMeta,
+  lang: Lang
+): { youtubeId: string; url: string } {
+  if (lang === 'en' && video.youtubeIdEn && video.urlEn) {
+    return { youtubeId: video.youtubeIdEn, url: video.urlEn };
+  }
+  return { youtubeId: video.youtubeId, url: video.url };
+}
 
 export function getPartnerGuide(
   role: PartnerGuideRole,

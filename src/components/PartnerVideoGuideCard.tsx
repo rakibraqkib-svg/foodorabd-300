@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, ExternalLink, PlayCircle } from 'lucide-react';
 import {
   getYouTubeEmbedUrl,
+  resolveGuideVideo,
   type GuideLanguageMode,
   type GuideVideoMeta,
 } from '../lib/partner-guides';
@@ -25,7 +26,11 @@ export function PartnerVideoGuideCard({
   const [expanded, setExpanded] = useState(variant === 'full');
   const effectiveMode: GuideLanguageMode = guideLang ?? (appLang === 'bn' ? 'bn' : 'en');
   const isBn = effectiveMode === 'bn' || (effectiveMode === 'both' && appLang === 'bn');
-  const embedUrl = getYouTubeEmbedUrl(video.youtubeId);
+  const hasBilingualVideo = Boolean(video.youtubeIdEn && video.urlEn);
+  const [videoLangOverride, setVideoLangOverride] = useState<Lang | null>(null);
+  const activeVideoLang: Lang = videoLangOverride ?? (isBn ? 'bn' : 'en');
+  const resolvedVideo = resolveGuideVideo(video, activeVideoLang);
+  const embedUrl = getYouTubeEmbedUrl(resolvedVideo.youtubeId);
 
   const heading =
     effectiveMode === 'both'
@@ -79,8 +84,30 @@ export function PartnerVideoGuideCard({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 self-start sm:self-center">
+          {hasBilingualVideo && !isCompact && (
+            <div className="inline-flex items-center rounded-xl border border-neutral-200 bg-neutral-50 p-0.5 mr-0.5">
+              {(['en', 'bn'] as const).map((code) => {
+                const selected = activeVideoLang === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    data-testid={`${testId}-lang-${code}`}
+                    onClick={() => setVideoLangOverride(code)}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                      selected
+                        ? 'bg-[#E21B70] text-white'
+                        : 'text-neutral-600 hover:text-[#2E3138]'
+                    }`}
+                  >
+                    {code === 'en' ? 'EN' : 'বাংলা'}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <a
-            href={video.url}
+            href={resolvedVideo.url}
             target="_blank"
             rel="noopener noreferrer"
             aria-label={isBn ? 'YouTube-এ দেখুন' : 'Watch on YouTube'}
@@ -135,8 +162,9 @@ export function PartnerVideoGuideCard({
         <div className={isCompact ? 'px-2.5 pb-2.5' : 'px-4 pb-4 sm:px-5 sm:pb-5'}>
           <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-neutral-950 border border-neutral-200">
             <iframe
+              key={resolvedVideo.youtubeId}
               src={embedUrl}
-              title={isBn ? video.titleBn : video.titleEn}
+              title={activeVideoLang === 'bn' ? video.titleBn : video.titleEn}
               className="absolute inset-0 w-full h-full border-0"
               loading="lazy"
               referrerPolicy="strict-origin-when-cross-origin"

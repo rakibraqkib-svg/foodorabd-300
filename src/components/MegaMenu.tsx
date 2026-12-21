@@ -410,7 +410,7 @@ export function DesktopMegaMenuPanel(
                   >
                     <PlayCircle className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
                     <span className="truncate">
-                      {lang === 'bn' ? 'ভিডিও গাইড (বাংলা)' : 'Video Guide (Bangla)'}
+                      {lang === 'bn' ? 'ভিডিও গাইড (বাংলা / EN)' : 'Video Guide (EN / বাংলা)'}
                     </span>
                   </button>
                 )}
@@ -810,7 +810,7 @@ export function MobileMegaMenuDrawer(
               >
                 <span className="flex items-center gap-2">
                   <PlayCircle className="w-4 h-4 text-[#E21B70]" />
-                  <span>{lang === 'bn' ? 'ভিডিও গাইড (বাংলা)' : 'Video Guide (Bangla)'}</span>
+                  <span>{lang === 'bn' ? 'ভিডিও গাইড (বাংলা / EN)' : 'Video Guide (EN / বাংলা)'}</span>
                 </span>
                 <ChevronRight className="w-4 h-4 text-neutral-400" />
               </button>

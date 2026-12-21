@@ -1,15 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Bike, BookOpen, ExternalLink, PlayCircle, Store, X } from 'lucide-react';
+import { Bike, BookOpen, ExternalLink, PlayCircle, ShoppingBag, Store, X } from 'lucide-react';
 import {
   getYouTubeEmbedUrl,
+  ORDER_NOW_MARKETING_VIDEO,
+  resolveGuideVideo,
   RIDER_ONBOARDING_GUIDE,
   SITE_BANGLA_GUIDE_VIDEO,
+  SITE_ENGLISH_GUIDE_VIDEO,
   VENDOR_ONBOARDING_GUIDE,
   type GuideVideoMeta,
 } from '../lib/partner-guides';
 import type { Lang } from '../types/marketplace';
 
-export type GuideVideoTabId = 'site' | 'partner' | 'rider';
+export type GuideVideoTabId = 'site' | 'site-en' | 'site-bn' | 'order' | 'partner' | 'rider';
+type VisibleTabId = 'site' | 'order' | 'partner' | 'rider';
 
 interface SiteGuideVideoModalProps {
   open: boolean;
@@ -18,17 +22,44 @@ interface SiteGuideVideoModalProps {
   onClose: () => void;
 }
 
+const BILINGUAL_SITE_GUIDE_VIDEO: GuideVideoMeta = {
+  ...SITE_BANGLA_GUIDE_VIDEO,
+  youtubeIdEn: SITE_ENGLISH_GUIDE_VIDEO.youtubeId,
+  urlEn: SITE_ENGLISH_GUIDE_VIDEO.url,
+  titleEn: SITE_ENGLISH_GUIDE_VIDEO.titleEn,
+  titleBn: SITE_BANGLA_GUIDE_VIDEO.titleBn,
+  subtitleEn: SITE_ENGLISH_GUIDE_VIDEO.subtitleEn,
+  subtitleBn: SITE_BANGLA_GUIDE_VIDEO.subtitleBn,
+};
+
+function resolveVisibleTab(tab: GuideVideoTabId): VisibleTabId {
+  if (tab === 'site-en' || tab === 'site-bn') return 'site';
+  return tab;
+}
+
+function resolveInitialVideoLang(tab: GuideVideoTabId): Lang | null {
+  if (tab === 'site-en') return 'en';
+  if (tab === 'site-bn') return 'bn';
+  return null;
+}
+
 export function SiteGuideVideoModal({
   open,
   lang,
   initialTab = 'site',
   onClose,
 }: SiteGuideVideoModalProps) {
-  const [activeTab, setActiveTab] = useState<GuideVideoTabId>(initialTab);
+  const [activeTab, setActiveTab] = useState<VisibleTabId>(() => resolveVisibleTab(initialTab));
+  const [videoLangOverride, setVideoLangOverride] = useState<Lang | null>(() =>
+    resolveInitialVideoLang(initialTab)
+  );
 
   useEffect(() => {
-    if (open) setActiveTab(initialTab);
-  }, [open, initialTab]);
+    if (open) {
+      setActiveTab(resolveVisibleTab(initialTab));
+      setVideoLangOverride(resolveInitialVideoLang(initialTab));
+    }
+  }, [open, initialTab, lang]);
 
   useEffect(() => {
     if (!open) return;
@@ -43,16 +74,22 @@ export function SiteGuideVideoModal({
 
   const isBn = lang === 'bn';
   const tabs: Array<{
-    id: GuideVideoTabId;
+    id: VisibleTabId;
     label: string;
     icon: React.ReactNode;
     video: GuideVideoMeta;
   }> = [
     {
       id: 'site',
-      label: isBn ? 'সাইট গাইড (বাংলা)' : 'Site Guide (Bangla)',
+      label: isBn ? 'সাইট গাইড' : 'Site Guide',
       icon: <BookOpen className="w-3.5 h-3.5 shrink-0" />,
-      video: SITE_BANGLA_GUIDE_VIDEO,
+      video: BILINGUAL_SITE_GUIDE_VIDEO,
+    },
+    {
+      id: 'order',
+      label: isBn ? 'অর্ডার করুন' : 'Order Now',
+      icon: <ShoppingBag className="w-3.5 h-3.5 shrink-0" />,
+      video: ORDER_NOW_MARKETING_VIDEO,
     },
     ...(VENDOR_ONBOARDING_GUIDE.guideVideo
       ? [
@@ -77,7 +114,10 @@ export function SiteGuideVideoModal({
   ];
 
   const current = tabs.find((t) => t.id === activeTab) ?? tabs[0];
-  const embedUrl = getYouTubeEmbedUrl(current.video.youtubeId);
+  const hasBilingualVideo = Boolean(current.video.youtubeIdEn && current.video.urlEn);
+  const activeVideoLang: Lang = videoLangOverride ?? lang;
+  const resolvedVideo = resolveGuideVideo(current.video, activeVideoLang);
+  const embedUrl = getYouTubeEmbedUrl(resolvedVideo.youtubeId);
 
   return (
     <div
@@ -90,10 +130,10 @@ export function SiteGuideVideoModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl bg-white rounded-2xl border border-neutral-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="w-full max-w-3xl bg-white rounded-2xl border border-neutral-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
       >
         {/* Header */}
-        <div className="px-4 sm:px-6 py-4 border-b border-neutral-200 flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3 border-b border-neutral-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <span className="w-10 h-10 rounded-xl bg-[#FFF0F6] text-[#E21B70] flex items-center justify-center shrink-0">
               <PlayCircle className="w-5 h-5" />
@@ -103,7 +143,7 @@ export function SiteGuideVideoModal({
                 {isBn ? 'ভিডিও গাইড হাব · YouTube' : 'Video Guide Hub · YouTube'}
               </p>
               <h2 className="text-base sm:text-lg font-bold text-[#2E3138] truncate">
-                {isBn ? current.video.titleBn : current.video.titleEn}
+                {activeVideoLang === 'bn' ? current.video.titleBn : current.video.titleEn}
               </h2>
             </div>
           </div>
@@ -128,7 +168,10 @@ export function SiteGuideVideoModal({
                 key={tab.id}
                 type="button"
                 data-testid={`site-guide-tab-${tab.id}`}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setVideoLangOverride(null);
+                }}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
                   active
                     ? 'bg-[#E21B70] text-white border-[#E21B70]'
@@ -146,9 +189,9 @@ export function SiteGuideVideoModal({
         <div className="p-4 sm:p-6 space-y-3 overflow-y-auto">
           <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-neutral-950 border border-neutral-200">
             <iframe
-              key={current.video.youtubeId}
+              key={resolvedVideo.youtubeId}
               src={embedUrl}
-              title={isBn ? current.video.titleBn : current.video.titleEn}
+              title={activeVideoLang === 'bn' ? current.video.titleBn : current.video.titleEn}
               className="absolute inset-0 w-full h-full border-0"
               referrerPolicy="strict-origin-when-cross-origin"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -158,17 +201,41 @@ export function SiteGuideVideoModal({
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">
-              {isBn ? current.video.subtitleBn : current.video.subtitleEn}
+              {activeVideoLang === 'bn' ? current.video.subtitleBn : current.video.subtitleEn}
             </p>
-            <a
-              href={current.video.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3.5 py-2 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-xs font-semibold text-[#2E3138] hover:text-[#E21B70] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 self-start sm:self-center"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>{isBn ? 'YouTube-এ দেখুন' : 'Watch on YouTube'}</span>
-            </a>
+            <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+              {hasBilingualVideo && (
+                <div className="inline-flex items-center rounded-xl border border-neutral-200 bg-neutral-50 p-0.5">
+                  {(['en', 'bn'] as const).map((code) => {
+                    const selected = activeVideoLang === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        data-testid={`site-guide-video-lang-${code}`}
+                        onClick={() => setVideoLangOverride(code)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          selected
+                            ? 'bg-[#E21B70] text-white'
+                            : 'text-neutral-600 hover:text-[#2E3138]'
+                        }`}
+                      >
+                        {code === 'en' ? 'English' : 'বাংলা'}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <a
+                href={resolvedVideo.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-2 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-xs font-semibold text-[#2E3138] hover:text-[#E21B70] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{isBn ? 'YouTube-এ দেখুন' : 'Watch on YouTube'}</span>
+              </a>
+            </div>
           </div>
         </div>
       </div>
