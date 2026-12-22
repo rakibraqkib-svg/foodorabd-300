@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getDualGlowStyle } from './lib/dual-glow';
+import { buildRestaurantCuisinePills } from './lib/restaurant-cuisine-pills';
 import {
   AlertCircle,
   ArrowUp,
@@ -48,6 +50,7 @@ import { AddressSearchInput, saveRecentAddress } from './components/AddressSearc
 import { AdminDashboard } from './components/AdminDashboard';
 import { AiHelpWidget } from './components/AiHelpWidget';
 import { BrandLogo } from './components/BrandLogo';
+import { RestaurantLogoBadge } from './components/RestaurantLogoBadge';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { CustomerDashboard } from './components/CustomerDashboard';
 import { DhakaMapPicker, type NearbyRestaurantMapPin } from './components/DhakaMapPicker';
@@ -1938,6 +1941,12 @@ function MarketplaceApp() {
     return new Set(filteredProducts.map((p) => p.restaurantId));
   }, [filteredProducts, searchQuery]);
 
+  const restaurantCuisinePills = useMemo(
+    () =>
+      isShopsMode ? [] : buildRestaurantCuisinePills(activeModeRestaurants, selectedCuisine),
+    [isShopsMode, activeModeRestaurants, selectedCuisine]
+  );
+
   const filteredRestaurants = useMemo(() => {
     const q = searchQuery.trim();
     const evals = customerLocationSummary.evaluationsById;
@@ -3678,6 +3687,22 @@ function MarketplaceApp() {
             {/* Left Sidebar (Dark Promo Card + Clean Filter Panel — hidden in full-width Image-2 Shops view) */}
             {!isShopsMode && (
               <aside className="hidden lg:block w-[248px] shrink-0 space-y-5">
+              {/* Live Available Offers Slider — Top of Left Sidebar with Dual-Glow Left Border */}
+              <SidebarOfferSlider
+                offers={sidebarOffers}
+                lang={lang}
+                accentColor={sc.accentColor}
+                copiedCode={copiedCode}
+                onCopyCode={(code) => {
+                  navigator.clipboard?.writeText(code)?.catch(() => {});
+                  setCopiedCode(code);
+                  showToast(lang === 'bn' ? `কুপন ${code} কপি হয়েছে` : `Coupon ${code} copied`);
+                }}
+                onOpenRestaurant={(slug) => void openRestaurant(slug)}
+                onQuickAddProduct={handleQuickAddProduct}
+                onFilterDeals={() => setOnlyDiscount(true)}
+              />
+
               {/* Brand-Matched Rose-Blush Promo Ticket Card (Controlled via Admin -> Frontend Control) */}
               {sc.showPromoTicket && (
                 <div className="rounded-2xl bg-gradient-to-br from-[#FFF0F6] via-[#FFF8FB] to-[#FFE2EE] border border-[#F8BBD0] text-[#2E3138] p-4 space-y-3 shadow-xs">
@@ -3695,7 +3720,7 @@ function MarketplaceApp() {
                       type="button"
                       aria-label={`Copy ${sc.promoCode} promo code`}
                       onClick={() => {
-                        navigator.clipboard?.writeText(sc.promoCode);
+                        navigator.clipboard?.writeText(sc.promoCode)?.catch(() => {});
                         setCopiedCode(sc.promoCode);
                         showToast(
                           lang === 'bn' ? `${sc.promoCode} কপি হয়েছে` : `Copied ${sc.promoCode}`
@@ -3734,22 +3759,6 @@ function MarketplaceApp() {
                   </div>
                 </div>
               )}
-
-              {/* Live Available Offers Slider with Price Details */}
-              <SidebarOfferSlider
-                offers={sidebarOffers}
-                lang={lang}
-                accentColor={sc.accentColor}
-                copiedCode={copiedCode}
-                onCopyCode={(code) => {
-                  navigator.clipboard?.writeText(code)?.catch(() => {});
-                  setCopiedCode(code);
-                  showToast(lang === 'bn' ? `কুপন ${code} কপি হয়েছে` : `Coupon ${code} copied`);
-                }}
-                onOpenRestaurant={(slug) => void openRestaurant(slug)}
-                onQuickAddProduct={handleQuickAddProduct}
-                onFilterDeals={() => setOnlyDiscount(true)}
-              />
 
               {/* Clean Filters Card */}
               <div className="bg-white rounded-2xl border border-neutral-200 p-4 space-y-5 sticky top-32">
@@ -3891,7 +3900,7 @@ function MarketplaceApp() {
                 return (
                   <div
                     data-testid="active-rider-shortcut-bar"
-                    className="p-3 sm:px-4 sm:py-3 rounded-2xl samsung-edge-glitter-banner flex flex-wrap items-center justify-between gap-3"
+                    className="p-3 sm:px-4 sm:py-3 rounded-2xl live-offer-dual-glow bg-gradient-to-r from-[#FFF0F6]/90 via-white/90 to-[#ECFDF5]/90 flex flex-wrap items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-11 h-11 rounded-xl bg-white/95 border border-emerald-200 flex items-center justify-center shrink-0 shadow-2xs">
@@ -4540,7 +4549,7 @@ function MarketplaceApp() {
                     ariaLabel={isShopsMode ? 'Popular shop products' : 'Popular dishes'}
                     showArrows={visibleHomepageProducts.length > 1}
                   >
-                    {visibleHomepageProducts.map((product) => {
+                    {visibleHomepageProducts.map((product, productIdx) => {
                       const hasOffer = Boolean(
                         product.discountPrice && product.discountPrice < product.price
                       );
@@ -4564,7 +4573,11 @@ function MarketplaceApp() {
                           className="w-[72vw] max-w-[265px] shrink-0 snap-start sm:w-auto sm:max-w-none group bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70]/45 hover:shadow-md transition-all overflow-hidden flex flex-col"
                         >
                           <div className="p-2.5 pb-0">
-                            <div className="relative aspect-[16/10] rounded-xl bg-neutral-100 samsung-edge-glitter-border overflow-hidden">
+                            <div
+                              style={{ '--cuisine-idx': productIdx } as React.CSSProperties}
+                              className="aspect-[16/10] rounded-[14px] cuisine-rainbow-glow cuisine-color-cycle"
+                            >
+                              <div className="relative w-full h-full rounded-[10.5px] overflow-hidden bg-neutral-100">
                               <img
                                 src={product.imageUrl}
                                 alt={product.name}
@@ -4604,6 +4617,7 @@ function MarketplaceApp() {
                                   {lang === 'bn' ? 'অর্ডার বন্ধ' : 'Paused'}
                                 </span>
                               ) : null}
+                              </div>
                             </div>
                           </div>
 
@@ -4783,8 +4797,8 @@ function MarketplaceApp() {
                   <h2 className="text-xl font-extrabold text-[#2E3138] tracking-tight">
                     {t(lang, isShopsMode ? 'shopCategoryRibbon' : 'favCuisines')}
                   </h2>
-                  <div className="flex gap-3.5 overflow-x-auto py-2 px-1 no-scrollbar">
-                    {(isShopsMode ? SHOP_CATEGORIES : CUISINE_CATEGORIES).map((c) => {
+                  <div className="flex gap-4 overflow-x-auto py-3.5 px-2.5 no-scrollbar">
+                    {(isShopsMode ? SHOP_CATEGORIES : CUISINE_CATEGORIES).map((c, idx) => {
                       const active = selectedCuisine === c.id;
                       return (
                         <button
@@ -4792,19 +4806,20 @@ function MarketplaceApp() {
                           type="button"
                           data-testid={`category-tile-${c.id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                           onClick={() => setSelectedCuisine(c.id)}
-                          className="shrink-0 w-[94px] sm:w-[110px] p-1.5 rounded-2xl samsung-edge-glitter-border text-center group transition-transform duration-200 hover:-translate-y-0.5"
+                          className="shrink-0 w-[94px] sm:w-[110px] p-1 rounded-2xl text-center group transition-transform duration-200 hover:-translate-y-0.5"
                         >
                           <div
-                            className={`w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-neutral-100 mx-auto mb-1.5 transition-all duration-200 ${
-                              active ? 'ring-2 ring-[#E21B70] ring-offset-1' : ''
-                            }`}
+                            style={getDualGlowStyle(idx)}
+                            className="w-[84px] h-[84px] sm:w-[98px] sm:h-[98px] rounded-[14px] mx-auto mb-2 cuisine-rainbow-glow transition-transform duration-200 group-hover:scale-[1.03]"
                           >
-                            <img
-                              src={c.img}
-                              alt={c.labelEn}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
+                            <div className="w-full h-full rounded-[10.5px] overflow-hidden bg-neutral-100">
+                              <img
+                                src={c.img}
+                                alt={c.labelEn}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            </div>
                           </div>
                           <p
                             className={`text-xs font-bold truncate px-0.5 ${
@@ -4985,8 +5000,8 @@ function MarketplaceApp() {
                   )}
                 </div>
 
-                {/* Compact Shop Category Filter Strip (Only in Shops Mode) */}
-                {isShopsMode && (
+                {/* Compact Category Filter Pill Strip (Shops & Restaurants) */}
+                {isShopsMode ? (
                   <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
                     {SHOP_CATEGORIES.map((c) => {
                       const active = selectedCuisine === c.id;
@@ -5007,6 +5022,46 @@ function MarketplaceApp() {
                       );
                     })}
                   </div>
+                ) : (
+                  restaurantCuisinePills.length > 1 && (
+                    <div
+                      data-testid="restaurant-cuisine-filter-bar"
+                      role="tablist"
+                      aria-label={lang === 'bn' ? 'কুইজিন অনুযায়ী রেস্টুরেন্ট ফিল্টার করুন' : 'Filter restaurants by cuisine'}
+                      className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar"
+                    >
+                      {restaurantCuisinePills.map((pill) => {
+                        const active = selectedCuisine.toLowerCase() === pill.id.toLowerCase();
+                        const slug = pill.id.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+                        return (
+                          <button
+                            key={pill.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            data-testid={`cuisine-filter-pill-${slug}`}
+                            onClick={() => setSelectedCuisine(pill.id)}
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-all cursor-pointer ${
+                              active
+                                ? 'bg-[#E21B70] border-[#E21B70] text-white shadow-sm'
+                                : 'bg-white border-neutral-200 text-[#2E3138] hover:border-[#E21B70]/60 hover:text-[#E21B70] hover:bg-[#FFF0F6]/50'
+                            }`}
+                          >
+                            <span>{lang === 'bn' ? pill.labelBn : pill.labelEn}</span>
+                            <span
+                              className={`text-[10px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-full leading-none ${
+                                active
+                                  ? 'bg-white/25 text-white'
+                                  : 'bg-neutral-100 text-neutral-500'
+                              }`}
+                            >
+                              {pill.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
                 )}
 
                 {loadingStore ? (
@@ -5091,84 +5146,104 @@ function MarketplaceApp() {
                           key={rest.id}
                           data-testid={`restaurant-card-${rest.slug}`}
                           onClick={() => openRestaurant(rest.slug)}
-                          className="w-[70vw] max-w-[260px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col rounded-2xl p-2 samsung-edge-glitter-border transition-transform duration-200 hover:-translate-y-0.5"
+                          className={`w-[70vw] max-w-[260px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col rounded-2xl transition-all hover:-translate-y-0.5 ${
+                            variant === 'open'
+                              ? 'live-offer-dual-glow'
+                              : 'p-2 bg-white border border-neutral-200 hover:border-[#E21B70]/45 hover:shadow-md'
+                          }`}
                         >
-                          <div className="relative aspect-[16/10] rounded-xl bg-neutral-100 border border-neutral-200/70 overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
-                            <img
-                              src={rest.coverUrl}
-                              alt={rest.name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-
-                            {/* Closed / Unavailable overlay matching Image 2 */}
-                            {variant === 'closed' ? (
-                              <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-2 px-3 text-center">
-                                <span className="text-xs font-extrabold text-white drop-shadow">
-                                  {lang === 'bn'
-                                    ? liveStatus.closedUntilBn || liveStatus.labelBn
-                                    : liveStatus.closedUntilEn || liveStatus.labelEn}
-                                </span>
-                                <span className="px-3.5 py-1 rounded-full bg-white text-[#2E3138] text-[11px] font-bold shadow-sm">
-                                  {lang === 'bn' ? 'শপ দেখুন' : 'View Shop'}
-                                </span>
-                              </div>
-                            ) : variant === 'unavailable' ? (
-                              <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-1 px-3 text-center">
-                                <span className="text-xs font-extrabold text-white drop-shadow">
-                                  {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
-                                </span>
-                              </div>
-                            ) : null}
-
-                            <button
-                              type="button"
-                              aria-label={`Favorite ${rest.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleToggleFavorite(rest.id);
-                              }}
-                              className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-white/95 shadow-sm flex items-center justify-center text-neutral-700 hover:text-[#E21B70] transition-colors"
-                            >
-                              <Heart
-                                className={`w-3.5 h-3.5 ${isFav ? 'text-[#E21B70] fill-[#E21B70]' : ''}`}
+                          <div
+                            className={
+                              variant === 'open'
+                                ? 'relative z-[1] flex flex-col flex-1 rounded-[15px] bg-white p-2'
+                                : 'flex flex-col flex-1'
+                            }
+                          >
+                            <div className="relative aspect-[16/10] rounded-xl bg-neutral-100 border border-neutral-200/70 overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
+                              <img
+                                src={rest.coverUrl}
+                                alt={rest.name}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                               />
-                            </button>
-                          </div>
 
-                          <div className="pt-2 px-0.5 space-y-0.5">
-                            <h3 className="font-bold text-[13.5px] text-[#2E3138] group-hover:text-[#E21B70] transition-colors truncate">
-                              {lang === 'bn' ? rest.nameBn : rest.name}
-                            </h3>
-                            <p className="text-[11px] text-neutral-500 tabular-nums">
-                              {lang === 'bn'
-                                ? `প্রায় ${rest.deliveryTimeMin} মিনিট`
-                                : `From ${rest.deliveryTimeMin} min`}
-                            </p>
-                            <p className="text-[11px] text-neutral-600 font-medium inline-flex items-center gap-1 tabular-nums">
-                              <Bike className="w-3 h-3 text-neutral-500 shrink-0" />
-                              <span>
-                                {!liveStatus.orderingEnabled
-                                  ? lang === 'bn'
-                                    ? 'অর্ডার বন্ধ'
-                                    : 'Paused'
-                                  : rest.deliveryFee <= 0
-                                  ? lang === 'bn'
-                                    ? 'ফ্রি ডেলিভারি'
-                                    : 'Free'
-                                  : lang === 'bn'
-                                  ? `${formatBdt(rest.deliveryFee, lang)} থেকে`
-                                  : `From ${formatBdt(rest.deliveryFee, lang)}`}
-                              </span>
-                            </p>
-                            {shopBadge && (
-                              <div className="pt-0.5">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FFF0F6] text-[#E21B70] text-[10px] font-bold tabular-nums">
-                                  <Tag className="w-2.5 h-2.5 shrink-0" />
-                                  <span>{shopBadge}</span>
+                              {/* Closed / Unavailable overlay matching Image 2 */}
+                              {variant === 'closed' ? (
+                                <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-2 px-3 text-center">
+                                  <span className="text-xs font-extrabold text-white drop-shadow">
+                                    {lang === 'bn'
+                                      ? liveStatus.closedUntilBn || liveStatus.labelBn
+                                      : liveStatus.closedUntilEn || liveStatus.labelEn}
+                                  </span>
+                                  <span className="px-3.5 py-1 rounded-full bg-white text-[#2E3138] text-[11px] font-bold shadow-sm">
+                                    {lang === 'bn' ? 'শপ দেখুন' : 'View Shop'}
+                                  </span>
+                                </div>
+                              ) : variant === 'unavailable' ? (
+                                <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-1 px-3 text-center">
+                                  <span className="text-xs font-extrabold text-white drop-shadow">
+                                    {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
+                                  </span>
+                                </div>
+                              ) : null}
+
+                              <RestaurantLogoBadge
+                                slug={rest.slug}
+                                name={rest.name}
+                                logoUrl={rest.logoUrl}
+                                sizeClassName="w-9 h-9 sm:w-10 sm:h-10"
+                                className="absolute top-2 left-2 z-10 shadow-[0_6px_16px_rgba(15,23,42,0.28),0_2px_4px_rgba(15,23,42,0.12)] ring-1 ring-black/5"
+                              />
+
+                              <button
+                                type="button"
+                                aria-label={`Favorite ${rest.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleFavorite(rest.id);
+                                }}
+                                className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-white/95 shadow-sm flex items-center justify-center text-neutral-700 hover:text-[#E21B70] transition-colors"
+                              >
+                                <Heart
+                                  className={`w-3.5 h-3.5 ${isFav ? 'text-[#E21B70] fill-[#E21B70]' : ''}`}
+                                />
+                              </button>
+                            </div>
+
+                            <div className="pt-2 px-0.5 space-y-0.5">
+                              <h3 className="font-bold text-[13.5px] text-[#2E3138] group-hover:text-[#E21B70] transition-colors truncate">
+                                {lang === 'bn' ? rest.nameBn : rest.name}
+                              </h3>
+                              <p className="text-[11px] text-neutral-500 tabular-nums">
+                                {lang === 'bn'
+                                  ? `প্রায় ${rest.deliveryTimeMin} মিনিট`
+                                  : `From ${rest.deliveryTimeMin} min`}
+                              </p>
+                              <p className="text-[11px] text-neutral-600 font-medium inline-flex items-center gap-1 tabular-nums">
+                                <Bike className="w-3 h-3 text-neutral-500 shrink-0" />
+                                <span>
+                                  {!liveStatus.orderingEnabled
+                                    ? lang === 'bn'
+                                      ? 'অর্ডার বন্ধ'
+                                      : 'Paused'
+                                    : rest.deliveryFee <= 0
+                                    ? lang === 'bn'
+                                      ? 'ফ্রি ডেলিভারি'
+                                      : 'Free'
+                                    : lang === 'bn'
+                                    ? `${formatBdt(rest.deliveryFee, lang)} থেকে`
+                                    : `From ${formatBdt(rest.deliveryFee, lang)}`}
                                 </span>
-                              </div>
-                            )}
+                              </p>
+                              {shopBadge && (
+                                <div className="pt-0.5">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FFF0F6] text-[#E21B70] text-[10px] font-bold tabular-nums">
+                                    <Tag className="w-2.5 h-2.5 shrink-0" />
+                                    <span>{shopBadge}</span>
+                                  </span>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </article>
                       );
@@ -5197,161 +5272,172 @@ function MarketplaceApp() {
                           key={rest.id}
                           data-testid={`restaurant-card-${rest.slug}`}
                           onClick={() => openRestaurant(rest.slug)}
-                          className="w-[76vw] max-w-[295px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col rounded-2xl p-2.5 samsung-edge-glitter-border transition-transform duration-200 hover:-translate-y-0.5"
+                          className={`w-[76vw] max-w-[295px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col rounded-2xl transition-all hover:-translate-y-0.5 ${
+                            variant === 'open'
+                              ? 'live-offer-dual-glow'
+                              : 'p-2.5 bg-white border border-neutral-200 hover:border-[#E21B70]/45 hover:shadow-md'
+                          }`}
                         >
-                          <div className="relative aspect-[16/10] rounded-xl bg-neutral-100 overflow-hidden shadow-[0_1px_4px_rgba(0,0,0,0.06)]">
-                            <img
-                              src={rest.coverUrl}
-                              alt={rest.name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-
-                            {/* Image 4 Closed / Unavailable Cover Scrim Overlay */}
-                            {variant === 'closed' ? (
-                              <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-2 px-3 text-center">
-                                <span className="text-xs sm:text-sm font-extrabold text-white drop-shadow">
-                                  {lang === 'bn'
-                                    ? liveStatus.closedUntilBn || liveStatus.labelBn
-                                    : liveStatus.closedUntilEn || liveStatus.labelEn}
-                                </span>
-                                <span className="px-3.5 py-1 rounded-full bg-white text-[#2E3138] text-[11px] font-bold shadow-sm">
-                                  {rest.storeType === 'shop'
-                                    ? lang === 'bn'
-                                      ? 'শপ দেখুন'
-                                      : 'View Shop'
-                                    : lang === 'bn'
-                                    ? 'মেনু দেখুন'
-                                    : 'View Menu'}
-                                </span>
-                              </div>
-                            ) : variant === 'unavailable' ? (
-                              <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-1.5 px-3 text-center">
-                                <span className="text-xs sm:text-sm font-extrabold text-white drop-shadow">
-                                  {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
-                                </span>
-                                <span className="text-[10px] font-medium text-white/85">
-                                  {lang === 'bn' ? 'মেনু দেখতে ট্যাপ করুন' : 'Tap to inspect details'}
-                                </span>
-                              </div>
-                            ) : !liveStatus.orderingEnabled ? (
-                              <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-amber-600 text-white text-[11px] font-bold shadow-xs">
-                                {lang === 'bn' ? 'অর্ডার সাময়িকভাবে বন্ধ' : 'Ordering Paused'}
-                              </span>
-                            ) : rest.discountPct > 0 ? (
-                              <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-[#E21B70] text-white text-[11px] font-bold shadow-xs">
-                                {rest.discountPct}{t(lang, 'discountOff')}
-                              </span>
-                            ) : offerMeta.hasOffer && offerMeta.badgeShortText ? (
-                              <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-amber-400 text-[#1F2937] text-[11px] font-extrabold shadow-xs">
-                                🏷️ {offerMeta.badgeShortText}
-                              </span>
-                            ) : rest.isSponsored && liveStatus.orderingEnabled ? (
-                              <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/65 text-white text-[10px] font-semibold">
-                                {t(lang, 'sponsored')}
-                              </span>
-                            ) : rest.isNew ? (
-                              <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-bold">
-                                {t(lang, 'newBadge')}
-                              </span>
-                            ) : null}
-
-                            {variant === 'open' && rest.logoUrl && (
+                          <div
+                            className={
+                              variant === 'open'
+                                ? 'relative z-[1] flex flex-col flex-1 rounded-[15px] bg-white p-2.5'
+                                : 'flex flex-col flex-1'
+                            }
+                          >
+                            <div className="relative aspect-[16/10] rounded-xl bg-neutral-100 overflow-hidden shadow-[0_1px_4px_rgba(0,0,0,0.06)]">
                               <img
-                                src={rest.logoUrl}
-                                alt={`${rest.name} logo`}
+                                src={rest.coverUrl}
+                                alt={rest.name}
                                 referrerPolicy="no-referrer"
-                                className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl object-cover border-2 border-white shadow-md bg-white absolute bottom-2 left-2 sm:bottom-2.5 sm:left-2.5"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                               />
-                            )}
 
-                            <button
-                              type="button"
-                              aria-label={`Favorite ${rest.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleToggleFavorite(rest.id);
-                              }}
-                              className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-white/95 shadow-sm flex items-center justify-center text-neutral-700 hover:text-[#E21B70] transition-colors"
-                            >
-                              <Heart
-                                className={`w-4 h-4 ${isFav ? 'text-[#E21B70] fill-[#E21B70]' : ''}`}
+                              {/* Image 4 Closed / Unavailable Cover Scrim Overlay */}
+                              {variant === 'closed' ? (
+                                <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-2 px-3 text-center">
+                                  <span className="text-xs sm:text-sm font-extrabold text-white drop-shadow">
+                                    {lang === 'bn'
+                                      ? liveStatus.closedUntilBn || liveStatus.labelBn
+                                      : liveStatus.closedUntilEn || liveStatus.labelEn}
+                                  </span>
+                                  <span className="px-3.5 py-1 rounded-full bg-white text-[#2E3138] text-[11px] font-bold shadow-sm">
+                                    {rest.storeType === 'shop'
+                                      ? lang === 'bn'
+                                        ? 'শপ দেখুন'
+                                        : 'View Shop'
+                                      : lang === 'bn'
+                                      ? 'মেনু দেখুন'
+                                      : 'View Menu'}
+                                  </span>
+                                </div>
+                              ) : variant === 'unavailable' ? (
+                                <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-1.5 px-3 text-center">
+                                  <span className="text-xs sm:text-sm font-extrabold text-white drop-shadow">
+                                    {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
+                                  </span>
+                                  <span className="text-[10px] font-medium text-white/85">
+                                    {lang === 'bn' ? 'মেনু দেখতে ট্যাপ করুন' : 'Tap to inspect details'}
+                                  </span>
+                                </div>
+                              ) : !liveStatus.orderingEnabled ? (
+                                <span className="absolute bottom-2.5 left-2.5 z-10 px-2.5 py-1 rounded-md bg-amber-600 text-white text-[11px] font-bold shadow-xs">
+                                  {lang === 'bn' ? 'অর্ডার সাময়িকভাবে বন্ধ' : 'Ordering Paused'}
+                                </span>
+                              ) : rest.discountPct > 0 ? (
+                                <span className="absolute bottom-2.5 left-2.5 z-10 px-2.5 py-1 rounded-md bg-[#E21B70] text-white text-[11px] font-bold shadow-xs">
+                                  {rest.discountPct}{t(lang, 'discountOff')}
+                                </span>
+                              ) : offerMeta.hasOffer && offerMeta.badgeShortText ? (
+                                <span className="absolute bottom-2.5 left-2.5 z-10 px-2.5 py-1 rounded-md bg-amber-400 text-[#1F2937] text-[11px] font-extrabold shadow-xs">
+                                  🏷️ {offerMeta.badgeShortText}
+                                </span>
+                              ) : rest.isSponsored && liveStatus.orderingEnabled ? (
+                                <span className="absolute bottom-2.5 right-2.5 z-10 px-2 py-0.5 rounded bg-black/65 text-white text-[10px] font-semibold">
+                                  {t(lang, 'sponsored')}
+                                </span>
+                              ) : rest.isNew ? (
+                                <span className="absolute bottom-2.5 left-2.5 z-10 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-bold shadow-xs">
+                                  {t(lang, 'newBadge')}
+                                </span>
+                              ) : null}
+
+                              <RestaurantLogoBadge
+                                slug={rest.slug}
+                                name={rest.name}
+                                logoUrl={rest.logoUrl}
+                                sizeClassName="w-10 h-10 sm:w-12 sm:h-12"
+                                className="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 z-10 shadow-[0_6px_16px_rgba(15,23,42,0.28),0_2px_4px_rgba(15,23,42,0.12)] ring-1 ring-black/5"
                               />
-                            </button>
-                          </div>
 
-                          <div className="pt-2.5 px-0.5 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <h3 className="font-bold text-[15px] text-[#2E3138] group-hover:text-[#E21B70] transition-colors truncate">
-                                {lang === 'bn' ? rest.nameBn : rest.name}
-                              </h3>
-                              <span className="inline-flex items-center gap-1 text-xs font-bold text-[#2E3138] shrink-0 tabular-nums">
-                                <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                                {rest.rating}
-                                <span className="font-normal text-neutral-500">({rest.reviewCount})</span>
-                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Favorite ${rest.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleFavorite(rest.id);
+                                }}
+                                className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-white/95 shadow-sm flex items-center justify-center text-neutral-700 hover:text-[#E21B70] transition-colors"
+                              >
+                                <Heart
+                                  className={`w-4 h-4 ${isFav ? 'text-[#E21B70] fill-[#E21B70]' : ''}`}
+                                />
+                              </button>
                             </div>
 
-                            <p className="text-xs text-neutral-500 truncate tabular-nums">
-                              {rest.openingHours} · {rest.priceTier} · {rest.cuisine} · {rest.area}
-                            </p>
-
-                            <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              {liveStatus.orderingEnabled ? (
-                                <p className="text-xs font-semibold text-[#E21B70] inline-flex items-center gap-1.5 tabular-nums">
-                                  <Bike className="w-3.5 h-3.5 shrink-0" />
-                                  <span>
-                                    {fulfillmentTab === 'pickup'
-                                      ? lang === 'bn'
-                                        ? 'পিকআপ ফ্রি'
-                                        : 'Free Pickup'
-                                      : rest.deliveryFee <= 35
-                                      ? t(lang, 'firstOrderFree')
-                                      : formatBdt(rest.deliveryFee, lang)}
-                                  </span>
-                                  <span className="text-neutral-400 font-normal">
-                                    ·{' '}
-                                    {rest.deliveryMode === 'restaurant'
-                                      ? lang === 'bn'
-                                        ? 'নিজস্ব ডেলিভারি'
-                                        : 'Self-Delivery'
-                                      : rest.deliveryMode === 'third_party'
-                                      ? 'Courier'
-                                      : 'Foodron Email Order'}
-                                  </span>
-                                </p>
-                              ) : (
-                                <p className="text-[11px] font-semibold text-amber-800 inline-flex items-center gap-1">
-                                  <Store className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-                                  <span>
-                                    {lang === 'bn'
-                                      ? 'অনলাইন অর্ডার সাময়িকভাবে বন্ধ'
-                                      : 'Ordering Paused'}
-                                  </span>
-                                </p>
-                              )}
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${
-                                    liveStatus.code === 'open_now'
-                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      : liveStatus.code === 'ordering_paused' ||
-                                        liveStatus.code === 'temporarily_unavailable'
-                                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                      : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
-                                  }`}
-                                >
-                                  {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
-                                  {customerLocationActive && locEval
-                                    ? ` · ${locEval.distanceKm.toFixed(1)} ${lang === 'bn' ? 'কিমি' : 'km'}`
-                                    : ''}
+                            <div className="pt-2.5 px-0.5 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <h3 className="font-bold text-[15px] text-[#2E3138] group-hover:text-[#E21B70] transition-colors truncate">
+                                  {lang === 'bn' ? rest.nameBn : rest.name}
+                                </h3>
+                                <span className="inline-flex items-center gap-1 text-xs font-bold text-[#2E3138] shrink-0 tabular-nums">
+                                  <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                                  {rest.rating}
+                                  <span className="font-normal text-neutral-500">({rest.reviewCount})</span>
                                 </span>
-                                {liveStatus.orderingEnabled && offerMeta.topCoupon && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-extrabold font-mono-nums">
-                                    <Tag className="w-2.5 h-2.5 text-[#E21B70]" />
-                                    {offerMeta.topCoupon.code}
-                                  </span>
+                              </div>
+
+                              <p className="text-xs text-neutral-500 truncate tabular-nums">
+                                {rest.openingHours} · {rest.priceTier} · {rest.cuisine} · {rest.area}
+                              </p>
+
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                {liveStatus.orderingEnabled ? (
+                                  <p className="text-xs font-semibold text-[#E21B70] inline-flex items-center gap-1.5 tabular-nums">
+                                    <Bike className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                      {fulfillmentTab === 'pickup'
+                                        ? lang === 'bn'
+                                          ? 'পিকআপ ফ্রি'
+                                          : 'Free Pickup'
+                                        : rest.deliveryFee <= 35
+                                        ? t(lang, 'firstOrderFree')
+                                        : formatBdt(rest.deliveryFee, lang)}
+                                    </span>
+                                    <span className="text-neutral-400 font-normal">
+                                      ·{' '}
+                                      {rest.deliveryMode === 'restaurant'
+                                        ? lang === 'bn'
+                                          ? 'নিজস্ব ডেলিভারি'
+                                          : 'Self-Delivery'
+                                        : rest.deliveryMode === 'third_party'
+                                        ? 'Courier'
+                                        : 'Foodron Email Order'}
+                                    </span>
+                                  </p>
+                                ) : (
+                                  <p className="text-[11px] font-semibold text-amber-800 inline-flex items-center gap-1">
+                                    <Store className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                                    <span>
+                                      {lang === 'bn'
+                                        ? 'অনলাইন অর্ডার সাময়িকভাবে বন্ধ'
+                                        : 'Ordering Paused'}
+                                    </span>
+                                  </p>
                                 )}
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${
+                                      liveStatus.code === 'open_now'
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                        : liveStatus.code === 'ordering_paused' ||
+                                          liveStatus.code === 'temporarily_unavailable'
+                                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                        : 'bg-neutral-100 text-neutral-600 border border-neutral-200'
+                                    }`}
+                                  >
+                                    {lang === 'bn' ? liveStatus.labelBn : liveStatus.labelEn}
+                                    {customerLocationActive && locEval
+                                      ? ` · ${locEval.distanceKm.toFixed(1)} ${lang === 'bn' ? 'কিমি' : 'km'}`
+                                      : ''}
+                                  </span>
+                                  {liveStatus.orderingEnabled && offerMeta.topCoupon && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-extrabold font-mono-nums">
+                                      <Tag className="w-2.5 h-2.5 text-[#E21B70]" />
+                                      {offerMeta.topCoupon.code}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           </div>

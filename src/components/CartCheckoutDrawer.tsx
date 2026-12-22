@@ -16,6 +16,7 @@ import {
 import { apiFetch } from '../lib/api';
 import { LottieIcon } from './LottieIcon';
 import foodBagAnimation from '../assets/lottie/foodBag.json';
+import emptyCartImage from '../assets/images/foodron_empty_cart_1797925040165.jpg';
 import {
   computeRestaurantLiveStatus,
   FOODRON_SERVICE_AREAS,
@@ -582,8 +583,12 @@ export function CartCheckoutDrawer({
 
         {cartItems.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <LottieIcon animationData={foodBagAnimation} className="w-28 h-28 mb-2" />
-            <p className="font-semibold text-[#2E3138]">
+            <img
+              src={emptyCartImage}
+              alt={lang === 'bn' ? 'খালি কার্ট' : 'Empty food delivery cart'}
+              className="w-40 h-40 object-cover rounded-3xl border border-[#F8BBD0]/70 shadow-sm mb-4"
+            />
+            <p className="font-bold text-base text-[#2E3138]">
               {lang === 'bn' ? 'আপনার কার্ট খালি' : 'Your cart is empty'}
             </p>
             <p className="text-xs text-neutral-500 mt-1">

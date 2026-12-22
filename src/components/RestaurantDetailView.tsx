@@ -21,6 +21,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { RestaurantLogoBadge } from './RestaurantLogoBadge';
 import {
   computeRestaurantLiveStatus,
   FOODRON_MENU_VERIFIED_DATE,
@@ -38,6 +39,7 @@ import {
   type CartItemInput,
 } from '../lib/marketplace-logic';
 import { getProductStockDisplayMeta } from '../lib/product-stock-logic';
+import { getDualGlowStyle } from '../lib/dual-glow';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { MobileCardSlider } from './MobileCardSlider';
 import type { Coupon, FoodItem, Lang, Restaurant, ReviewItem } from '../types/marketplace';
@@ -441,14 +443,13 @@ export function RestaurantDetailView({
           <div className="p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-2 min-w-0">
               <div className="flex flex-wrap items-center gap-3">
-                {restaurant.logoUrl && (
-                  <img
-                    src={restaurant.logoUrl}
-                    alt={`${restaurant.name} logo`}
-                    referrerPolicy="no-referrer"
-                    className="w-12 h-12 rounded-xl object-cover border border-neutral-200 bg-white shadow-xs shrink-0"
-                  />
-                )}
+                <RestaurantLogoBadge
+                  slug={restaurant.slug}
+                  name={restaurant.name}
+                  logoUrl={restaurant.logoUrl}
+                  sizeClassName="w-12 h-12 sm:w-14 sm:h-14"
+                  className="border-neutral-200 shadow-xs"
+                />
                 <div className="min-w-0">
                   <h1 className="text-lg sm:text-2xl font-extrabold text-[#2E3138] tracking-tight leading-tight line-clamp-2">
                     {lang === 'bn' ? restaurant.nameBn : restaurant.name}
@@ -723,7 +724,7 @@ export function RestaurantDetailView({
               {groupedSections.map((group) => {
                 const useHorizontalCarousel =
                   selectedCategory === 'All' && !menuSearch.trim();
-                const shopCards = group.items.map((food) => {
+                const shopCards = group.items.map((food, foodIdx) => {
                   const effectivePrice = food.discountPrice || food.price;
                   const stockMeta = getProductStockDisplayMeta({
                     inStock: food.inStock,
@@ -760,7 +761,11 @@ export function RestaurantDetailView({
                         !stockMeta.isOrderable ? 'opacity-65' : ''
                       }`}
                     >
-                      <div className="relative aspect-square rounded-xl bg-white samsung-edge-glitter-border overflow-hidden p-1.5 group-hover:shadow-sm transition-all">
+                      <div
+                        style={getDualGlowStyle(foodIdx)}
+                        className="aspect-square rounded-[14px] cuisine-rainbow-glow group-hover:shadow-sm transition-all"
+                      >
+                        <div className="relative w-full h-full rounded-[10.5px] overflow-hidden bg-white p-1">
                         <img
                           src={food.imageUrl}
                           alt={food.name}
@@ -798,6 +803,7 @@ export function RestaurantDetailView({
                         >
                           <Plus className="w-4 h-4" />
                         </button>
+                        </div>
                       </div>
 
                       <div className="pt-2 px-0.5 space-y-1">
@@ -881,7 +887,7 @@ export function RestaurantDetailView({
                   {(() => {
                     const isPopularSlider =
                       group.category === storeCopy.popularLabel && group.items.length > 1;
-                    const cards = group.items.map((food) => {
+                    const cards = group.items.map((food, foodIdx) => {
                       const effectivePrice = food.discountPrice || food.price;
                       const stockMeta = getProductStockDisplayMeta({
                         inStock: food.inStock,
@@ -921,7 +927,11 @@ export function RestaurantDetailView({
                           }`}
                         >
                           <div>
-                            <div className="relative aspect-[4/3] rounded-xl samsung-edge-glitter-border overflow-hidden bg-neutral-100 mb-2.5">
+                            <div
+                              style={getDualGlowStyle(foodIdx)}
+                              className="aspect-[4/3] rounded-[14px] cuisine-rainbow-glow mb-2.5"
+                            >
+                              <div className="relative w-full h-full rounded-[10.5px] overflow-hidden bg-neutral-100">
                               <img
                                 src={food.imageUrl}
                                 alt={food.name}
@@ -956,6 +966,7 @@ export function RestaurantDetailView({
                               >
                                 <Plus className="w-4 h-4" />
                               </button>
+                              </div>
                             </div>
 
                             <div className="space-y-1">

@@ -62,7 +62,7 @@ export function MobileCardSlider({
         ref={scrollerRef}
         data-testid={testId}
         aria-label={ariaLabel}
-        className={`flex flex-nowrap overflow-x-auto snap-x snap-mandatory gap-3 pb-2 -mx-3 px-3 no-scrollbar ${gridResetClass} ${desktopGridClassName}`}
+        className={`flex flex-nowrap overflow-x-auto snap-x snap-mandatory gap-4 py-3 -mx-3 px-3 no-scrollbar ${gridResetClass} ${desktopGridClassName}`}
       >
         {children}
       </div>

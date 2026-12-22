@@ -13,6 +13,18 @@ import {
 import type { Lang, StorefrontProduct } from '../types/marketplace';
 import { formatBdt } from '../lib/marketplace-logic';
 import type { SidebarOfferSlide } from '../lib/sidebar-offers';
+import heroE21b70Feast from '../assets/images/hero_e21b70_feast_1794846866285.jpg';
+import heroDhakaFeast from '../assets/images/hero_dhaka_feast_1794831374659.jpg';
+import cycleRiderHero from '../assets/images/dhaka_cycle_rider_hero_1797672968286.jpg';
+
+function getCouponBackgroundImage(code?: string, index = 0): string {
+  const upper = (code || '').toUpperCase();
+  if (upper.includes('FREE') || upper.includes('DEL')) return cycleRiderHero;
+  if (upper.includes('50') || upper.includes('FIRST')) return heroE21b70Feast;
+  if (upper.includes('DHAKA') || upper.includes('15')) return heroDhakaFeast;
+  const pool = [heroDhakaFeast, cycleRiderHero, heroE21b70Feast];
+  return pool[index % pool.length];
+}
 
 interface SidebarOfferSliderProps {
   offers: SidebarOfferSlide[];
@@ -66,10 +78,10 @@ export function SidebarOfferSlider({
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
-      className="rounded-2xl bg-white border border-neutral-200 shadow-xs overflow-hidden"
+      className="rounded-2xl bg-white live-offer-dual-glow"
     >
       {/* Compact Header */}
-      <div className="px-3.5 py-2.5 border-b border-neutral-100 flex items-center justify-between gap-2 bg-[#FFF7FA]">
+      <div className="px-3.5 py-2.5 border-b border-neutral-100 rounded-t-2xl flex items-center justify-between gap-2 bg-[#FFF7FA]/85">
         <div className="flex items-center gap-1.5 min-w-0">
           <Sparkles className="w-3.5 h-3.5 text-[#E21B70] shrink-0" />
           <h3 className="text-xs font-extrabold text-[#2E3138] truncate">
@@ -106,77 +118,89 @@ export function SidebarOfferSlider({
       {/* Active Offer Slide */}
       <div key={current.id} className="p-3 space-y-2.5">
         {current.kind === 'coupon' ? (
-          <div
-            style={{
-              background: `linear-gradient(135deg, ${accentColor}, #2B1320 145%)`,
-            }}
-            className="rounded-xl p-3 text-white space-y-2"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/90">
-                <Tag className="w-3 h-3" />
-                {isBn ? 'প্রোমো ভাউচার' : 'Promo Voucher'}
-              </span>
-              <span className="px-1.5 py-0.5 rounded bg-white/20 text-[10px] font-extrabold tabular-nums">
-                {current.badgeText}
-              </span>
-            </div>
-            <div>
-              <p className="text-lg font-extrabold leading-tight tabular-nums">
-                {pd.primaryLabel}
-              </p>
-              <p className="text-[11px] font-medium text-white/90 line-clamp-1 mt-0.5">
-                {current.title}
-              </p>
-            </div>
-            {current.couponCode && (
-              <div className="flex items-center justify-between gap-2 bg-white text-[#2E3138] rounded-lg px-2.5 py-1.5">
-                <span className="text-xs font-extrabold font-mono-nums tracking-wide truncate">
-                  {current.couponCode}
-                </span>
-                <button
-                  type="button"
-                  data-testid="sidebar-offer-copy"
-                  onClick={() => onCopyCode(current.couponCode!)}
-                  className="inline-flex items-center gap-1 text-[10px] font-bold text-[#E21B70] hover:opacity-80 shrink-0"
-                >
-                  {copiedCode === current.couponCode ? (
-                    <>
-                      <Check className="w-3 h-3" />
-                      <span>{isBn ? 'কপি' : 'Copied'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3" />
-                      <span>{isBn ? 'কপি' : 'Copy'}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="relative aspect-[16/9] rounded-xl overflow-hidden bg-neutral-100 border border-neutral-200">
-            {current.imageUrl && (
+          <div className="relative rounded-xl text-white p-3 space-y-2 live-offer-dual-glow-sm">
+            <div className="absolute inset-0 rounded-xl overflow-hidden">
               <img
-                src={current.imageUrl}
+                src={getCouponBackgroundImage(current.couponCode, safeIndex)}
                 alt={current.title}
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  if (!img.dataset.fallbackApplied && current.fallbackImageUrl) {
-                    img.dataset.fallbackApplied = '1';
-                    img.src = current.fallbackImageUrl;
-                  }
-                }}
                 className="w-full h-full object-cover"
               />
-            )}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/15 to-transparent" />
-            <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#E21B70] text-white text-[10px] font-extrabold tabular-nums shadow-xs">
+              <div
+                style={{
+                  background: `linear-gradient(135deg, ${accentColor}E0 0%, #2B1320B8 58%, #1E0D16E6 100%)`,
+                }}
+                className="absolute inset-0"
+              />
+            </div>
+            <div className="relative z-10 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/95">
+                  <Tag className="w-3 h-3" />
+                  {isBn ? 'প্রোমো ভাউচার' : 'Promo Voucher'}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-white/25 backdrop-blur-xs text-[10px] font-extrabold tabular-nums">
+                  {current.badgeText}
+                </span>
+              </div>
+              <div>
+                <p className="text-lg font-extrabold leading-tight tabular-nums drop-shadow-xs">
+                  {pd.primaryLabel}
+                </p>
+                <p className="text-[11px] font-medium text-white/95 line-clamp-1 mt-0.5">
+                  {current.title}
+                </p>
+              </div>
+              {current.couponCode && (
+                <div className="flex items-center justify-between gap-2 bg-white text-[#2E3138] rounded-lg px-2.5 py-1.5 shadow-xs">
+                  <span className="text-xs font-extrabold font-mono-nums tracking-wide truncate">
+                    {current.couponCode}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="sidebar-offer-copy"
+                    onClick={() => onCopyCode(current.couponCode!)}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-[#E21B70] hover:opacity-80 shrink-0"
+                  >
+                    {copiedCode === current.couponCode ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>{isBn ? 'কপি' : 'Copied'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>{isBn ? 'কপি' : 'Copy'}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="relative aspect-[16/9] rounded-xl bg-neutral-100 live-offer-dual-glow-sm">
+            <div className="absolute inset-0 rounded-xl overflow-hidden">
+              {current.imageUrl && (
+                <img
+                  src={current.imageUrl}
+                  alt={current.title}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (!img.dataset.fallbackApplied && current.fallbackImageUrl) {
+                      img.dataset.fallbackApplied = '1';
+                      img.src = current.fallbackImageUrl;
+                    }
+                  }}
+                  className="w-full h-full object-cover"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/15 to-transparent" />
+            </div>
+            <span className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded-md bg-[#E21B70] text-white text-[10px] font-extrabold tabular-nums live-offer-dual-glow-pill">
               {current.badgeText}
             </span>
-            <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-black/55 text-white text-[10px] font-semibold inline-flex items-center gap-1">
+            <span className="absolute top-2 right-2 z-10 px-1.5 py-0.5 rounded-md bg-black/55 text-white text-[10px] font-semibold inline-flex items-center gap-1">
               {current.kind === 'product' ? (
                 <>
                   <ShoppingBag className="w-2.5 h-2.5" />
@@ -189,7 +213,7 @@ export function SidebarOfferSlider({
                 </>
               )}
             </span>
-            <div className="absolute bottom-2 left-2.5 right-2.5 text-white">
+            <div className="absolute bottom-2 left-2.5 right-2.5 z-10 text-white">
               <p className="text-xs font-extrabold leading-snug line-clamp-1">{current.title}</p>
               <p className="text-[10px] text-white/85 line-clamp-1">{current.subtitle}</p>
             </div>
