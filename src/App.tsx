@@ -3713,187 +3713,239 @@ function MarketplaceApp() {
 
               {/* Brand-Matched Rose-Blush Promo Ticket Card (Controlled via Admin -> Frontend Control) */}
               {sc.showPromoTicket && (
-                <div className="rounded-2xl bg-gradient-to-br from-[#FFF0F6] via-[#FFF8FB] to-[#FFE2EE] border border-[#F8BBD0] text-[#2E3138] p-4 space-y-3 shadow-xs">
-                  <div className="bg-white text-[#2E3138] rounded-xl p-3 border border-[#FBCFE8] flex items-center justify-between gap-2 shadow-2xs">
-                    <div>
-                      <p
-                        style={{ color: sc.accentColor }}
-                        className="text-[10px] font-bold uppercase tracking-wider"
+                <div
+                  data-quad-stagger="1"
+                  className="rounded-2xl live-offer-dual-glow quad-glow-color-cycle transition-transform duration-200 hover:-translate-y-0.5"
+                >
+                  <div className="relative z-[1] rounded-[15px] bg-gradient-to-br from-[#FFF5F9] via-white to-[#FFEAF2] text-[#2E3138] p-4 space-y-3">
+                    <div className="bg-white/95 text-[#2E3138] rounded-xl p-3 border border-[#FBCFE8] hover:border-[#E21B70]/45 flex items-center justify-between gap-2 shadow-2xs transition-colors">
+                      <div>
+                        <p
+                          style={{ color: sc.accentColor }}
+                          className="text-[10px] font-bold uppercase tracking-wider"
+                        >
+                          {lang === 'bn' ? 'প্রথম অর্ডার কোড' : 'First Order Code'}
+                        </p>
+                        <p className="text-sm font-extrabold font-mono-nums tracking-wide">{sc.promoCode}</p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Copy ${sc.promoCode} promo code`}
+                        onClick={() => {
+                          navigator.clipboard?.writeText(sc.promoCode)?.catch(() => {});
+                          setCopiedCode(sc.promoCode);
+                          showToast(
+                            lang === 'bn' ? `${sc.promoCode} কপি হয়েছে` : `Copied ${sc.promoCode}`
+                          );
+                        }}
+                        className={`p-2 rounded-lg transition-all cursor-pointer active:scale-95 ${
+                          copiedCode === sc.promoCode
+                            ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                            : 'bg-[#FFF0F6] text-[#E21B70] hover:bg-[#E21B70] hover:text-white'
+                        }`}
                       >
-                        {lang === 'bn' ? 'প্রথম অর্ডার কোড' : 'First Order Code'}
-                      </p>
-                      <p className="text-sm font-extrabold font-mono-nums tracking-wide">{sc.promoCode}</p>
+                        {copiedCode === sc.promoCode ? (
+                          <Check className="w-4 h-4" />
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      aria-label={`Copy ${sc.promoCode} promo code`}
-                      onClick={() => {
-                        navigator.clipboard?.writeText(sc.promoCode)?.catch(() => {});
-                        setCopiedCode(sc.promoCode);
-                        showToast(
-                          lang === 'bn' ? `${sc.promoCode} কপি হয়েছে` : `Copied ${sc.promoCode}`
-                        );
-                      }}
-                      className="p-2 rounded-lg bg-[#FFF0F6] text-[#E21B70] hover:bg-[#E21B70] hover:text-white transition-colors"
-                    >
-                      {copiedCode === sc.promoCode ? (
-                        <Check className="w-4 h-4" />
-                      ) : (
-                        <Copy className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                  <p className="text-xs leading-relaxed text-[#4A2535] font-medium">
-                    {lang === 'bn' ? sc.promoDescBn : sc.promoDescEn}
-                  </p>
-                  <div className="grid grid-cols-2 gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (activeModeRestaurants[0]) openRestaurant(activeModeRestaurants[0].slug);
-                      }}
-                      style={{ backgroundColor: sc.accentColor }}
-                      className="py-1.5 rounded-lg text-white hover:opacity-90 text-[11px] font-bold transition-opacity shadow-2xs"
-                    >
-                      {lang === 'bn' ? sc.heroBtnBn : sc.heroBtnEn}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOnlyDiscount((v) => !v)}
-                      className="py-1.5 rounded-lg bg-white border border-[#E21B70]/30 hover:border-[#E21B70] text-[#E21B70] text-[11px] font-bold transition-colors"
-                    >
-                      {lang === 'bn' ? 'অফার দেখুন' : 'View Deals'}
-                    </button>
+                    <p className="text-xs leading-relaxed text-[#4A2535] font-medium">
+                      {lang === 'bn' ? sc.promoDescBn : sc.promoDescEn}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activeModeRestaurants[0]) openRestaurant(activeModeRestaurants[0].slug);
+                        }}
+                        style={{ backgroundColor: sc.accentColor }}
+                        className="py-1.5 rounded-lg text-white hover:opacity-95 text-[11px] font-bold transition-all shadow-[0_6px_14px_-4px_rgba(226,27,112,0.45)] hover:-translate-y-0.5 active:translate-y-0 cursor-pointer"
+                      >
+                        {lang === 'bn' ? sc.heroBtnBn : sc.heroBtnEn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOnlyDiscount((v) => !v)}
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold transition-all hover:-translate-y-0.5 active:translate-y-0 cursor-pointer ${
+                          onlyDiscount
+                            ? 'bg-[#E21B70] border-[#E21B70] text-white'
+                            : 'bg-white border-[#E21B70]/30 hover:border-[#E21B70] hover:bg-[#FFF0F6]/70 text-[#E21B70]'
+                        }`}
+                      >
+                        {lang === 'bn' ? 'অফার দেখুন' : 'View Deals'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
 
               {/* Clean Filters Card */}
-              <div className="bg-white rounded-2xl border border-neutral-200 p-4 space-y-5 sticky top-32">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-bold text-sm text-[#2E3138] flex items-center gap-1.5">
-                    <Filter className="w-4 h-4 text-[#E21B70]" />
-                    <span>{t(lang, 'filters')}</span>
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedCuisine('All');
-                      setSortBy('relevance');
-                      setOnlyDiscount(false);
-                      setOnlyFreeFirst(false);
-                      setOnlyAvailableHere(false);
-                      setPriceTierFilter('');
-                      setDeliveryFleetFilter('all');
-                      setSearchQuery('');
-                    }}
-                    className="text-[11px] font-semibold text-[#E21B70] hover:underline"
-                  >
-                    {t(lang, 'clearFilters')}
-                  </button>
-                </div>
-
-                {/* Sort By */}
-                <div className="space-y-2">
-                  <p className="text-xs font-bold text-neutral-700">{t(lang, 'sortBy')}</p>
-                  {[
-                    { id: 'relevance' as const, label: t(lang, 'relevance') },
-                    { id: 'rating' as const, label: t(lang, 'rating') },
-                    { id: 'fastest' as const, label: t(lang, 'fastest') },
-                    { id: 'lowFee' as const, label: t(lang, 'lowFee') },
-                  ].map((opt) => (
-                    <label key={opt.id} className="flex items-center gap-2 text-xs text-neutral-700 cursor-pointer hover:text-[#2E3138]">
-                      <input
-                        type="radio"
-                        name="sort"
-                        checked={sortBy === opt.id}
-                        onChange={() => setSortBy(opt.id)}
-                        className="accent-[#E21B70]"
-                      />
-                      <span>{opt.label}</span>
-                    </label>
-                  ))}
-                </div>
-
-                {/* Offers */}
-                <div className="space-y-2 pt-3 border-t border-neutral-100">
-                  <p className="text-xs font-bold text-neutral-700">{t(lang, 'offers')}</p>
-                  <label className="flex items-center gap-2 text-xs text-neutral-700 cursor-pointer hover:text-[#2E3138]">
-                    <input
-                      type="checkbox"
-                      checked={onlyDiscount}
-                      onChange={(e) => setOnlyDiscount(e.target.checked)}
-                      className="accent-[#E21B70]"
-                    />
-                    <span>{t(lang, 'hasDiscount')}</span>
-                  </label>
-                  <label className="flex items-center gap-2 text-xs text-neutral-700 cursor-pointer hover:text-[#2E3138]">
-                    <input
-                      type="checkbox"
-                      checked={onlyFreeFirst}
-                      onChange={(e) => setOnlyFreeFirst(e.target.checked)}
-                      className="accent-[#E21B70]"
-                    />
-                    <span>{t(lang, 'freeFirstOrder')}</span>
-                  </label>
-                  {customerLocationActive && (
-                    <label className="flex items-center gap-2 text-xs text-emerald-800 font-semibold cursor-pointer hover:text-emerald-950">
-                      <input
-                        type="checkbox"
-                        checked={onlyAvailableHere}
-                        onChange={(e) => setOnlyAvailableHere(e.target.checked)}
-                        className="accent-emerald-600"
-                      />
-                      <span>
-                        {lang === 'bn'
-                          ? `আমার লোকেশনে চালু (${customerLocationSummary.availableCount})`
-                          : `Available at My Location (${customerLocationSummary.availableCount})`}
+              <div
+                data-quad-stagger="2"
+                className="rounded-2xl live-offer-dual-glow quad-glow-color-cycle sticky top-32"
+              >
+                <div className="relative z-[1] rounded-[15px] bg-white p-4 space-y-5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-bold text-sm text-[#2E3138] flex items-center gap-1.5">
+                      <span className="w-6 h-6 rounded-lg bg-[#FFF0F6] text-[#E21B70] inline-flex items-center justify-center shrink-0">
+                        <Filter className="w-3.5 h-3.5" />
                       </span>
-                    </label>
-                  )}
-                </div>
+                      <span>{t(lang, 'filters')}</span>
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCuisine('All');
+                        setSortBy('relevance');
+                        setOnlyDiscount(false);
+                        setOnlyFreeFirst(false);
+                        setOnlyAvailableHere(false);
+                        setPriceTierFilter('');
+                        setDeliveryFleetFilter('all');
+                        setSearchQuery('');
+                      }}
+                      className="text-[11px] font-semibold text-[#E21B70] hover:bg-[#FFF0F6] px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                    >
+                      {t(lang, 'clearFilters')}
+                    </button>
+                  </div>
 
-                {/* Delivery Fleet */}
-                <div className="space-y-2 pt-3 border-t border-neutral-100">
-                  <p className="text-xs font-bold text-neutral-700">{t(lang, 'deliveryFilter')}</p>
-                  <div className="space-y-1.5">
+                  {/* Sort By */}
+                  <div className="space-y-1">
+                    <p className="text-xs font-bold text-neutral-700 mb-1.5">{t(lang, 'sortBy')}</p>
                     {[
-                      { id: 'all' as const, label: lang === 'bn' ? 'সব রাইডার' : 'All Fleets' },
-                      { id: 'platform' as const, label: 'Foodron Rider' },
-                      { id: 'third_party' as const, label: 'Pathao Courier' },
+                      { id: 'relevance' as const, label: t(lang, 'relevance') },
+                      { id: 'rating' as const, label: t(lang, 'rating') },
+                      { id: 'fastest' as const, label: t(lang, 'fastest') },
+                      { id: 'lowFee' as const, label: t(lang, 'lowFee') },
                     ].map((opt) => (
-                      <label key={opt.id} className="flex items-center gap-2 text-xs text-neutral-700 cursor-pointer hover:text-[#2E3138]">
+                      <label
+                        key={opt.id}
+                        className={`flex items-center gap-2 text-xs cursor-pointer rounded-lg px-2 py-1 -mx-2 transition-colors ${
+                          sortBy === opt.id
+                            ? 'bg-[#FFF0F6]/75 text-[#2E3138] font-semibold'
+                            : 'text-neutral-700 hover:bg-neutral-50 hover:text-[#2E3138]'
+                        }`}
+                      >
                         <input
                           type="radio"
-                          name="delivery-fleet"
-                          checked={deliveryFleetFilter === opt.id}
-                          onChange={() => setDeliveryFleetFilter(opt.id)}
+                          name="sort"
+                          checked={sortBy === opt.id}
+                          onChange={() => setSortBy(opt.id)}
                           className="accent-[#E21B70]"
                         />
                         <span>{opt.label}</span>
                       </label>
                     ))}
                   </div>
-                </div>
 
-                {/* Price Tier */}
-                <div className="space-y-2 pt-3 border-t border-neutral-100">
-                  <p className="text-xs font-bold text-neutral-700">{t(lang, 'priceRange')}</p>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {['৳', '৳৳', '৳৳৳'].map((tier) => (
-                      <button
-                        key={tier}
-                        type="button"
-                        onClick={() => setPriceTierFilter((p) => (p === tier ? '' : tier))}
-                        className={`py-1.5 rounded-lg border text-xs font-bold transition-colors ${
-                          priceTierFilter === tier
-                            ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
-                            : 'border-neutral-200 text-neutral-600 hover:border-neutral-300'
+                  {/* Offers */}
+                  <div className="space-y-1 pt-3 border-t border-neutral-100">
+                    <p className="text-xs font-bold text-neutral-700 mb-1.5">{t(lang, 'offers')}</p>
+                    <label
+                      className={`flex items-center gap-2 text-xs cursor-pointer rounded-lg px-2 py-1 -mx-2 transition-colors ${
+                        onlyDiscount
+                          ? 'bg-[#FFF0F6]/75 text-[#2E3138] font-semibold'
+                          : 'text-neutral-700 hover:bg-neutral-50 hover:text-[#2E3138]'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={onlyDiscount}
+                        onChange={(e) => setOnlyDiscount(e.target.checked)}
+                        className="accent-[#E21B70]"
+                      />
+                      <span>{t(lang, 'hasDiscount')}</span>
+                    </label>
+                    <label
+                      className={`flex items-center gap-2 text-xs cursor-pointer rounded-lg px-2 py-1 -mx-2 transition-colors ${
+                        onlyFreeFirst
+                          ? 'bg-[#FFF0F6]/75 text-[#2E3138] font-semibold'
+                          : 'text-neutral-700 hover:bg-neutral-50 hover:text-[#2E3138]'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={onlyFreeFirst}
+                        onChange={(e) => setOnlyFreeFirst(e.target.checked)}
+                        className="accent-[#E21B70]"
+                      />
+                      <span>{t(lang, 'freeFirstOrder')}</span>
+                    </label>
+                    {customerLocationActive && (
+                      <label
+                        className={`flex items-center gap-2 text-xs font-semibold cursor-pointer rounded-lg px-2 py-1 -mx-2 transition-colors ${
+                          onlyAvailableHere
+                            ? 'bg-emerald-50 text-emerald-900'
+                            : 'text-emerald-800 hover:bg-emerald-50/60 hover:text-emerald-950'
                         }`}
                       >
-                        {tier}
-                      </button>
-                    ))}
+                        <input
+                          type="checkbox"
+                          checked={onlyAvailableHere}
+                          onChange={(e) => setOnlyAvailableHere(e.target.checked)}
+                          className="accent-emerald-600"
+                        />
+                        <span>
+                          {lang === 'bn'
+                            ? `আমার লোকেশনে চালু (${customerLocationSummary.availableCount})`
+                            : `Available at My Location (${customerLocationSummary.availableCount})`}
+                        </span>
+                      </label>
+                    )}
+                  </div>
+
+                  {/* Delivery Fleet */}
+                  <div className="space-y-1 pt-3 border-t border-neutral-100">
+                    <p className="text-xs font-bold text-neutral-700 mb-1.5">{t(lang, 'deliveryFilter')}</p>
+                    <div className="space-y-1">
+                      {[
+                        { id: 'all' as const, label: lang === 'bn' ? 'সব রাইডার' : 'All Fleets' },
+                        { id: 'platform' as const, label: 'Foodron Rider' },
+                        { id: 'third_party' as const, label: 'Pathao Courier' },
+                      ].map((opt) => (
+                        <label
+                          key={opt.id}
+                          className={`flex items-center gap-2 text-xs cursor-pointer rounded-lg px-2 py-1 -mx-2 transition-colors ${
+                            deliveryFleetFilter === opt.id
+                              ? 'bg-[#FFF0F6]/75 text-[#2E3138] font-semibold'
+                              : 'text-neutral-700 hover:bg-neutral-50 hover:text-[#2E3138]'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="delivery-fleet"
+                            checked={deliveryFleetFilter === opt.id}
+                            onChange={() => setDeliveryFleetFilter(opt.id)}
+                            className="accent-[#E21B70]"
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Price Tier */}
+                  <div className="space-y-2 pt-3 border-t border-neutral-100">
+                    <p className="text-xs font-bold text-neutral-700">{t(lang, 'priceRange')}</p>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {['৳', '৳৳', '৳৳৳'].map((tier) => (
+                        <button
+                          key={tier}
+                          type="button"
+                          onClick={() => setPriceTierFilter((p) => (p === tier ? '' : tier))}
+                          className={`py-1.5 rounded-lg border text-xs font-bold transition-all hover:-translate-y-0.5 active:translate-y-0 cursor-pointer ${
+                            priceTierFilter === tier
+                              ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70] shadow-2xs'
+                              : 'border-neutral-200 text-neutral-600 hover:border-[#E21B70]/40 hover:text-[#2E3138]'
+                          }`}
+                        >
+                          {tier}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -4987,64 +5039,75 @@ function MarketplaceApp() {
                         return (
                           <div
                             key={c.id}
-                            style={{
-                              background: `linear-gradient(135deg, ${sc.accentColor}, #1E1B24 140%)`,
-                            }}
-                            className="w-[82vw] max-w-[310px] shrink-0 snap-start sm:w-auto sm:max-w-none rounded-2xl text-white p-4 flex items-center justify-between gap-3 shadow-[0_6px_18px_rgba(226,27,112,0.2)] hover:shadow-[0_10px_24px_rgba(226,27,112,0.3)] transition-shadow"
+                            data-quad-stagger={String((idx % 3) + 1)}
+                            className="w-[82vw] max-w-[310px] shrink-0 snap-start sm:w-auto sm:max-w-none rounded-2xl live-offer-dual-glow quad-glow-color-cycle group transition-transform duration-200 hover:-translate-y-1"
                           >
-                            <div className="min-w-0 flex-1 space-y-2">
-                              {scopedRest && (
-                                <span className="inline-block px-2 py-0.5 rounded bg-white/15 text-[10px] font-bold text-amber-200 truncate max-w-full">
-                                  🏪 {lang === 'bn' ? scopedRest.nameBn : scopedRest.name}
-                                </span>
-                              )}
-                              <p className="font-extrabold text-base leading-snug line-clamp-2">
-                                {localizeCouponTitle(c.code, c.title, lang)}
-                              </p>
-                              <p className="text-[11px] text-white/85 tabular-nums">
-                                {t(lang, 'minOrderLabel')} {formatBdt(c.minOrder, lang)}
-                              </p>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    navigator.clipboard?.writeText(c.code);
-                                    setCopiedCode(c.code);
-                                    showToast(
-                                      lang === 'bn' ? `কুপন ${c.code} কপি হয়েছে` : `Coupon ${c.code} copied`
-                                    );
-                                  }}
-                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-[#E21B70] hover:bg-[#FFF0F6] text-[11px] font-extrabold font-mono-nums transition-colors"
-                                >
-                                  <span>{c.code}</span>
-                                  <span>·</span>
-                                  <span>
-                                    {copiedCode === c.code
-                                      ? lang === 'bn'
-                                        ? 'কপি হয়েছে'
-                                        : 'Copied'
-                                      : lang === 'bn'
-                                      ? 'কপি'
-                                      : 'Copy'}
-                                  </span>
-                                </button>
+                            <div
+                              style={{
+                                background: `linear-gradient(135deg, ${sc.accentColor} 0%, #A91352 55%, #1E1B24 135%)`,
+                              }}
+                              className="relative z-[1] rounded-[15px] text-white p-4 h-full flex items-center justify-between gap-3 overflow-hidden"
+                            >
+                              <div className="min-w-0 flex-1 space-y-2 relative z-[1]">
                                 {scopedRest && (
+                                  <span className="inline-block px-2 py-0.5 rounded bg-white/15 text-[10px] font-bold text-amber-200 truncate max-w-full">
+                                    🏪 {lang === 'bn' ? scopedRest.nameBn : scopedRest.name}
+                                  </span>
+                                )}
+                                <p className="font-extrabold text-base leading-snug line-clamp-2 drop-shadow-2xs">
+                                  {localizeCouponTitle(c.code, c.title, lang)}
+                                </p>
+                                <p className="text-[11px] text-white/90 tabular-nums font-medium">
+                                  {t(lang, 'minOrderLabel')} {formatBdt(c.minOrder, lang)}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   <button
                                     type="button"
-                                    onClick={() => openRestaurant(scopedRest.slug)}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold transition-colors"
+                                    onClick={() => {
+                                      navigator.clipboard?.writeText(c.code)?.catch(() => {});
+                                      setCopiedCode(c.code);
+                                      showToast(
+                                        lang === 'bn' ? `কুপন ${c.code} কপি হয়েছে` : `Coupon ${c.code} copied`
+                                      );
+                                    }}
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold font-mono-nums transition-all cursor-pointer shadow-xs hover:-translate-y-0.5 active:translate-y-0 ${
+                                      copiedCode === c.code
+                                        ? 'bg-emerald-50 text-emerald-700'
+                                        : 'bg-white text-[#E21B70] hover:bg-[#FFF0F6]'
+                                    }`}
                                   >
-                                    {lang === 'bn' ? 'স্টোর →' : 'Store →'}
+                                    <span>{c.code}</span>
+                                    <span>·</span>
+                                    <span>
+                                      {copiedCode === c.code
+                                        ? lang === 'bn'
+                                          ? 'কপি হয়েছে'
+                                          : 'Copied'
+                                        : lang === 'bn'
+                                        ? 'কপি'
+                                        : 'Copy'}
+                                    </span>
                                   </button>
-                                )}
+                                  {scopedRest && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openRestaurant(scopedRest.slug)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                                    >
+                                      {lang === 'bn' ? 'স্টোর →' : 'Store →'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="relative shrink-0">
+                                <img
+                                  src={scopedRest?.coverUrl || dealThumbs[idx % dealThumbs.length]}
+                                  alt={c.code}
+                                  referrerPolicy="no-referrer"
+                                  className="w-20 h-20 rounded-full object-cover ring-2 ring-white/55 shadow-[0_6px_18px_rgba(0,0,0,0.35)] bg-white/10 transition-transform duration-300 group-hover:scale-105"
+                                />
                               </div>
                             </div>
-                            <img
-                              src={scopedRest?.coverUrl || dealThumbs[idx % dealThumbs.length]}
-                              alt={c.code}
-                              referrerPolicy="no-referrer"
-                              className="w-20 h-20 rounded-full object-cover border-2 border-white/30 shadow-md shrink-0 bg-white/10"
-                            />
                           </div>
                         );
                       })}
