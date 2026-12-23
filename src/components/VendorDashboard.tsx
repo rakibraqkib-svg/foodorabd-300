@@ -58,6 +58,11 @@ import {
 } from 'recharts';
 import { apiFetch, getAuthToken } from '../lib/api';
 import { compressImageFileToDataUrl } from '../lib/image-upload';
+import {
+  formatOfferRemainingTime,
+  fromDateTimeLocalInputValue,
+  toDateTimeLocalInputValue,
+} from '../lib/offer-countdown';
 import { BANGLADESH_AREAS, getBangladeshAreaSelectPresets } from '../lib/i18n';
 import {
   emitLocalRealtimeSignal,
@@ -446,6 +451,7 @@ export function VendorDashboard({
   const [offerMinOrder, setOfferMinOrder] = useState('350');
   const [offerMaxDiscount, setOfferMaxDiscount] = useState('250');
   const [offerUsageLimit, setOfferUsageLimit] = useState('500');
+  const [offerExpiresAt, setOfferExpiresAt] = useState('');
   const [savingOfferCoupon, setSavingOfferCoupon] = useState(false);
   const [editingOfferCoupon, setEditingOfferCoupon] = useState<Coupon | null>(null);
   const [confirmDeleteOfferId, setConfirmDeleteOfferId] = useState<number | null>(null);
@@ -1852,11 +1858,13 @@ export function VendorDashboard({
           minOrder: Math.max(0, Math.round(Number(offerMinOrder) || 0)),
           maxDiscount: Math.max(0, Math.round(Number(offerMaxDiscount) || 300)),
           usageLimit: Math.max(1, Math.round(Number(offerUsageLimit) || 500)),
+          expiresAt: fromDateTimeLocalInputValue(offerExpiresAt),
           isActive: true,
         }),
       });
       setOfferCode('');
       setOfferTitle('');
+      setOfferExpiresAt('');
       showNotice(
         lang === 'bn'
           ? 'নতুন স্টোর অফার কুপন প্রকাশ হয়েছে এবং ম্যাপ ও স্টোরফ্রন্টে যুক্ত হয়েছে।'
@@ -1917,6 +1925,7 @@ export function VendorDashboard({
           minOrder: Math.max(0, Math.round(Number(editingOfferCoupon.minOrder) || 0)),
           maxDiscount: Math.max(0, Math.round(Number(editingOfferCoupon.maxDiscount) || 300)),
           usageLimit: Math.max(1, Math.round(Number(editingOfferCoupon.usageLimit) || 500)),
+          expiresAt: editingOfferCoupon.expiresAt ?? null,
           isActive: editingOfferCoupon.isActive,
         }),
       });
@@ -5861,6 +5870,49 @@ export function VendorDashboard({
                             className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
                           />
                         </div>
+                        <div className="col-span-2 space-y-1.5">
+                          <label className="block font-semibold text-neutral-600">
+                            {lang === 'bn' ? 'অফার মেয়াদ (ঐচ্ছিক)' : 'Offer Expiry / Valid Until (Optional)'}
+                          </label>
+                          <input
+                            type="datetime-local"
+                            value={offerExpiresAt}
+                            onChange={(e) => setOfferExpiresAt(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                          />
+                          <div className="flex flex-wrap gap-1.5">
+                            {[
+                              { label: '+6h', hours: 6 },
+                              { label: '+24h', hours: 24 },
+                              { label: '+3d', hours: 72 },
+                              { label: '+7d', hours: 168 },
+                            ].map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() =>
+                                  setOfferExpiresAt(
+                                    toDateTimeLocalInputValue(
+                                      new Date(Date.now() + preset.hours * 3600 * 1000).toISOString()
+                                    )
+                                  )
+                                }
+                                className="px-2 py-1 rounded-md border border-neutral-200 bg-neutral-50 hover:border-[#E21B70] text-[11px] font-semibold text-[#2E3138]"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                            {offerExpiresAt && (
+                              <button
+                                type="button"
+                                onClick={() => setOfferExpiresAt('')}
+                                className="px-2 py-1 rounded-md border border-neutral-200 bg-white text-[11px] font-semibold text-neutral-500 hover:text-red-600"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
                       <button
                         type="submit"
@@ -5892,7 +5944,12 @@ export function VendorDashboard({
                         </div>
                       ) : (
                         <div className="space-y-2.5">
-                          {vendorCoupons.map((c) => (
+                          {vendorCoupons.map((c) => {
+                            const expMs = c.expiresAt ? Date.parse(c.expiresAt) : Number.NaN;
+                            const expMeta = Number.isFinite(expMs)
+                              ? formatOfferRemainingTime(expMs, Date.now(), lang, 'coupon_expiry')
+                              : null;
+                            return (
                             <div
                               key={c.id}
                               data-testid={`vendor-offer-row-${c.code}`}
@@ -5915,6 +5972,7 @@ export function VendorDashboard({
                                   {typeof c.usedCount === 'number'
                                     ? ` · Used ${c.usedCount}/${c.usageLimit ?? 500}`
                                     : ''}
+                                  {expMeta ? ` · ${expMeta.fullText}` : ''}
                                 </p>
                               </div>
 
@@ -5983,7 +6041,8 @@ export function VendorDashboard({
                                 )}
                               </div>
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -6107,6 +6166,60 @@ export function VendorDashboard({
                               }
                               className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg tabular-nums"
                             />
+                          </div>
+                          <div className="col-span-2 space-y-1.5">
+                            <label className="block font-semibold text-neutral-600">
+                              {lang === 'bn' ? 'মেয়াদ শেষের সময় (ঐচ্ছিক)' : 'Offer Expiry / Valid Until (Optional)'}
+                            </label>
+                            <input
+                              type="datetime-local"
+                              value={toDateTimeLocalInputValue(editingOfferCoupon.expiresAt)}
+                              onChange={(e) =>
+                                setEditingOfferCoupon({
+                                  ...editingOfferCoupon,
+                                  expiresAt: fromDateTimeLocalInputValue(e.target.value),
+                                })
+                              }
+                              className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                            />
+                            <div className="flex flex-wrap gap-1.5">
+                              {[
+                                { label: '+6h', hours: 6 },
+                                { label: '+24h', hours: 24 },
+                                { label: '+3d', hours: 72 },
+                                { label: '+7d', hours: 168 },
+                              ].map((preset) => (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingOfferCoupon({
+                                      ...editingOfferCoupon,
+                                      expiresAt: new Date(
+                                        Date.now() + preset.hours * 3600 * 1000
+                                      ).toISOString(),
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-md border border-neutral-200 bg-neutral-50 hover:border-[#E21B70] text-[11px] font-semibold text-[#2E3138]"
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                              {editingOfferCoupon.expiresAt && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingOfferCoupon({
+                                      ...editingOfferCoupon,
+                                      expiresAt: null,
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded-md border border-neutral-200 bg-white text-[11px] font-semibold text-neutral-500 hover:text-red-600"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
                         <div className="flex justify-end gap-2 pt-2">

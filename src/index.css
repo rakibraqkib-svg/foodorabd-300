@@ -225,7 +225,11 @@
   .cuisine-rainbow-glow::before,
   .cuisine-rainbow-glow::after,
   .cuisine-rainbow-glow.cuisine-color-cycle,
-  .live-offer-dual-glow.quad-glow-color-cycle {
+  .live-offer-dual-glow.quad-glow-color-cycle,
+  .offer-time-color-effect,
+  .offer-time-color-value,
+  .offer-time-color-icon,
+  .offer-time-inline-effect {
     animation: none;
   }
 }
@@ -802,3 +806,87 @@
   }
 }
 
+@property --offer-time-c1 {
+  syntax: '<color>';
+  initial-value: #e21b70;
+  inherits: true;
+}
+
+@property --offer-time-c2 {
+  syntax: '<color>';
+  initial-value: #7c3aed;
+  inherits: true;
+}
+
+@keyframes offer-time-color-cycle {
+  0%, 100% {
+    --offer-time-c1: #e21b70;
+    --offer-time-c2: #7c3aed;
+  }
+  25% {
+    --offer-time-c1: #0284c7;
+    --offer-time-c2: #059669;
+  }
+  50% {
+    --offer-time-c1: #7c3aed;
+    --offer-time-c2: #d97706;
+  }
+  75% {
+    --offer-time-c1: #059669;
+    --offer-time-c2: #e21b70;
+  }
+}
+
+@keyframes offer-time-gradient-slide {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.offer-time-color-effect {
+  border: 1px solid color-mix(in srgb, var(--offer-time-c1) 34%, transparent);
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--offer-time-c1) 11%, #ffffff) 0%,
+    color-mix(in srgb, var(--offer-time-c2) 10%, #ffffff) 100%
+  );
+  box-shadow:
+    0 3px 12px -4px color-mix(in srgb, var(--offer-time-c1) 34%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--offer-time-c2) 10%, transparent);
+  animation: offer-time-color-cycle 6s linear infinite;
+}
+
+.offer-time-color-icon {
+  color: var(--offer-time-c1);
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--offer-time-c1) 35%, transparent));
+}
+
+.offer-time-color-value {
+  background-image: linear-gradient(
+    90deg,
+    var(--offer-time-c1),
+    var(--offer-time-c2),
+    var(--offer-time-c1)
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--offer-time-c1) 24%, transparent));
+  animation: offer-time-gradient-slide 3.2s ease-in-out infinite;
+}
+
+.offer-time-inline-effect {
+  background-image: linear-gradient(90deg, #ffffff, #fde68a, #a7f3d0, #bae6fd, #ffffff);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: offer-time-gradient-slide 4s linear infinite;
+}

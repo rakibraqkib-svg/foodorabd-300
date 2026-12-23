@@ -118,6 +118,11 @@ import {
 } from '../lib/marketplace-logic';
 import { computeAffiliateMarkedUpPrice } from '../lib/affiliate-restaurant-logic';
 import {
+  formatOfferRemainingTime,
+  fromDateTimeLocalInputValue,
+  toDateTimeLocalInputValue,
+} from '../lib/offer-countdown';
+import {
   computeRestaurantLiveStatus,
   FOODRON_SERVICE_AREAS,
   getFoodronOrderStatusLabel,
@@ -286,6 +291,7 @@ interface CouponFormState {
   maxDiscount: string;
   usageLimit: string;
   restaurantId: string;
+  expiresAt: string;
   isActive: boolean;
 }
 
@@ -634,6 +640,7 @@ export function AdminDashboard({
   const [couponMaxDiscount, setCouponMaxDiscount] = useState('300');
   const [couponUsageLimit, setCouponUsageLimit] = useState('1000');
   const [couponRestId, setCouponRestId] = useState('');
+  const [couponExpiresAt, setCouponExpiresAt] = useState('');
   const [couponModal, setCouponModal] = useState<CouponFormState | null>(null);
   const [savingCoupon, setSavingCoupon] = useState(false);
 
@@ -2831,11 +2838,13 @@ export function AdminDashboard({
           maxDiscount: Number(couponMaxDiscount) || 300,
           usageLimit: Math.max(1, Number(couponUsageLimit) || 1000),
           restaurantId: couponRestId ? Number(couponRestId) : null,
+          expiresAt: fromDateTimeLocalInputValue(couponExpiresAt),
         }),
       });
       setCode('');
       setTitle('');
       setCouponRestId('');
+      setCouponExpiresAt('');
       setFeedback(lang === 'bn' ? 'নতুন কুপন প্রকাশিত হয়েছে।' : 'Promo coupon published.');
       await loadAdmin();
     } catch (err: unknown) {
@@ -2855,6 +2864,7 @@ export function AdminDashboard({
       maxDiscount: String(c.maxDiscount ?? 300),
       usageLimit: String(c.usageLimit ?? 1000),
       restaurantId: c.restaurantId ? String(c.restaurantId) : '',
+      expiresAt: toDateTimeLocalInputValue(c.expiresAt),
       isActive: c.isActive,
     });
   };
@@ -2876,6 +2886,7 @@ export function AdminDashboard({
           maxDiscount: Math.max(0, Number(couponModal.maxDiscount) || 0),
           usageLimit: Math.max(1, Number(couponModal.usageLimit) || 1000),
           restaurantId: couponModal.restaurantId ? Number(couponModal.restaurantId) : null,
+          expiresAt: fromDateTimeLocalInputValue(couponModal.expiresAt),
           isActive: couponModal.isActive,
         }),
       });
@@ -9381,6 +9392,49 @@ export function AdminDashboard({
                 </option>
               ))}
             </select>
+            <div className="space-y-1.5 text-xs">
+              <label className="block font-semibold text-neutral-700">
+                {lang === 'bn' ? 'মেয়াদ শেষের সময় (ঐচ্ছিক)' : 'Offer Expiry / Valid Until (Optional)'}
+              </label>
+              <input
+                type="datetime-local"
+                value={couponExpiresAt}
+                onChange={(e) => setCouponExpiresAt(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: '+6h', hours: 6 },
+                  { label: '+24h', hours: 24 },
+                  { label: '+3d', hours: 72 },
+                  { label: '+7d', hours: 168 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() =>
+                      setCouponExpiresAt(
+                        toDateTimeLocalInputValue(
+                          new Date(Date.now() + preset.hours * 3600 * 1000).toISOString()
+                        )
+                      )
+                    }
+                    className="px-2 py-1 rounded-md border border-neutral-200 bg-neutral-50 hover:border-[#E21B70] text-[11px] font-semibold text-[#2E3138]"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+                {couponExpiresAt && (
+                  <button
+                    type="button"
+                    onClick={() => setCouponExpiresAt('')}
+                    className="px-2 py-1 rounded-md border border-neutral-200 bg-white text-[11px] font-semibold text-neutral-500 hover:text-red-600"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
             <button
               type="submit"
               className="w-full py-2.5 rounded-xl bg-[#E21B70] text-white text-xs font-semibold"
@@ -9395,7 +9449,12 @@ export function AdminDashboard({
                 ? `সকল অফার ও কুপন (${coupons.length})`
                 : `Marketplace & Restaurant Offers (${coupons.length})`}
             </h3>
-            {coupons.map((c) => (
+            {coupons.map((c) => {
+              const expMs = c.expiresAt ? Date.parse(c.expiresAt) : Number.NaN;
+              const expMeta = Number.isFinite(expMs)
+                ? formatOfferRemainingTime(expMs, Date.now(), lang, 'coupon_expiry')
+                : null;
+              return (
               <div
                 key={c.id}
                 className="flex flex-wrap items-center justify-between gap-2 text-xs border-b border-neutral-100 pb-2.5"
@@ -9408,6 +9467,7 @@ export function AdminDashboard({
                     {c.restaurantId
                       ? ` · ${restaurantNameMap.get(c.restaurantId) || `Rest #${c.restaurantId}`}`
                       : ''}
+                    {expMeta ? ` · ${expMeta.fullText}` : ''}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -9445,7 +9505,8 @@ export function AdminDashboard({
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : tab === 'users' ? (
@@ -12527,6 +12588,50 @@ export function AdminDashboard({
                     </option>
                   ))}
                 </select>
+              </div>
+              <div className="col-span-2 space-y-1.5">
+                <label className="block font-semibold text-neutral-700">
+                  {lang === 'bn' ? 'মেয়াদ শেষের সময় (ঐচ্ছিক)' : 'Offer Expiry / Valid Until (Optional)'}
+                </label>
+                <input
+                  type="datetime-local"
+                  value={couponModal.expiresAt}
+                  onChange={(e) => setCouponModal({ ...couponModal, expiresAt: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: '+6h', hours: 6 },
+                    { label: '+24h', hours: 24 },
+                    { label: '+3d', hours: 72 },
+                    { label: '+7d', hours: 168 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() =>
+                        setCouponModal({
+                          ...couponModal,
+                          expiresAt: toDateTimeLocalInputValue(
+                            new Date(Date.now() + preset.hours * 3600 * 1000).toISOString()
+                          ),
+                        })
+                      }
+                      className="px-2 py-1 rounded-md border border-neutral-200 bg-neutral-50 hover:border-[#E21B70] text-[11px] font-semibold text-[#2E3138]"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  {couponModal.expiresAt && (
+                    <button
+                      type="button"
+                      onClick={() => setCouponModal({ ...couponModal, expiresAt: '' })}
+                      className="px-2 py-1 rounded-md border border-neutral-200 bg-white text-[11px] font-semibold text-neutral-500 hover:text-red-600"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#2E3138] cursor-pointer">

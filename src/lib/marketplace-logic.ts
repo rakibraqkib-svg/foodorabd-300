@@ -52,6 +52,7 @@ export interface CouponInput {
   isActive: boolean;
   usedCount: number;
   usageLimit: number;
+  expiresAt?: string | Date | null;
 }
 
 export interface OrderFinancialParams {
@@ -175,10 +176,20 @@ export function evaluateCoupon(
   coupon: CouponInput,
   subtotal: number,
   deliveryFee: number,
-  restaurantId: number
+  restaurantId: number,
+  nowMs: number = Date.now()
 ): { valid: boolean; discountAmount: number; deliveryFeeAfterCoupon: number; reason?: string } {
   if (!coupon.isActive) {
     return { valid: false, discountAmount: 0, deliveryFeeAfterCoupon: deliveryFee, reason: 'Coupon is inactive' };
+  }
+  if (coupon.expiresAt) {
+    const expMs =
+      coupon.expiresAt instanceof Date
+        ? coupon.expiresAt.getTime()
+        : Date.parse(String(coupon.expiresAt));
+    if (Number.isFinite(expMs) && expMs <= nowMs) {
+      return { valid: false, discountAmount: 0, deliveryFeeAfterCoupon: deliveryFee, reason: 'Coupon has expired' };
+    }
   }
   if (coupon.usedCount >= coupon.usageLimit) {
     return { valid: false, discountAmount: 0, deliveryFeeAfterCoupon: deliveryFee, reason: 'Coupon usage limit reached' };
@@ -6991,6 +7002,7 @@ export interface SanitizedCouponInput {
   usageLimit?: number;
   restaurantId?: number | null;
   isActive?: boolean;
+  expiresAt?: string | null;
 }
 
 export function sanitizeCouponPatch(
@@ -7063,6 +7075,20 @@ export function sanitizeCouponPatch(
   }
   if (typeof raw.isActive === 'boolean') {
     data.isActive = raw.isActive;
+  }
+  if (raw.expiresAt !== undefined) {
+    if (raw.expiresAt === null || raw.expiresAt === '') {
+      data.expiresAt = null;
+    } else {
+      const parsed =
+        raw.expiresAt instanceof Date
+          ? raw.expiresAt
+          : new Date(String(raw.expiresAt).trim());
+      if (Number.isNaN(parsed.getTime())) {
+        return { valid: false, reason: 'Invalid coupon expiration date/time.' };
+      }
+      data.expiresAt = parsed.toISOString();
+    }
   }
   return { valid: true, data };
 }

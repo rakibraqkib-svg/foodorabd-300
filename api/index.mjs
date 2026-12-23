@@ -13,7 +13,7 @@ import fs2 from "node:fs";
 import crypto4 from "node:crypto";
 import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
-import { and as and3, asc as asc2, desc as desc3, eq as eq6, inArray as inArray4, isNull as isNull2, ne, notInArray, or as or2, sql as sql3 } from "drizzle-orm";
+import { and as and3, asc as asc2, desc as desc3, eq as eq6, inArray as inArray4, isNull as isNull3, ne, notInArray, or as or2, sql as sql3 } from "drizzle-orm";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { z } from "zod";
 
@@ -5005,7 +5005,7 @@ async function runSeedIfEmpty() {
 }
 
 // src/db/queries.ts
-import { and as and2, asc, desc, eq as eq2, inArray as inArray2, like, or } from "drizzle-orm";
+import { and as and2, asc, desc, eq as eq2, gt, inArray as inArray2, isNull as isNull2, like, or } from "drizzle-orm";
 
 // src/lib/marketplace-logic.ts
 function toBengaliDigits(input) {
@@ -5055,9 +5055,15 @@ function calculateCartItemUnitPrice(item) {
   const addonsCost = item.addons.reduce((sum, addon) => sum + Math.max(0, addon.price), 0);
   return Math.max(0, effectiveBase + variationCost + addonsCost);
 }
-function evaluateCoupon(coupon, subtotal, deliveryFee, restaurantId) {
+function evaluateCoupon(coupon, subtotal, deliveryFee, restaurantId, nowMs = Date.now()) {
   if (!coupon.isActive) {
     return { valid: false, discountAmount: 0, deliveryFeeAfterCoupon: deliveryFee, reason: "Coupon is inactive" };
+  }
+  if (coupon.expiresAt) {
+    const expMs = coupon.expiresAt instanceof Date ? coupon.expiresAt.getTime() : Date.parse(String(coupon.expiresAt));
+    if (Number.isFinite(expMs) && expMs <= nowMs) {
+      return { valid: false, discountAmount: 0, deliveryFeeAfterCoupon: deliveryFee, reason: "Coupon has expired" };
+    }
   }
   if (coupon.usedCount >= coupon.usageLimit) {
     return { valid: false, discountAmount: 0, deliveryFeeAfterCoupon: deliveryFee, reason: "Coupon usage limit reached" };
@@ -8394,6 +8400,17 @@ function sanitizeCouponPatch(raw) {
   if (typeof raw.isActive === "boolean") {
     data.isActive = raw.isActive;
   }
+  if (raw.expiresAt !== void 0) {
+    if (raw.expiresAt === null || raw.expiresAt === "") {
+      data.expiresAt = null;
+    } else {
+      const parsed = raw.expiresAt instanceof Date ? raw.expiresAt : new Date(String(raw.expiresAt).trim());
+      if (Number.isNaN(parsed.getTime())) {
+        return { valid: false, reason: "Invalid coupon expiration date/time." };
+      }
+      data.expiresAt = parsed.toISOString();
+    }
+  }
   return { valid: true, data };
 }
 function recalculateAdminOrderTotals(current, patch) {
@@ -9122,7 +9139,14 @@ async function getRestaurantBySlug(slug) {
 }
 async function getActiveCoupons() {
   try {
-    return await withDbRetry(() => db.select().from(coupons).where(eq2(coupons.isActive, true)));
+    return await withDbRetry(
+      () => db.select().from(coupons).where(
+        and2(
+          eq2(coupons.isActive, true),
+          or(isNull2(coupons.expiresAt), gt(coupons.expiresAt, /* @__PURE__ */ new Date()))
+        )
+      )
+    );
   } catch (error) {
     console.error("Failed to load coupons:", error);
     throw new Error("Failed to load coupons", { cause: error });
@@ -13966,7 +13990,8 @@ app.get("/api/public-config", async (_req, res) => {
         orderNumber: orders.orderNumber,
         trackingToken: orders.trackingToken,
         restaurantName: orders.restaurantName,
-        estimatedMinutes: orders.estimatedMinutes
+        estimatedMinutes: orders.estimatedMinutes,
+        status: orders.status
       }).from(orders).where(and3(ne(orders.status, "delivered"), ne(orders.status, "cancelled"))).orderBy(desc3(orders.createdAt)).limit(30).catch(() => []),
       db.select({
         zone: riders.zone,
@@ -14001,7 +14026,8 @@ app.get("/api/public-config", async (_req, res) => {
         orderId: activeRow.id,
         orderNumber: activeRow.orderNumber,
         restaurantName: activeRow.restaurantName,
-        estimatedMinutes: activeRow.estimatedMinutes
+        estimatedMinutes: activeRow.estimatedMinutes,
+        status: activeRow.status
       } : null
     });
   } catch (error) {
@@ -14715,7 +14741,8 @@ app.post("/api/coupons/validate", async (req, res) => {
         restaurantId: c.restaurantId,
         isActive: c.isActive,
         usedCount: c.usedCount,
-        usageLimit: c.usageLimit
+        usageLimit: c.usageLimit,
+        expiresAt: c.expiresAt
       },
       parsed.data.subtotal,
       parsed.data.deliveryFee,
@@ -15682,7 +15709,8 @@ app.post("/api/orders", optionalAuth, async (req, res) => {
             restaurantId: c.restaurantId,
             isActive: c.isActive,
             usedCount: c.usedCount,
-            usageLimit: c.usageLimit
+            usageLimit: c.usageLimit,
+            expiresAt: c.expiresAt
           },
           subtotal,
           zoneFeeCalc.deliveryFee,
@@ -17901,7 +17929,8 @@ app.post(
         maxDiscount: sanitized.data.maxDiscount ?? 300,
         usageLimit: sanitized.data.usageLimit ?? 500,
         restaurantId: restRows[0].id,
-        isActive: sanitized.data.isActive ?? true
+        isActive: sanitized.data.isActive ?? true,
+        expiresAt: sanitized.data.expiresAt ? new Date(sanitized.data.expiresAt) : null
       }).returning();
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -17967,7 +17996,8 @@ app.patch(
         maxDiscount: sanitized.data.maxDiscount ?? cur.maxDiscount,
         usageLimit: sanitized.data.usageLimit ?? cur.usageLimit,
         restaurantId: cur.restaurantId,
-        isActive: sanitized.data.isActive ?? cur.isActive
+        isActive: sanitized.data.isActive ?? cur.isActive,
+        expiresAt: sanitized.data.expiresAt !== void 0 ? sanitized.data.expiresAt ? new Date(sanitized.data.expiresAt) : null : cur.expiresAt
       }).where(eq6(coupons.id, id)).returning();
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -19857,7 +19887,7 @@ app.post(
         and3(
           eq6(orders.id, orderId),
           notInArray(orders.status, ["delivered", "cancelled"]),
-          or2(isNull2(orders.riderUid), eq6(orders.riderUid, ""), eq6(orders.riderUid, riderUid))
+          or2(isNull3(orders.riderUid), eq6(orders.riderUid, ""), eq6(orders.riderUid, riderUid))
         )
       ).returning();
       if (updated.length === 0) {
@@ -21651,7 +21681,8 @@ app.post(
         maxDiscount: sanitized.data.maxDiscount ?? 300,
         usageLimit: sanitized.data.usageLimit ?? 1e3,
         restaurantId: sanitized.data.restaurantId ?? null,
-        isActive: sanitized.data.isActive ?? true
+        isActive: sanitized.data.isActive ?? true,
+        expiresAt: sanitized.data.expiresAt ? new Date(sanitized.data.expiresAt) : null
       }).returning();
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -21690,7 +21721,8 @@ app.patch(
         maxDiscount: sanitized.data.maxDiscount ?? cur.maxDiscount,
         usageLimit: sanitized.data.usageLimit ?? cur.usageLimit,
         restaurantId: sanitized.data.restaurantId !== void 0 ? sanitized.data.restaurantId : cur.restaurantId,
-        isActive: sanitized.data.isActive ?? cur.isActive
+        isActive: sanitized.data.isActive ?? cur.isActive,
+        expiresAt: sanitized.data.expiresAt !== void 0 ? sanitized.data.expiresAt ? new Date(sanitized.data.expiresAt) : null : cur.expiresAt
       }).where(eq6(coupons.id, id)).returning();
       await db.insert(auditLogs).values({
         actorUid: req.user.uid,
@@ -24365,6 +24397,25 @@ async function startServer() {
       } catch {
         return next();
       }
+    });
+    app.get("/figma-prototype.html", (_req, res, next) => {
+      const protoPath = path2.resolve(PROJECT_ROOT, "public", "figma-prototype.html");
+      if (fs2.existsSync(protoPath)) {
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        return res.sendFile(protoPath);
+      }
+      return next();
+    });
+    app.get("/foodronbd-figma-kit.svg", (req, res, next) => {
+      const svgPath = path2.resolve(PROJECT_ROOT, "public", "foodronbd-figma-kit.svg");
+      if (fs2.existsSync(svgPath)) {
+        res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
+        if (req.query.download === "1") {
+          res.setHeader("Content-Disposition", 'attachment; filename="foodronbd-figma-kit.svg"');
+        }
+        return res.sendFile(svgPath);
+      }
+      return next();
     });
     app.use(vite.middlewares);
   } else {

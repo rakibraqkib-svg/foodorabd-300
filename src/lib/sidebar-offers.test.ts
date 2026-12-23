@@ -86,6 +86,7 @@ test('buildSidebarOffers aggregates active coupons, discounted products, and sto
     makeRestaurant({ id: 3, name: 'No Deal Spot', slug: 'no-deal', discountPct: 0 }),
   ];
 
+  const fixedNowMs = Date.parse('2026-12-23T09:50:00.000Z');
   const coupons: Coupon[] = [
     {
       id: 1,
@@ -97,6 +98,7 @@ test('buildSidebarOffers aggregates active coupons, discounted products, and sto
       maxDiscount: 150,
       restaurantId: null,
       isActive: true,
+      expiresAt: '2026-12-23T14:50:00.000Z',
     },
     {
       id: 2,
@@ -108,6 +110,7 @@ test('buildSidebarOffers aggregates active coupons, discounted products, and sto
       maxDiscount: 0,
       restaurantId: 1,
       isActive: true,
+      expiresAt: null,
     },
     {
       id: 3,
@@ -120,6 +123,18 @@ test('buildSidebarOffers aggregates active coupons, discounted products, and sto
       restaurantId: null,
       isActive: false,
     },
+    {
+      id: 4,
+      code: 'PASTEXP',
+      title: 'Past expiry coupon',
+      type: 'fixed',
+      value: 50,
+      minOrder: 100,
+      maxDiscount: 50,
+      restaurantId: null,
+      isActive: true,
+      expiresAt: '2026-12-23T09:00:00.000Z',
+    },
   ];
 
   const products: StorefrontProduct[] = [
@@ -129,11 +144,20 @@ test('buildSidebarOffers aggregates active coupons, discounted products, and sto
     makeProduct({ id: 104, name: 'Regular Item', price: 250, discountPrice: null }),
   ];
 
-  const slides = buildSidebarOffers({ coupons, products, restaurants, lang: 'en' });
+  const slides = buildSidebarOffers({
+    coupons,
+    products,
+    restaurants,
+    lang: 'en',
+    nowMs: fixedNowMs,
+  });
 
   const couponSlides = slides.filter((s) => s.kind === 'coupon');
   assert.equal(couponSlides.length, 2);
   assert.equal(couponSlides[0].couponCode, 'FOODORA50');
+  assert.equal(couponSlides[0].timeSource, 'coupon_expiry');
+  assert.equal(couponSlides[0].isExplicitExpiry, true);
+  assert.equal(couponSlides[0].endsAtMs, Date.parse('2026-12-23T14:50:00.000Z'));
   assert.equal(couponSlides[0].priceDetails.exampleOriginal, 300);
   assert.equal(couponSlides[0].priceDetails.examplePayable, 150);
   assert.equal(couponSlides[0].priceDetails.maxDiscount, 150);
@@ -149,12 +173,14 @@ test('buildSidebarOffers aggregates active coupons, discounted products, and sto
   assert.equal(productSlides[0].priceDetails.offerPrice, 420);
   assert.equal(productSlides[0].priceDetails.savingsAmount, 180);
   assert.equal(productSlides[0].priceDetails.savingsPct, 30);
+  assert.ok(productSlides[0].endsAtMs > fixedNowMs);
 
   // Store 1 already has a scoped coupon, so only store 2 appears as a store discount slide
   const storeSlides = slides.filter((s) => s.kind === 'store');
   assert.equal(storeSlides.length, 1);
   assert.equal(storeSlides[0].restaurantSlug, 'burger-lab');
   assert.equal(storeSlides[0].priceDetails.deliveryFee, 40);
+  assert.ok(storeSlides[0].endsAtMs > fixedNowMs);
 });
 
 test('buildSidebarOffers returns empty array when no offers exist', () => {

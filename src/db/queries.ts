@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, like, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, like, or } from 'drizzle-orm';
 import { db, withDbRetry } from './index.ts';
 import {
   aiProviders,
@@ -226,7 +226,17 @@ export async function getRestaurantBySlug(slug: string) {
 
 export async function getActiveCoupons() {
   try {
-    return await withDbRetry(() => db.select().from(coupons).where(eq(coupons.isActive, true)));
+    return await withDbRetry(() =>
+      db
+        .select()
+        .from(coupons)
+        .where(
+          and(
+            eq(coupons.isActive, true),
+            or(isNull(coupons.expiresAt), gt(coupons.expiresAt, new Date()))
+          )
+        )
+    );
   } catch (error) {
     console.error('Failed to load coupons:', error);
     throw new Error('Failed to load coupons', { cause: error });

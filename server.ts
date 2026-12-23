@@ -1675,6 +1675,7 @@ app.post('/api/coupons/validate', async (req, res) => {
         isActive: c.isActive,
         usedCount: c.usedCount,
         usageLimit: c.usageLimit,
+        expiresAt: c.expiresAt,
       },
       parsed.data.subtotal,
       parsed.data.deliveryFee,
@@ -2904,6 +2905,7 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
             isActive: c.isActive,
             usedCount: c.usedCount,
             usageLimit: c.usageLimit,
+            expiresAt: c.expiresAt,
           },
           subtotal,
           zoneFeeCalc.deliveryFee,
@@ -5781,6 +5783,7 @@ app.post(
           usageLimit: sanitized.data.usageLimit ?? 500,
           restaurantId: restRows[0].id,
           isActive: sanitized.data.isActive ?? true,
+          expiresAt: sanitized.data.expiresAt ? new Date(sanitized.data.expiresAt) : null,
         })
         .returning();
 
@@ -5868,6 +5871,12 @@ app.patch(
           usageLimit: sanitized.data.usageLimit ?? cur.usageLimit,
           restaurantId: cur.restaurantId,
           isActive: sanitized.data.isActive ?? cur.isActive,
+          expiresAt:
+            sanitized.data.expiresAt !== undefined
+              ? sanitized.data.expiresAt
+                ? new Date(sanitized.data.expiresAt)
+                : null
+              : cur.expiresAt,
         })
         .where(eq(coupons.id, id))
         .returning();
@@ -10505,6 +10514,7 @@ app.post(
           usageLimit: sanitized.data.usageLimit ?? 1000,
           restaurantId: sanitized.data.restaurantId ?? null,
           isActive: sanitized.data.isActive ?? true,
+          expiresAt: sanitized.data.expiresAt ? new Date(sanitized.data.expiresAt) : null,
         })
         .returning();
 
@@ -10554,6 +10564,12 @@ app.patch(
           restaurantId:
             sanitized.data.restaurantId !== undefined ? sanitized.data.restaurantId : cur.restaurantId,
           isActive: sanitized.data.isActive ?? cur.isActive,
+          expiresAt:
+            sanitized.data.expiresAt !== undefined
+              ? sanitized.data.expiresAt
+                ? new Date(sanitized.data.expiresAt)
+                : null
+              : cur.expiresAt,
         })
         .where(eq(coupons.id, id))
         .returning();

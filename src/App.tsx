@@ -71,6 +71,7 @@ import { SiteGuideVideoModal, type GuideVideoTabId } from './components/SiteGuid
 import { VendorDashboard } from './components/VendorDashboard';
 import { RIDER_ONBOARDING_GUIDE, VENDOR_ONBOARDING_GUIDE } from './lib/partner-guides';
 import { buildSidebarOffers } from './lib/sidebar-offers';
+import { formatOfferRemainingTime, isCouponExpired } from './lib/offer-countdown';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { apiFetch, getAuthToken } from './lib/api';
 import {
@@ -5022,10 +5023,10 @@ function MarketplaceApp() {
                     testId="daily-deals-slider"
                     desktopGridClassName="sm:grid-cols-2 lg:grid-cols-3 sm:gap-4"
                     ariaLabel="Daily vouchers and deals"
-                    showArrows={coupons.filter((c) => c.isActive).length > 1}
+                    showArrows={coupons.filter((c) => c.isActive && !isCouponExpired(c.expiresAt)).length > 1}
                   >
                     {coupons
-                      .filter((c) => c.isActive)
+                      .filter((c) => c.isActive && !isCouponExpired(c.expiresAt))
                       .slice(0, 6)
                       .map((c, idx) => {
                         const dealThumbs = [
@@ -5036,6 +5037,11 @@ function MarketplaceApp() {
                         const scopedRest = c.restaurantId
                           ? restaurants.find((r) => r.id === c.restaurantId)
                           : null;
+                        const explicitEndsAt = c.expiresAt ? Date.parse(c.expiresAt) : Number.NaN;
+                        const couponTimeLeft =
+                          Number.isFinite(explicitEndsAt) && explicitEndsAt > Date.now()
+                            ? formatOfferRemainingTime(explicitEndsAt, Date.now(), lang, 'coupon_expiry')
+                            : null;
                         return (
                           <div
                             key={c.id}
@@ -5059,6 +5065,14 @@ function MarketplaceApp() {
                                 </p>
                                 <p className="text-[11px] text-white/90 tabular-nums font-medium">
                                   {t(lang, 'minOrderLabel')} {formatBdt(c.minOrder, lang)}
+                                  {couponTimeLeft && (
+                                    <>
+                                      {' · '}
+                                      <span className="font-extrabold offer-time-inline-effect">
+                                        {couponTimeLeft.fullText}
+                                      </span>
+                                    </>
+                                  )}
                                 </p>
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <button

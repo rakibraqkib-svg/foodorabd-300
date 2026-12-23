@@ -1,6 +1,11 @@
 import type { Coupon, Lang, Restaurant, StorefrontProduct } from '../types/marketplace';
 import { localizeCouponTitle } from './i18n';
 import { formatBdt } from './marketplace-logic';
+import {
+  type OfferCountdownSource,
+  isCouponExpired,
+  resolveOfferEndsAtMs,
+} from './offer-countdown';
 
 export type SidebarOfferKind = 'coupon' | 'product' | 'store';
 
@@ -30,6 +35,9 @@ export interface SidebarOfferSlide {
   restaurantName?: string;
   product?: StorefrontProduct;
   priceDetails: SidebarOfferPriceDetails;
+  endsAtMs: number;
+  isExplicitExpiry: boolean;
+  timeSource: OfferCountdownSource;
 }
 
 export interface BuildSidebarOffersInput {
@@ -39,6 +47,7 @@ export interface BuildSidebarOffersInput {
   lang: Lang;
   maxProductOffers?: number;
   maxStoreOffers?: number;
+  nowMs?: number;
 }
 
 function computeCouponExample(coupon: Coupon): {
@@ -76,6 +85,7 @@ export function buildSidebarOffers({
   lang,
   maxProductOffers = 10,
   maxStoreOffers = 8,
+  nowMs = Date.now(),
 }: BuildSidebarOffersInput): SidebarOfferSlide[] {
   const isBn = lang === 'bn';
   const restaurantById = new Map<number, Restaurant>();
@@ -84,13 +94,20 @@ export function buildSidebarOffers({
   const slides: SidebarOfferSlide[] = [];
   const couponRestaurantIds = new Set<number>();
 
-  // 1. Active Coupons (sitewide + store-specific)
-  const activeCoupons = coupons.filter((c) => c.isActive);
+  // 1. Active & Non-Expired Coupons (sitewide + store-specific)
+  const activeCoupons = coupons.filter(
+    (c) => c.isActive && !isCouponExpired(c.expiresAt, nowMs)
+  );
   for (const c of activeCoupons) {
     const scopedRest = c.restaurantId ? restaurantById.get(c.restaurantId) : undefined;
     if (scopedRest) couponRestaurantIds.add(scopedRest.id);
 
     const example = computeCouponExample(c);
+    const resolvedEnd = resolveOfferEndsAtMs({
+      expiresAt: c.expiresAt ?? null,
+      restaurant: scopedRest ?? null,
+      nowMs,
+    });
     const primaryLabel =
       c.type === 'free_delivery'
         ? isBn
@@ -141,6 +158,9 @@ export function buildSidebarOffers({
         examplePayable: example.examplePayable,
         savingsAmount: example.savingsAmount,
       },
+      endsAtMs: resolvedEnd.endsAtMs,
+      isExplicitExpiry: resolvedEnd.isExplicitExpiry,
+      timeSource: resolvedEnd.source,
     });
   }
 
@@ -164,6 +184,12 @@ export function buildSidebarOffers({
     .slice(0, maxProductOffers);
 
   for (const { product, offerPrice, savingsAmount, savingsPct } of discountedProducts) {
+    const productRest = restaurantById.get(product.restaurantId) ?? null;
+    const resolvedEnd = resolveOfferEndsAtMs({
+      expiresAt: null,
+      restaurant: productRest,
+      nowMs,
+    });
     slides.push({
       id: `product-${product.id}`,
       kind: 'product',
@@ -187,6 +213,9 @@ export function buildSidebarOffers({
         savingsPct,
         minOrder: product.minOrder > 0 ? product.minOrder : undefined,
       },
+      endsAtMs: resolvedEnd.endsAtMs,
+      isExplicitExpiry: resolvedEnd.isExplicitExpiry,
+      timeSource: resolvedEnd.source,
     });
   }
 
@@ -199,6 +228,11 @@ export function buildSidebarOffers({
   for (const r of discountedStores) {
     const baseMin = Math.max(r.minOrder || 300, 300);
     const estSave = Math.round((baseMin * r.discountPct) / 100);
+    const resolvedEnd = resolveOfferEndsAtMs({
+      expiresAt: null,
+      restaurant: r,
+      nowMs,
+    });
     slides.push({
       id: `store-${r.id}`,
       kind: 'store',
@@ -217,6 +251,9 @@ export function buildSidebarOffers({
         examplePayable: Math.max(0, baseMin - estSave),
         savingsAmount: estSave,
       },
+      endsAtMs: resolvedEnd.endsAtMs,
+      isExplicitExpiry: resolvedEnd.isExplicitExpiry,
+      timeSource: resolvedEnd.source,
     });
   }
 

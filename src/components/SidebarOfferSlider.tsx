@@ -3,6 +3,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
   Percent,
   ShoppingBag,
@@ -13,6 +14,7 @@ import {
 import type { Lang, StorefrontProduct } from '../types/marketplace';
 import { formatBdt } from '../lib/marketplace-logic';
 import type { SidebarOfferSlide } from '../lib/sidebar-offers';
+import { formatOfferRemainingTime } from '../lib/offer-countdown';
 import heroE21b70Feast from '../assets/images/hero_e21b70_feast_1794846866285.jpg';
 import heroDhakaFeast from '../assets/images/hero_dhaka_feast_1794831374659.jpg';
 import cycleRiderHero from '../assets/images/dhaka_cycle_rider_hero_1797672968286.jpg';
@@ -49,8 +51,20 @@ export function SidebarOfferSlider({
 }: SidebarOfferSliderProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const count = offers.length;
+  useEffect(() => {
+    if (offers.length === 0) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [offers.length]);
+
+  const visibleOffers = offers.filter(
+    (offer) => !offer.isExplicitExpiry || offer.endsAtMs > nowMs
+  );
+  const count = visibleOffers.length;
   const safeIndex = count > 0 ? activeIndex % count : 0;
 
   useEffect(() => {
@@ -64,8 +78,9 @@ export function SidebarOfferSlider({
   if (count === 0) return null;
 
   const isBn = lang === 'bn';
-  const current = offers[safeIndex];
+  const current = visibleOffers[safeIndex];
   const pd = current.priceDetails;
+  const remaining = formatOfferRemainingTime(current.endsAtMs, nowMs, lang, current.timeSource);
 
   const goPrev = () => setActiveIndex((prev) => (prev - 1 + count) % count);
   const goNext = () => setActiveIndex((prev) => (prev + 1) % count);
@@ -225,6 +240,18 @@ export function SidebarOfferSlider({
           data-testid="sidebar-offer-price-details"
           className="rounded-xl bg-neutral-50 border border-neutral-200/80 p-2.5 space-y-1.5 text-[11px]"
         >
+          <div
+            data-testid="sidebar-offer-time-left"
+            className="offer-time-color-effect flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition-shadow"
+          >
+            <span className="inline-flex items-center gap-1 text-[#2E3138] font-semibold whitespace-nowrap">
+              <Clock className="w-3 h-3 shrink-0 offer-time-color-icon" />
+              <span>{remaining.labelText}</span>
+            </span>
+            <span className="font-extrabold font-mono-nums tabular-nums whitespace-nowrap offer-time-color-value">
+              {remaining.compactText}
+            </span>
+          </div>
           {current.kind === 'product' && pd.originalPrice !== undefined && pd.offerPrice !== undefined ? (
             <>
               <div className="flex items-baseline justify-between gap-2">
@@ -354,7 +381,7 @@ export function SidebarOfferSlider({
         {/* Progress Dots */}
         {count > 1 && (
           <div className="flex items-center justify-center gap-1 pt-0.5">
-            {offers.slice(0, 10).map((offer, idx) => {
+            {visibleOffers.slice(0, 10).map((offer, idx) => {
               const isSelected = safeIndex === idx || (idx === 9 && safeIndex >= 9);
               return (
                 <button
