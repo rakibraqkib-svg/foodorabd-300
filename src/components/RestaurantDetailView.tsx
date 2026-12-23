@@ -530,7 +530,7 @@ export function RestaurantDetailView({
       {/* Image 3: 3-Column Store Layout (Left Categories | Center Menu & Vouchers | Right Sticky Cart) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Column 1: Left Sticky Categories Sidebar (Desktop; in Shop mode includes Shop Name + Shop and fee information card matching Image 1) */}
-        <aside className="lg:col-span-2 lg:sticky lg:top-24 space-y-3">
+        <aside className="lg:col-span-2 lg:sticky lg:top-24 lg:self-start lg:max-h-[calc(100vh-112px)] lg:overflow-y-auto sidebar-thin-scroll space-y-3">
           {isShop && (
             <div className="lg:hidden bg-white rounded-2xl border border-neutral-200 p-3.5 shadow-2xs flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -1022,7 +1022,7 @@ export function RestaurantDetailView({
         {/* Column 3: Right Sticky "Your cart" Sidebar matching Image 3 */}
         <aside
           data-testid="menu-sticky-cart-sidebar"
-          className="hidden lg:block lg:col-span-3 lg:sticky lg:top-24 bg-white rounded-2xl border border-neutral-200 p-5 shadow-xs space-y-4"
+          className="hidden lg:block lg:col-span-3 lg:sticky lg:top-24 lg:self-start lg:max-h-[calc(100vh-112px)] lg:overflow-y-auto sidebar-thin-scroll bg-white rounded-2xl border border-neutral-200 p-5 shadow-xs space-y-4"
         >
           <h2 className="text-base font-extrabold text-[#2E3138] text-center">
             {lang === 'bn' ? 'আপনার কার্ট' : 'Your cart'}

@@ -3886,7 +3886,7 @@ export function VendorDashboard({
           {/* Main SaaS 240px Sidebar + Workspace Shell */}
           <div className="flex flex-col lg:flex-row gap-5 items-start">
             {/* Desktop 240px Left Workspace Sidebar */}
-            <aside className="hidden lg:flex w-[240px] shrink-0 flex-col gap-3 sticky top-20">
+            <aside className="hidden lg:flex lg:w-[216px] xl:w-[240px] shrink-0 flex-col gap-3 sticky top-4 self-start max-h-[calc(100vh-32px)] overflow-y-auto sidebar-thin-scroll">
               <div className="bg-white rounded-2xl border border-neutral-200 p-3 space-y-1">
                 <p className="px-2.5 pt-1 pb-2 text-[11px] font-bold uppercase tracking-wider text-neutral-400">
                   {isShopWorkspace

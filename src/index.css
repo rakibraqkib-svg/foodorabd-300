@@ -249,8 +249,14 @@
   }
 }
 
+@layer components {
+  .live-offer-dual-glow,
+  .live-offer-dual-glow-sm {
+    position: relative;
+  }
+}
+
 .live-offer-dual-glow {
-  position: relative;
   border: 1.5px solid rgba(226, 27, 112, 0.22);
   isolation: isolate;
   overflow: visible;
@@ -890,3 +896,26 @@
   color: transparent;
   animation: offer-time-gradient-slide 4s linear infinite;
 }
+
+.sidebar-thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(226, 27, 112, 0.25) transparent;
+}
+
+.sidebar-thin-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sidebar-thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-thin-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(226, 27, 112, 0.22);
+  border-radius: 9999px;
+}
+
+.sidebar-thin-scroll:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(226, 27, 112, 0.42);
+}
+
