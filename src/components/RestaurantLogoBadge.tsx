@@ -7,6 +7,7 @@ interface RestaurantLogoBadgeProps {
   logoUrl?: string | null;
   className?: string;
   sizeClassName?: string;
+  variant?: 'elevated' | 'inline';
 }
 
 export function RestaurantLogoBadge({
@@ -15,6 +16,7 @@ export function RestaurantLogoBadge({
   logoUrl,
   className = '',
   sizeClassName = 'w-10 h-10 sm:w-11 sm:h-11',
+  variant = 'elevated',
 }: RestaurantLogoBadgeProps) {
   const resolved = resolveRestaurantLogo({ slug, name, logoUrl });
   const [imgFailed, setImgFailed] = useState(false);
@@ -25,9 +27,14 @@ export function RestaurantLogoBadge({
 
   const showImage = Boolean(resolved.src) && !imgFailed;
 
+  const frameClass =
+    variant === 'inline'
+      ? 'rounded-[5px] ring-1 ring-neutral-200/90'
+      : 'rounded-xl border-2 border-white shadow-[0_4px_12px_rgba(15,23,42,0.22)]';
+
   return (
     <div
-      className={`${sizeClassName} rounded-xl border-2 border-white shadow-[0_4px_12px_rgba(15,23,42,0.22)] overflow-hidden flex items-center justify-center shrink-0 select-none ${className}`}
+      className={`${sizeClassName} ${frameClass} overflow-hidden flex items-center justify-center shrink-0 select-none ${className}`}
       style={
         showImage
           ? { backgroundColor: resolved.bgColor }

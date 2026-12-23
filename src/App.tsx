@@ -151,6 +151,7 @@ import {
   summarizeRestaurantsByLocation,
 } from './lib/marketplace-logic';
 import { mergeStorefrontConfig } from './lib/storefront-config';
+import { getActiveOrderBannerState } from './lib/active-order-banner';
 import type {
   Coupon,
   DhakaZoneCoverageItem,
@@ -193,6 +194,7 @@ interface TrackedOrderShortcut {
   orderNumber?: string;
   restaurantName?: string;
   estimatedMinutes?: number;
+  status?: string;
   isSandbox?: boolean;
 }
 
@@ -1222,6 +1224,7 @@ function MarketplaceApp() {
             orderNumber: activeOrder.orderNumber,
             restaurantName: activeOrder.restaurantName,
             estimatedMinutes: activeOrder.estimatedMinutes,
+            status: activeOrder.status,
           });
         } else {
           setLastTrackedOrder((prev) => (prev && !prev.isSandbox ? null : prev));
@@ -1294,8 +1297,13 @@ function MarketplaceApp() {
           });
           showToast(statusMsg);
         }
-        if (ev.payload.status === 'delivered' && lastTrackedOrder?.orderId === Number(ev.payload.orderId)) {
-          setLastTrackedOrder(null);
+        if (lastTrackedOrder?.orderId === Number(ev.payload.orderId)) {
+          if (ev.payload.status === 'delivered' || ev.payload.status === 'cancelled') {
+            setLastTrackedOrder(null);
+          } else if (typeof ev.payload.status === 'string') {
+            const nextStatus = ev.payload.status;
+            setLastTrackedOrder((prev) => (prev ? { ...prev, status: nextStatus } : prev));
+          }
         }
         void loadUserSignals();
         void refreshPublicBanner();
@@ -3897,50 +3905,145 @@ function MarketplaceApp() {
               {/* Active Order Live Rider Tracking Shortcut Banner */}
               {sc.showActiveDeliveryBar !== false && (lastTrackedOrder || featuredActiveOrder) && (() => {
                 const bannerOrder = (lastTrackedOrder || featuredActiveOrder)!;
+                const matchedBannerRest = bannerOrder.restaurantName
+                  ? restaurants.find(
+                      (r) =>
+                        r.name.toLowerCase() === bannerOrder.restaurantName!.toLowerCase() ||
+                        r.nameBn === bannerOrder.restaurantName
+                    )
+                  : undefined;
+                const bannerState = getActiveOrderBannerState({
+                  status: bannerOrder.status,
+                  estimatedMinutes: bannerOrder.estimatedMinutes,
+                  lang,
+                });
+                const etaMinutes = bannerState.etaMinutes;
+                const progressWidthClass =
+                  bannerState.progressPercent >= 100
+                    ? 'w-full'
+                    : bannerState.progressPercent >= 78
+                    ? 'w-[78%]'
+                    : bannerState.progressPercent >= 60
+                    ? 'w-[60%]'
+                    : bannerState.progressPercent >= 46
+                    ? 'w-[46%]'
+                    : bannerState.progressPercent >= 32
+                    ? 'w-[32%]'
+                    : 'w-[16%]';
+                const dotLeftClass =
+                  bannerState.progressPercent >= 100
+                    ? 'left-[calc(100%-5px)]'
+                    : bannerState.progressPercent >= 78
+                    ? 'left-[78%]'
+                    : bannerState.progressPercent >= 60
+                    ? 'left-[60%]'
+                    : bannerState.progressPercent >= 46
+                    ? 'left-[46%]'
+                    : bannerState.progressPercent >= 32
+                    ? 'left-[32%]'
+                    : 'left-[16%]';
                 return (
                   <div
                     data-testid="active-rider-shortcut-bar"
-                    className="p-3 sm:px-4 sm:py-3 rounded-2xl live-offer-dual-glow bg-gradient-to-r from-[#FFF0F6]/90 via-white/90 to-[#ECFDF5]/90 flex flex-wrap items-center justify-between gap-3"
+                    className="rounded-2xl live-offer-dual-glow"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-11 h-11 rounded-xl bg-white/95 border border-emerald-200 flex items-center justify-center shrink-0 shadow-2xs">
-                        <LottieIcon animationData={deliveryRiderAnimation} className="w-10 h-10" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#2E3138] flex items-center gap-1.5 flex-wrap">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                          <span>
-                            {lang === 'bn' ? 'লাইভ অর্ডার চালু আছে' : 'Active Delivery Order'}
-                            {bannerOrder.orderNumber ? ` · ${bannerOrder.orderNumber}` : ''}
-                          </span>
-                        </p>
-                        <p className="text-[11px] text-neutral-600 truncate">
-                          {bannerOrder.restaurantName || 'Foodron Partner'}
-                          {bannerOrder.estimatedMinutes
-                            ? ` · ${
-                                lang === 'bn'
-                                  ? `প্রায় ${formatDurationEstimate(Math.max(bannerOrder.estimatedMinutes, 8), 'bn')}`
-                                  : `~${formatDurationEstimate(Math.max(bannerOrder.estimatedMinutes, 8), 'en', 'compact')} ETA`
-                              }`
-                            : ''}
-                        </p>
+                    <div className="relative z-[1] rounded-[15px] bg-white px-3.5 py-3 sm:px-5 sm:py-3.5 flex flex-wrap md:flex-nowrap items-center justify-between gap-3.5">
+                      {/* Left: Rider Icon + Order Headline & Restaurant */}
+                      <div className="flex items-center gap-3 min-w-0 flex-1 md:flex-none md:max-w-[340px]">
+                        <div className="relative w-11 h-11 rounded-xl bg-gradient-to-br from-[#FFF0F6] to-[#ECFDF5] border border-emerald-200/80 flex items-center justify-center shrink-0 shadow-[0_2px_8px_rgba(16,185,129,0.12)]">
+                          <LottieIcon animationData={deliveryRiderAnimation} className="w-9 h-9" />
+                          <span
+                            className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white animate-pulse"
+                            aria-hidden="true"
+                          />
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#2E3138] leading-tight">
+                            <span className="truncate">{bannerState.headline}</span>
+                            {bannerOrder.orderNumber && (
+                              <>
+                                <span aria-hidden="true" className="text-neutral-300 font-normal">·</span>
+                                <span className="font-mono-nums text-[11px] font-bold text-[#E21B70] shrink-0">
+                                  {bannerOrder.orderNumber}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {matchedBannerRest && (
+                              <RestaurantLogoBadge
+                                slug={matchedBannerRest.slug}
+                                name={matchedBannerRest.name}
+                                logoUrl={matchedBannerRest.logoUrl}
+                                variant="inline"
+                                sizeClassName="w-5 h-5"
+                              />
+                            )}
+                            <p className="text-[11.5px] font-medium text-neutral-600 truncate">
+                              {bannerOrder.restaurantName || (lang === 'bn' ? 'ফুডরন পার্টনার' : 'Foodron Partner')}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Center: Sleek Live Delivery Route Progress (Desktop) */}
+                      <div
+                        className="hidden md:flex flex-col justify-center gap-1.5 flex-1 max-w-[260px] lg:max-w-[300px] px-2"
+                        aria-hidden="true"
+                      >
+                        <div className="relative h-1.5 rounded-full bg-neutral-100 overflow-hidden">
+                          <div className={`absolute inset-y-0 left-0 ${progressWidthClass} rounded-full bg-gradient-to-r from-emerald-500 via-teal-500 to-[#E21B70] transition-all duration-300`} />
+                          <span className={`absolute top-1/2 ${dotLeftClass} -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white border-2 border-[#E21B70] shadow-xs transition-all duration-300`} />
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] font-semibold tracking-tight">
+                          {bannerState.steps.map((step, stepIdx) => (
+                            <span
+                              key={stepIdx}
+                              className={
+                                step.state === 'done'
+                                  ? 'text-emerald-700'
+                                  : step.state === 'active'
+                                  ? 'text-[#E21B70] font-bold'
+                                  : 'text-neutral-400'
+                              }
+                            >
+                              {step.label}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Right: ETA Summary + Primary Track Action */}
+                      <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-neutral-100">
+                        {etaMinutes !== null && (
+                          <div className="flex sm:flex-col items-baseline sm:items-end gap-1.5 sm:gap-0 leading-tight tabular-nums">
+                            <span className="text-sm font-extrabold text-[#2E3138]">
+                              {lang === 'bn'
+                                ? `প্রায় ${formatDurationEstimate(etaMinutes, 'bn')}`
+                                : `~${formatDurationEstimate(etaMinutes, 'en', 'compact')}`}
+                            </span>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
+                              {bannerState.etaSubLabel}
+                            </span>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setView({
+                              type: 'tracking',
+                              orderId: bannerOrder.orderId,
+                              token: bannerOrder.trackingToken,
+                            });
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="px-4 py-2.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-[0_6px_16px_-4px_rgba(226,27,112,0.45)] hover:shadow-[0_8px_20px_-4px_rgba(226,27,112,0.55)] transition-all hover:-translate-y-0.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+                          <span>{lang === 'bn' ? 'রাইডার অবস্থান দেখুন' : 'Track Rider & ETA'}</span>
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setView({
-                          type: 'tracking',
-                          orderId: bannerOrder.orderId,
-                          token: bannerOrder.trackingToken,
-                        });
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="px-3.5 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
-                    >
-                      <LocateFixed className="w-3.5 h-3.5" />
-                      <span>{lang === 'bn' ? 'রাইডার অবস্থান ও সময় দেখুন' : 'Track Rider & ETA'}</span>
-                    </button>
                   </div>
                 );
               })()}
@@ -6072,6 +6175,7 @@ function MarketplaceApp() {
             orderNumber: meta?.orderNumber,
             restaurantName: meta?.restaurantName,
             estimatedMinutes: meta?.estimatedMinutes,
+            status: 'pending_confirmation',
             isSandbox: Boolean(user?.isSandbox),
           });
           void playOrderAlertChime('status_update', { dedupKey: `placed_${orderId}` });
@@ -7594,6 +7698,7 @@ function MarketplaceApp() {
                     trackingToken?: string;
                     restaurantName?: string;
                     estimatedMinutes?: number;
+                    status?: string;
                   };
                 };
                 if (trackLookupMode === 'orderId') {
@@ -7623,6 +7728,7 @@ function MarketplaceApp() {
                   orderNumber: res.order.orderNumber,
                   restaurantName: res.order.restaurantName,
                   estimatedMinutes: res.order.estimatedMinutes,
+                  status: res.order.status,
                 });
                 setEmailTrackModalOpen(false);
                 setView({

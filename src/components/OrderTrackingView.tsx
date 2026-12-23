@@ -48,6 +48,7 @@ import {
 } from '../lib/rider-motion';
 import { playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
 import { getFoodronOrderStatusLabel } from '../lib/foodron-directory-logic';
+import { computeUnifiedOrderEtaBreakdown } from '../lib/active-order-banner';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { LottieIcon } from './LottieIcon';
 import deliveryRiderAnimation from '../assets/lottie/deliveryRider.json';
@@ -438,13 +439,15 @@ export function OrderTrackingView({
         (riderLocation
           ? etaSummary.remainingKm
           : routeEstimate?.distanceKm ?? etaSummary.remainingKm);
-  const unifiedEtaMinutes =
-    order.status === 'delivered'
-      ? 0
-      : liveRouteSummary?.etaMinutes ??
-        (routeEstimate && !riderLocation
-          ? routeEstimate.drivingMinutes
-          : etaSummary.etaMinutes);
+  const etaBreakdown = computeUnifiedOrderEtaBreakdown({
+    status: order.status,
+    storedEstimatedMinutes: order.estimatedMinutes,
+    routeDrivingMinutes:
+      liveRouteSummary?.etaMinutes ??
+      (routeEstimate && !riderLocation ? routeEstimate.drivingMinutes : null),
+    fallbackEtaMinutes: etaSummary.etaMinutes,
+  });
+  const unifiedEtaMinutes = etaBreakdown.totalMinutes;
   const shareUrl =
     typeof window !== 'undefined'
       ? buildOrderTrackingUrl(
@@ -1091,6 +1094,16 @@ export function OrderTrackingView({
                   ~{formatDurationEstimate(unifiedEtaMinutes, lang)}
                   {lang === 'bn' ? ' বাকি' : ' left'}
                 </p>
+                {etaBreakdown.includesPrep && (
+                  <p
+                    data-testid="live-eta-breakdown"
+                    className="text-[11px] font-semibold text-emerald-700 mt-0.5"
+                  >
+                    {lang === 'bn'
+                      ? `~${formatDurationEstimate(etaBreakdown.prepMinutes, 'bn')} রান্না + ~${formatDurationEstimate(etaBreakdown.deliveryMinutes, 'bn')} ডেলিভারি`
+                      : `~${formatDurationEstimate(etaBreakdown.prepMinutes, 'en', 'compact')} prep + ~${formatDurationEstimate(etaBreakdown.deliveryMinutes, 'en', 'compact')} ride`}
+                  </p>
+                )}
                 <p className="text-[10px] font-semibold text-neutral-500">
                   {lang === 'bn' ? activeVehicleMeta.labelBn : activeVehicleMeta.labelEn}
                   {liveRouteSummary
@@ -1173,14 +1186,16 @@ export function OrderTrackingView({
                 className="text-xs font-semibold text-[#E21B70] tabular-nums"
               >
                 {unifiedDistanceKm.toFixed(1)}{' '}
-                {lang === 'bn' ? 'কিমি' : 'km'} ·{' '}
-                {order.status === 'delivered'
+                {lang === 'bn' ? 'কিমি' : 'km'}
+                {etaBreakdown.includesPrep
                   ? lang === 'bn'
-                    ? 'ডেলিভারি সম্পন্ন'
-                    : 'Delivered'
+                    ? ` (~${formatDurationEstimate(etaBreakdown.deliveryMinutes, 'bn')} রাইড) · মোট ~${formatDurationEstimate(unifiedEtaMinutes, 'bn')}`
+                    : ` (~${formatDurationEstimate(etaBreakdown.deliveryMinutes, 'en', 'compact')} ride) · ~${formatDurationEstimate(unifiedEtaMinutes, 'en')} total`
+                  : order.status === 'delivered'
+                  ? ` · ${lang === 'bn' ? 'ডেলিভারি সম্পন্ন' : 'Delivered'}`
                   : lang === 'bn'
-                  ? `~${formatDurationEstimate(unifiedEtaMinutes, 'bn')} লাগবে`
-                  : `~${formatDurationEstimate(unifiedEtaMinutes, 'en')} away`}
+                  ? ` · ~${formatDurationEstimate(unifiedEtaMinutes, 'bn')} লাগবে`
+                  : ` · ~${formatDurationEstimate(unifiedEtaMinutes, 'en')} away`}
               </span>
             )}
           </div>

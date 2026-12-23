@@ -701,6 +701,7 @@ app.get('/api/public-config', async (_req, res) => {
           trackingToken: orders.trackingToken,
           restaurantName: orders.restaurantName,
           estimatedMinutes: orders.estimatedMinutes,
+          status: orders.status,
         })
         .from(orders)
         .where(and(ne(orders.status, 'delivered'), ne(orders.status, 'cancelled')))
@@ -752,6 +753,7 @@ app.get('/api/public-config', async (_req, res) => {
             orderNumber: activeRow.orderNumber,
             restaurantName: activeRow.restaurantName,
             estimatedMinutes: activeRow.estimatedMinutes,
+            status: activeRow.status,
           }
         : null,
     });

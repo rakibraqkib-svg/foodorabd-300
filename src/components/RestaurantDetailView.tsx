@@ -1384,11 +1384,21 @@ export function RestaurantDetailView({
                       productName: activeFood.name,
                       lang,
                     });
+                    const showPackPill =
+                      modalStock.resolvedMeasure !== null || modalStock.resolvedUnit !== 'pcs';
+                    const cleanModalLabel =
+                      modalStock.resolvedQuantity === null && modalStock.isOrderable
+                        ? lang === 'bn'
+                          ? 'স্টকে আছে'
+                          : 'In Stock'
+                        : modalStock.label;
                     return (
                       <>
-                        <span className="px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-xs font-bold text-[#2E3138] tabular-nums">
-                          {modalStock.packLabel}
-                        </span>
+                        {showPackPill && (
+                          <span className="px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-xs font-bold text-[#2E3138] tabular-nums">
+                            {modalStock.packLabel}
+                          </span>
+                        )}
                         <span
                           className={`px-2 py-0.5 rounded-md border text-xs font-bold tabular-nums ${
                             modalStock.tone === 'out_of_stock'
@@ -1398,7 +1408,7 @@ export function RestaurantDetailView({
                               : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                           }`}
                         >
-                          {modalStock.label}
+                          {cleanModalLabel}
                         </span>
                       </>
                     );
