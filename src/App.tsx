@@ -29,6 +29,7 @@ import {
   Megaphone,
   Menu,
   MessageCircle,
+  Moon,
   Pencil,
   Phone,
   PlayCircle,
@@ -39,6 +40,7 @@ import {
   Sparkles,
   Star,
   Store,
+  Sun,
   Tag,
   Trash2,
   User,
@@ -154,8 +156,10 @@ import {
 } from './lib/marketplace-logic';
 import { mergeStorefrontConfig } from './lib/storefront-config';
 import { getActiveOrderBannerState } from './lib/active-order-banner';
+import { CustomPromoBannerSection } from './components/CustomPromoBannerSection';
 import type {
   Coupon,
+  CustomPromoBanner,
   DhakaZoneCoverageItem,
   FoodItem,
   FoodronServiceAreaItem,
@@ -376,6 +380,9 @@ function MarketplaceApp() {
   const [onlyDiscount, setOnlyDiscount] = useState(false);
   const [onlyFreeFirst, setOnlyFreeFirst] = useState(false);
   const [onlyAvailableHere, setOnlyAvailableHere] = useState(false);
+  const [onlyOpenNow, setOnlyOpenNow] = useState(false);
+  const [onlyFastDelivery, setOnlyFastDelivery] = useState(false);
+  const [minRatingFilter, setMinRatingFilter] = useState<0 | 4 | 4.5>(0);
   const [customerLocationActive, setCustomerLocationActive] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_LOCATION_ACTIVE_KEY);
@@ -388,6 +395,22 @@ function MarketplaceApp() {
   const [deliveryFleetFilter, setDeliveryFleetFilter] = useState<'all' | 'platform' | 'third_party'>('all');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileSidebarOffersOpen, setMobileSidebarOffersOpen] = useState(false);
+  const [nightMode, setNightMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('foodron_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', nightMode);
+    try {
+      localStorage.setItem('foodron_theme', nightMode ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+  }, [nightMode]);
 
   // Cart state
   const [cartItems, setCartItems] = useState<CartItemInput[]>(() => {
@@ -599,6 +622,48 @@ function MarketplaceApp() {
   const sc = useMemo(
     () => mergeStorefrontConfig(publicSettings?.storefrontConfig),
     [publicSettings]
+  );
+
+  const handlePersistCustomBanners = useCallback(
+    async (nextBanners: CustomPromoBanner[]) => {
+      try {
+        const res = await apiFetch<{ settings: PlatformSettings }>('/api/admin/settings', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            storefrontConfig: {
+              ...(publicSettings?.storefrontConfig || {}),
+              customBanners: nextBanners,
+            },
+          }),
+        });
+        if (res?.settings) {
+          setPublicSettings(res.settings);
+        } else {
+          setPublicSettings((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  storefrontConfig: {
+                    ...(prev.storefrontConfig || {}),
+                    customBanners: nextBanners,
+                  },
+                }
+              : prev
+          );
+        }
+        showToast(lang === 'bn' ? 'ব্যানার আপডেট হয়েছে।' : 'Banner updated live.');
+      } catch (err: unknown) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : lang === 'bn'
+            ? 'ব্যানার সেভ করা যায়নি।'
+            : 'Could not save banner changes.'
+        );
+        throw err;
+      }
+    },
+    [lang, publicSettings?.storefrontConfig]
   );
 
   useEffect(() => {
@@ -1837,6 +1902,19 @@ function MarketplaceApp() {
     [coupons, activeModeProducts, activeModeRestaurants, lang]
   );
 
+  const allBannerOffers = useMemo(
+    () =>
+      buildSidebarOffers({
+        coupons,
+        products: activeModeProducts,
+        restaurants: activeModeRestaurants,
+        lang,
+        maxProductOffers: 100,
+        maxStoreOffers: 100,
+      }),
+    [coupons, activeModeProducts, activeModeRestaurants, lang]
+  );
+
   const storeProductCategoriesById = useMemo(() => {
     const map = new Map<number, Set<string>>();
     for (const p of activeModeProducts) {
@@ -1974,6 +2052,9 @@ function MarketplaceApp() {
       }
       if (onlyDiscount && !doesRestaurantHaveActiveOffer(r, coupons)) return false;
       if (onlyFreeFirst && r.deliveryFee > 50) return false;
+      if (onlyOpenNow && !computeRestaurantLiveStatus(r).isOpenNow) return false;
+      if (onlyFastDelivery && r.deliveryTimeMin > 30) return false;
+      if (minRatingFilter > 0 && (Number(r.rating) || 0) < minRatingFilter) return false;
       if (customerLocationActive && onlyAvailableHere && !evals[r.id]?.isAvailableAtLocation) {
         return false;
       }
@@ -2021,6 +2102,9 @@ function MarketplaceApp() {
     selectedCuisine,
     onlyDiscount,
     onlyFreeFirst,
+    onlyOpenNow,
+    onlyFastDelivery,
+    minRatingFilter,
     priceTierFilter,
     deliveryFleetFilter,
     searchQuery,
@@ -2044,14 +2128,31 @@ function MarketplaceApp() {
     selectedCuisine !== 'All' ||
     onlyDiscount ||
     onlyFreeFirst ||
+    onlyOpenNow ||
+    onlyFastDelivery ||
+    minRatingFilter > 0 ||
     onlyAvailableHere ||
     Boolean(priceTierFilter) ||
     deliveryFleetFilter !== 'all';
+
+  const activeFilterCountTotal =
+    (onlyDiscount ? 1 : 0) +
+    (onlyFreeFirst ? 1 : 0) +
+    (onlyOpenNow ? 1 : 0) +
+    (onlyFastDelivery ? 1 : 0) +
+    (minRatingFilter > 0 ? 1 : 0) +
+    (onlyAvailableHere ? 1 : 0) +
+    (priceTierFilter ? 1 : 0) +
+    (deliveryFleetFilter !== 'all' ? 1 : 0) +
+    (sortBy !== 'relevance' ? 1 : 0);
 
   const resetCatalogFiltersKeepingSearch = () => {
     setSelectedCuisine('All');
     setOnlyDiscount(false);
     setOnlyFreeFirst(false);
+    setOnlyOpenNow(false);
+    setOnlyFastDelivery(false);
+    setMinRatingFilter(0);
     setOnlyAvailableHere(false);
     setPriceTierFilter('');
     setDeliveryFleetFilter('all');
@@ -2479,7 +2580,7 @@ function MarketplaceApp() {
               aria-label={lang === 'bn' ? 'এক্সপ্লোর মেনু খুলুন' : 'Open Browse Menu'}
               aria-expanded={mobileMegaMenuOpen}
               onClick={() => setMobileMegaMenuOpen(true)}
-              className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-neutral-200 bg-white hover:border-[#E21B70]/50 hover:bg-[#FFF5F9] flex items-center justify-center text-[#2E3138] shrink-0 transition-colors cursor-pointer"
+              className="lg:hidden w-7 h-7 min-[420px]:w-8 min-[420px]:h-8 sm:w-9 sm:h-9 rounded-xl border border-neutral-200 bg-white hover:border-[#E21B70]/50 hover:bg-[#FFF5F9] flex items-center justify-center text-[#2E3138] shrink-0 transition-colors cursor-pointer"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -2707,7 +2808,7 @@ function MarketplaceApp() {
                   clearError();
                   setAuthModalOpen(true);
                 }}
-                className="w-8 h-8 sm:w-auto sm:h-9 sm:px-3 xl:px-3.5 rounded-xl bg-[#2E3138] hover:bg-[#1E2025] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                className="w-7 h-7 min-[420px]:w-8 min-[420px]:h-8 sm:w-auto sm:h-9 sm:px-3 xl:px-3.5 rounded-xl bg-[#2E3138] hover:bg-[#1E2025] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden xl:inline">
@@ -2775,12 +2876,12 @@ function MarketplaceApp() {
             <div
               role="group"
               aria-label="Language switcher"
-              className="h-8 sm:h-9 inline-flex items-center rounded-xl border border-neutral-200 bg-[#F7F7F8] p-0.5 shrink-0"
+              className="h-7 min-[420px]:h-8 sm:h-9 inline-flex items-center rounded-xl border border-neutral-200 bg-[#F7F7F8] p-0.5 shrink-0"
             >
               <button
                 type="button"
                 onClick={() => setLang('en')}
-                className={`h-full px-1 min-[380px]:px-1.5 sm:px-2 rounded-[9px] text-[10px] sm:text-[11px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                className={`h-full px-1.5 sm:px-2 rounded-[9px] text-[10px] sm:text-[11px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                   lang === 'en'
                     ? 'bg-white text-[#2E3138] shadow-xs font-bold'
                     : 'text-neutral-500 hover:text-[#2E3138]'
@@ -2791,16 +2892,53 @@ function MarketplaceApp() {
               <button
                 type="button"
                 onClick={() => setLang('bn')}
-                className={`h-full px-1 min-[380px]:px-1.5 sm:px-2 rounded-[9px] text-[10px] sm:text-[11px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                className={`h-full px-1.5 sm:px-2 rounded-[9px] text-[10px] sm:text-[11px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                   lang === 'bn'
                     ? 'bg-white text-[#2E3138] shadow-xs font-bold'
                     : 'text-neutral-500 hover:text-[#2E3138]'
                 }`}
               >
-                <span className="min-[400px]:hidden">বাং</span>
-                <span className="hidden min-[400px]:inline">বাংলা</span>
+                <span className="min-[440px]:hidden">বাং</span>
+                <span className="hidden min-[440px]:inline">বাংলা</span>
               </button>
             </div>
+
+            {/* Night / Light Mode Toggle */}
+            <button
+              type="button"
+              data-testid="night-mode-toggle"
+              aria-label={
+                nightMode
+                  ? lang === 'bn'
+                    ? 'লাইট মোড চালু করুন'
+                    : 'Switch to light mode'
+                  : lang === 'bn'
+                  ? 'নাইট মোড চালু করুন'
+                  : 'Switch to night mode'
+              }
+              aria-pressed={nightMode}
+              title={
+                nightMode
+                  ? lang === 'bn'
+                    ? 'লাইট মোড'
+                    : 'Light Mode'
+                  : lang === 'bn'
+                  ? 'নাইট মোড'
+                  : 'Night Mode'
+              }
+              onClick={() => setNightMode((prev) => !prev)}
+              className={`w-7 h-7 min-[420px]:w-8 min-[420px]:h-8 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                nightMode
+                  ? 'border-amber-400/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                  : 'border-neutral-200 bg-white text-[#2E3138] hover:border-[#E21B70]/50 hover:bg-[#FFF5F9] hover:text-[#E21B70]'
+              }`}
+            >
+              {nightMode ? (
+                <Sun className="w-4 h-4 shrink-0" />
+              ) : (
+                <Moon className="w-4 h-4 shrink-0" />
+              )}
+            </button>
 
             {/* Notifications (Click-outside closes + Clickable navigation links) */}
             <div ref={notifContainerRef} className="sm:relative">
@@ -2809,7 +2947,7 @@ function MarketplaceApp() {
                 aria-label="Notifications"
                 aria-expanded={notifOpen}
                 onClick={() => setNotifOpen((v) => !v)}
-                className={`relative w-8 h-8 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                className={`relative w-7 h-7 min-[420px]:w-8 min-[420px]:h-8 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border transition-colors cursor-pointer ${
                   notifOpen
                     ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
                     : 'border-neutral-200 bg-white hover:border-[#E21B70]/50 hover:bg-[#FFF5F9] text-neutral-700'
@@ -3141,7 +3279,7 @@ function MarketplaceApp() {
               onClick={() => setCartOpen(true)}
               aria-label="Open Cart"
               style={{ backgroundColor: sc.accentColor }}
-              className="h-8 sm:h-9 px-1.5 min-[380px]:px-2 sm:px-3.5 rounded-xl hover:opacity-95 text-white text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 tabular-nums whitespace-nowrap shrink-0 shadow-xs transition-opacity cursor-pointer"
+              className="h-7 min-[420px]:h-8 sm:h-9 px-1.5 min-[420px]:px-2 sm:px-3.5 rounded-xl hover:opacity-95 text-white text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 tabular-nums whitespace-nowrap shrink-0 shadow-xs transition-opacity cursor-pointer"
             >
               <ShoppingBag className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">{t(lang, 'cart')}</span>
@@ -3721,7 +3859,7 @@ function MarketplaceApp() {
           )
         ) : (
           /* Storefront Homepage (Foodpanda BD Visual Architecture) */
-          <div className="max-w-[1400px] mx-auto px-3 sm:px-5 lg:px-6 py-4 sm:py-6 flex flex-col lg:flex-row gap-5 lg:gap-6 xl:gap-7">
+          <div className="max-w-[1400px] mx-auto px-3 sm:px-5 lg:px-6 py-4 sm:py-5 flex flex-col lg:flex-row gap-5 lg:gap-6 xl:gap-7">
             {/* Left Sidebar (Dark Promo Card + Clean Filter Panel — hidden in full-width Image-2 Shops view) */}
             {!isShopsMode && (
               <aside
@@ -3821,65 +3959,141 @@ function MarketplaceApp() {
                 className="rounded-2xl live-offer-dual-glow quad-glow-color-cycle lg:sticky lg:top-[126px]"
               >
                 <div className="relative z-[1] rounded-[15px] bg-white p-3 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-bold text-[13px] text-[#2E3138] flex items-center gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-bold text-[13px] text-[#2E3138] flex items-center gap-1.5 min-w-0">
                       <span className="w-5 h-5 rounded-md bg-[#FFF0F6] text-[#E21B70] inline-flex items-center justify-center shrink-0">
                         <Filter className="w-3 h-3" />
                       </span>
                       <span>{t(lang, 'filters')}</span>
+                      {activeFilterCountTotal > 0 && (
+                        <span
+                          data-testid="sidebar-active-filter-badge"
+                          className="px-1.5 py-0.5 rounded-full bg-[#E21B70] text-white text-[9.5px] font-extrabold leading-none tabular-nums"
+                        >
+                          {activeFilterCountTotal}
+                        </span>
+                      )}
                     </h2>
                     <button
                       type="button"
+                      data-testid="sidebar-clear-filters-btn"
                       onClick={() => {
                         setSelectedCuisine('All');
                         setSortBy('relevance');
                         setOnlyDiscount(false);
                         setOnlyFreeFirst(false);
+                        setOnlyOpenNow(false);
+                        setOnlyFastDelivery(false);
+                        setMinRatingFilter(0);
                         setOnlyAvailableHere(false);
                         setPriceTierFilter('');
                         setDeliveryFleetFilter('all');
                         setSearchQuery('');
                       }}
-                      className="text-[10.5px] font-semibold text-[#E21B70] hover:bg-[#FFF0F6] px-1.5 py-0.5 rounded-md transition-colors cursor-pointer"
+                      className="text-[10.5px] font-semibold text-[#E21B70] hover:bg-[#FFF0F6] px-1.5 py-0.5 rounded-md transition-colors cursor-pointer shrink-0"
                     >
                       {t(lang, 'clearFilters')}
                     </button>
                   </div>
 
-                  {/* Sort By */}
-                  <div className="space-y-0.5">
-                    <p className="text-[11px] font-bold text-neutral-700 mb-1">{t(lang, 'sortBy')}</p>
-                    {[
-                      { id: 'relevance' as const, label: t(lang, 'relevance') },
-                      { id: 'rating' as const, label: t(lang, 'rating') },
-                      { id: 'fastest' as const, label: t(lang, 'fastest') },
-                      { id: 'lowFee' as const, label: t(lang, 'lowFee') },
-                    ].map((opt) => (
-                      <label
-                        key={opt.id}
-                        className={`flex items-center gap-1.5 text-[11.5px] leading-tight cursor-pointer rounded-md px-1.5 py-[3px] -mx-1.5 transition-colors ${
-                          sortBy === opt.id
-                            ? 'bg-[#FFF0F6]/75 text-[#2E3138] font-semibold'
-                            : 'text-neutral-700 hover:bg-neutral-50 hover:text-[#2E3138]'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="sort"
-                          checked={sortBy === opt.id}
-                          onChange={() => setSortBy(opt.id)}
-                          className="accent-[#E21B70] w-3 h-3 shrink-0"
-                        />
-                        <span>{opt.label}</span>
-                      </label>
-                    ))}
+                  {/* Live Match Count */}
+                  <p
+                    data-testid="sidebar-filter-result-count"
+                    className="text-[10.5px] font-semibold text-neutral-500 -mt-1.5 tabular-nums"
+                  >
+                    {lang === 'bn'
+                      ? `${filteredRestaurants.length}টি স্টোর পাওয়া গেছে`
+                      : `${filteredRestaurants.length} ${filteredRestaurants.length === 1 ? 'store' : 'stores'} found`}
+                  </p>
+
+                  {/* Quick Toggles (Open Now & Fast Delivery) */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="filter-open-now-btn"
+                      onClick={() => setOnlyOpenNow((v) => !v)}
+                      className={`py-1 px-1.5 rounded-lg border text-[10.5px] font-bold transition-colors cursor-pointer truncate ${
+                        onlyOpenNow
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                          : 'border-neutral-200 text-neutral-700 hover:border-emerald-400'
+                      }`}
+                    >
+                      {lang === 'bn' ? 'এখন খোলা' : 'Open Now'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="filter-fast-delivery-btn"
+                      onClick={() => setOnlyFastDelivery((v) => !v)}
+                      className={`py-1 px-1.5 rounded-lg border text-[10.5px] font-bold transition-colors cursor-pointer truncate ${
+                        onlyFastDelivery
+                          ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                          : 'border-neutral-200 text-neutral-700 hover:border-[#E21B70]/45'
+                      }`}
+                    >
+                      {lang === 'bn' ? '≤ ৩০ মিনিট' : '≤ 30 min'}
+                    </button>
+                  </div>
+
+                  {/* Sort By (Compact 2-Col Chips) */}
+                  <div className="space-y-1 pt-2 border-t border-neutral-100">
+                    <p className="text-[10.5px] font-bold text-neutral-700">{t(lang, 'sortBy')}</p>
+                    <div className="grid grid-cols-2 gap-1">
+                      {[
+                        { id: 'relevance' as const, label: t(lang, 'relevance') },
+                        { id: 'rating' as const, label: t(lang, 'rating') },
+                        { id: 'fastest' as const, label: t(lang, 'fastest') },
+                        { id: 'lowFee' as const, label: t(lang, 'lowFee') },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`filter-sort-${opt.id}`}
+                          onClick={() => setSortBy(opt.id)}
+                          className={`py-1 px-1.5 rounded-lg border text-[10.5px] font-semibold transition-colors cursor-pointer truncate ${
+                            sortBy === opt.id
+                              ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70] font-bold'
+                              : 'border-neutral-200 text-neutral-700 hover:border-[#E21B70]/40'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Rating Filter */}
+                  <div className="space-y-1 pt-2 border-t border-neutral-100">
+                    <p className="text-[10.5px] font-bold text-neutral-700">
+                      {lang === 'bn' ? 'রেটিং' : 'Min Rating'}
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {([
+                        { val: 0 as const, label: lang === 'bn' ? 'সব' : 'All' },
+                        { val: 4 as const, label: '4.0+ ★' },
+                        { val: 4.5 as const, label: '4.5+ ★' },
+                      ]).map((opt) => (
+                        <button
+                          key={opt.val}
+                          type="button"
+                          data-testid={`filter-rating-${opt.val}`}
+                          onClick={() => setMinRatingFilter(opt.val)}
+                          className={`py-1 rounded-lg border text-[10.5px] font-bold transition-colors cursor-pointer ${
+                            minRatingFilter === opt.val
+                              ? 'border-amber-500 bg-amber-50 text-amber-800'
+                              : 'border-neutral-200 text-neutral-600 hover:border-amber-300'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   {/* Offers */}
                   <div className="space-y-0.5 pt-2 border-t border-neutral-100">
-                    <p className="text-[11px] font-bold text-neutral-700 mb-1">{t(lang, 'offers')}</p>
+                    <p className="text-[10.5px] font-bold text-neutral-700 mb-0.5">{t(lang, 'offers')}</p>
                     <label
-                      className={`flex items-center gap-1.5 text-[11.5px] leading-tight cursor-pointer rounded-md px-1.5 py-[3px] -mx-1.5 transition-colors ${
+                      className={`flex items-center gap-1.5 text-[11px] leading-tight cursor-pointer rounded-md px-1.5 py-[3px] -mx-1.5 transition-colors ${
                         onlyDiscount
                           ? 'bg-[#FFF0F6]/75 text-[#2E3138] font-semibold'
                           : 'text-neutral-700 hover:bg-neutral-50 hover:text-[#2E3138]'
@@ -3894,7 +4108,7 @@ function MarketplaceApp() {
                       <span>{t(lang, 'hasDiscount')}</span>
                     </label>
                     <label
-                      className={`flex items-center gap-1.5 text-[11.5px] leading-tight cursor-pointer rounded-md px-1.5 py-[3px] -mx-1.5 transition-colors ${
+                      className={`flex items-center gap-1.5 text-[11px] leading-tight cursor-pointer rounded-md px-1.5 py-[3px] -mx-1.5 transition-colors ${
                         onlyFreeFirst
                           ? 'bg-[#FFF0F6]/75 text-[#2E3138] font-semibold'
                           : 'text-neutral-700 hover:bg-neutral-50 hover:text-[#2E3138]'
@@ -3910,7 +4124,7 @@ function MarketplaceApp() {
                     </label>
                     {customerLocationActive && (
                       <label
-                        className={`flex items-center gap-1.5 text-[11.5px] leading-tight font-semibold cursor-pointer rounded-md px-1.5 py-[3px] -mx-1.5 transition-colors ${
+                        className={`flex items-center gap-1.5 text-[11px] leading-tight font-semibold cursor-pointer rounded-md px-1.5 py-[3px] -mx-1.5 transition-colors ${
                           onlyAvailableHere
                             ? 'bg-emerald-50 text-emerald-900'
                             : 'text-emerald-800 hover:bg-emerald-50/60 hover:text-emerald-950'
@@ -3922,55 +4136,51 @@ function MarketplaceApp() {
                           onChange={(e) => setOnlyAvailableHere(e.target.checked)}
                           className="accent-emerald-600 w-3 h-3 shrink-0"
                         />
-                        <span>
+                        <span className="truncate">
                           {lang === 'bn'
                             ? `আমার লোকেশনে চালু (${customerLocationSummary.availableCount})`
-                            : `Available at My Location (${customerLocationSummary.availableCount})`}
+                            : `Available Here (${customerLocationSummary.availableCount})`}
                         </span>
                       </label>
                     )}
                   </div>
 
-                  {/* Delivery Fleet */}
-                  <div className="space-y-0.5 pt-2 border-t border-neutral-100">
-                    <p className="text-[11px] font-bold text-neutral-700 mb-1">{t(lang, 'deliveryFilter')}</p>
-                    <div className="space-y-0.5">
+                  {/* Delivery Fleet (Compact 3-Col Chips) */}
+                  <div className="space-y-1 pt-2 border-t border-neutral-100">
+                    <p className="text-[10.5px] font-bold text-neutral-700">{t(lang, 'deliveryFilter')}</p>
+                    <div className="grid grid-cols-3 gap-1">
                       {[
-                        { id: 'all' as const, label: lang === 'bn' ? 'সব রাইডার' : 'All Fleets' },
-                        { id: 'platform' as const, label: 'Foodron Rider' },
-                        { id: 'third_party' as const, label: 'Pathao Courier' },
+                        { id: 'all' as const, label: lang === 'bn' ? 'সব' : 'All' },
+                        { id: 'platform' as const, label: 'Foodron' },
+                        { id: 'third_party' as const, label: 'Pathao' },
                       ].map((opt) => (
-                        <label
+                        <button
                           key={opt.id}
-                          className={`flex items-center gap-1.5 text-[11.5px] leading-tight cursor-pointer rounded-md px-1.5 py-[3px] -mx-1.5 transition-colors ${
+                          type="button"
+                          data-testid={`filter-fleet-${opt.id}`}
+                          onClick={() => setDeliveryFleetFilter(opt.id)}
+                          className={`py-1 px-1 rounded-lg border text-[10.5px] font-semibold transition-colors cursor-pointer truncate ${
                             deliveryFleetFilter === opt.id
-                              ? 'bg-[#FFF0F6]/75 text-[#2E3138] font-semibold'
-                              : 'text-neutral-700 hover:bg-neutral-50 hover:text-[#2E3138]'
+                              ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70] font-bold'
+                              : 'border-neutral-200 text-neutral-600 hover:border-[#E21B70]/40'
                           }`}
                         >
-                          <input
-                            type="radio"
-                            name="delivery-fleet"
-                            checked={deliveryFleetFilter === opt.id}
-                            onChange={() => setDeliveryFleetFilter(opt.id)}
-                            className="accent-[#E21B70] w-3 h-3 shrink-0"
-                          />
-                          <span>{opt.label}</span>
-                        </label>
+                          {opt.label}
+                        </button>
                       ))}
                     </div>
                   </div>
 
                   {/* Price Tier */}
-                  <div className="space-y-1.5 pt-2 border-t border-neutral-100">
-                    <p className="text-[11px] font-bold text-neutral-700">{t(lang, 'priceRange')}</p>
-                    <div className="grid grid-cols-3 gap-1.5">
+                  <div className="space-y-1 pt-2 border-t border-neutral-100">
+                    <p className="text-[10.5px] font-bold text-neutral-700">{t(lang, 'priceRange')}</p>
+                    <div className="grid grid-cols-3 gap-1">
                       {['৳', '৳৳', '৳৳৳'].map((tier) => (
                         <button
                           key={tier}
                           type="button"
                           onClick={() => setPriceTierFilter((p) => (p === tier ? '' : tier))}
-                          className={`py-1 rounded-lg border text-[11.5px] font-bold transition-all hover:-translate-y-0.5 active:translate-y-0 cursor-pointer ${
+                          className={`py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer ${
                             priceTierFilter === tier
                               ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70] shadow-2xs'
                               : 'border-neutral-200 text-neutral-600 hover:border-[#E21B70]/40 hover:text-[#2E3138]'
@@ -3987,7 +4197,25 @@ function MarketplaceApp() {
             )}
 
             {/* Main Storefront Column */}
-            <div className="flex-1 min-w-0 space-y-8">
+            <div className="flex-1 min-w-0 space-y-6">
+              {/* Compact Offers & Promotional Banner Slider beside Sidebar (All Live Offers + Time Left + Add to Cart + Admin Edit/Delete) */}
+              <CustomPromoBannerSection
+                banners={sc.customBanners}
+                offers={allBannerOffers}
+                lang={lang}
+                isAdmin={Boolean(isPrivilegedAdmin && user)}
+                copiedCode={copiedCode}
+                onCopyCode={(code) => {
+                  navigator.clipboard?.writeText(code)?.catch(() => {});
+                  setCopiedCode(code);
+                  showToast(lang === 'bn' ? `কুপন ${code} কপি হয়েছে` : `Coupon ${code} copied`);
+                }}
+                onQuickAddProduct={handleQuickAddProduct}
+                onOpenRestaurant={(slug) => void openRestaurant(slug)}
+                onFilterDeals={() => setOnlyDiscount(true)}
+                onPersistBanners={handlePersistCustomBanners}
+              />
+
               {/* Active Order Live Rider Tracking Shortcut Banner */}
               {sc.showActiveDeliveryBar !== false && (lastTrackedOrder || featuredActiveOrder) && (() => {
                 const bannerOrder = (lastTrackedOrder || featuredActiveOrder)!;
@@ -4211,13 +4439,7 @@ function MarketplaceApp() {
                       </span>
                     )}
                     {(() => {
-                      const activeFilterCount =
-                        (onlyDiscount ? 1 : 0) +
-                        (onlyFreeFirst ? 1 : 0) +
-                        (onlyAvailableHere ? 1 : 0) +
-                        (priceTierFilter ? 1 : 0) +
-                        (deliveryFleetFilter !== 'all' ? 1 : 0) +
-                        (sortBy !== 'relevance' ? 1 : 0);
+                      const activeFilterCount = activeFilterCountTotal;
                       return (
                         <button
                           type="button"
@@ -4452,6 +4674,42 @@ function MarketplaceApp() {
                       <div className="space-y-1.5">
                         <p className="text-[11px] font-bold text-neutral-700">{t(lang, 'offers')}</p>
                         <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setOnlyOpenNow((v) => !v)}
+                            className={`px-2.5 py-1.5 rounded-lg border font-semibold transition-colors cursor-pointer ${
+                              onlyOpenNow
+                                ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                                : 'border-neutral-200 text-neutral-700'
+                            }`}
+                          >
+                            {lang === 'bn' ? 'এখন খোলা' : 'Open Now'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setOnlyFastDelivery((v) => !v)}
+                            className={`px-2.5 py-1.5 rounded-lg border font-semibold transition-colors cursor-pointer ${
+                              onlyFastDelivery
+                                ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
+                                : 'border-neutral-200 text-neutral-700'
+                            }`}
+                          >
+                            {lang === 'bn' ? '≤ ৩০ মিনিট' : '≤ 30 min'}
+                          </button>
+                          {([4, 4.5] as const).map((r) => (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => setMinRatingFilter((prev) => (prev === r ? 0 : r))}
+                              className={`px-2.5 py-1.5 rounded-lg border font-semibold transition-colors cursor-pointer ${
+                                minRatingFilter === r
+                                  ? 'border-amber-500 bg-amber-50 text-amber-800'
+                                  : 'border-neutral-200 text-neutral-700'
+                              }`}
+                            >
+                              {r.toFixed(1)}+ ★
+                            </button>
+                          ))}
                           <button
                             type="button"
                             onClick={() => setOnlyDiscount((v) => !v)}

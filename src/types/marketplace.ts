@@ -330,6 +330,22 @@ export interface AdminPaymentGateway extends PublicPaymentGateway {
   webhookUrl: string;
 }
 
+export interface CustomPromoBanner {
+  id: string;
+  titleEn: string;
+  titleBn: string;
+  subtitleEn: string;
+  subtitleBn: string;
+  badgeEn: string;
+  badgeBn: string;
+  buttonTextEn: string;
+  buttonTextBn: string;
+  buttonUrl: string;
+  imageUrl: string;
+  accentColor: string;
+  isActive: boolean;
+}
+
 export interface StorefrontConfig {
   brandPrefix: string;
   brandSuffix: string;
@@ -384,6 +400,7 @@ export interface StorefrontConfig {
   xUrl: string;
   whatsappNumber: string;
   supportEmail: string;
+  customBanners: CustomPromoBanner[];
 }
 
 export interface PlatformSettings {

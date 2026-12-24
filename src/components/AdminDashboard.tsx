@@ -151,6 +151,7 @@ import {
   type ProductStockUnit,
 } from '../lib/product-stock-logic';
 import { DEFAULT_STOREFRONT_CONFIG, mergeStorefrontConfig } from '../lib/storefront-config';
+import { BannerEditorModal } from './BannerEditorModal';
 import type {
   AdminAiProvider,
   AdminEmailSettingsView,
@@ -159,6 +160,7 @@ import type {
   AuditLogItem,
   BackendStatusSummary,
   Coupon,
+  CustomPromoBanner,
   DhakaZoneCoverageItem,
   FoodItem,
   FoodronServiceAreaItem,
@@ -528,6 +530,9 @@ export function AdminDashboard({
   // Frontend / Storefront Customization Form
   const [storefrontForm, setStorefrontForm] = useState<StorefrontConfig>(DEFAULT_STOREFRONT_CONFIG);
   const [savingFrontend, setSavingFrontend] = useState(false);
+  const [bannerModalOpen, setBannerModalOpen] = useState(false);
+  const [editingBannerItem, setEditingBannerItem] = useState<CustomPromoBanner | null>(null);
+  const [confirmDeleteBannerId, setConfirmDeleteBannerId] = useState<string | null>(null);
   const [savingActiveBarToggle, setSavingActiveBarToggle] = useState(false);
   const [checkingSeo, setCheckingSeo] = useState(false);
   const [seoCheckResult, setSeoCheckResult] = useState<{
@@ -5838,6 +5843,185 @@ export function AdminDashboard({
                   </div>
                 </div>
               </div>
+
+              {/* Custom Promotional Banners Manager (Add / Edit / Delete / Toggle) */}
+              <div className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold text-sm text-[#2E3138]">
+                      {lang === 'bn' ? 'প্রোমোশনাল ব্যানার (Add / Edit / Delete)' : 'Custom Promotional Banners'}
+                    </h3>
+                    <p className="text-[11px] text-neutral-500">
+                      {lang === 'bn'
+                        ? 'হোমপেজে হিরো সেকশনের নিচে দেখানো ব্যানারগুলো এখান থেকে যোগ, এডিট বা ডিলিট করুন।'
+                        : 'Add, edit, hide, or delete promotional banners displayed on the storefront homepage.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="admin-banner-add-btn"
+                    onClick={() => {
+                      setEditingBannerItem(null);
+                      setBannerModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white font-bold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'নতুন ব্যানার' : 'Add Banner'}</span>
+                  </button>
+                </div>
+
+                {storefrontForm.customBanners.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-4 py-4 text-center text-neutral-500">
+                    {lang === 'bn' ? 'কোনো ব্যানার যোগ করা হয়নি।' : 'No custom banners configured yet.'}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {storefrontForm.customBanners.map((b) => (
+                      <div
+                        key={b.id}
+                        className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-xl border border-neutral-200 p-2.5 bg-neutral-50/70"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="w-16 h-11 rounded-lg overflow-hidden bg-neutral-200 shrink-0">
+                            {b.imageUrl && (
+                              <img
+                                src={b.imageUrl}
+                                alt={b.titleEn}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-bold text-[#2E3138] truncate">
+                              {lang === 'bn' ? b.titleBn || b.titleEn : b.titleEn || b.titleBn}
+                            </p>
+                            <div className="flex items-center gap-2 text-[11px] text-neutral-500">
+                              <span
+                                className={`font-semibold ${
+                                  b.isActive ? 'text-emerald-700' : 'text-amber-700'
+                                }`}
+                              >
+                                {b.isActive
+                                  ? lang === 'bn'
+                                    ? 'চালু'
+                                    : 'Active'
+                                  : lang === 'bn'
+                                  ? 'লুকানো'
+                                  : 'Hidden'}
+                              </span>
+                              {b.badgeEn && <span className="truncate">· {b.badgeEn}</span>}
+                            </div>
+                          </div>
+                        </div>
+
+                        {confirmDeleteBannerId === b.id ? (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = storefrontForm.customBanners.filter((x) => x.id !== b.id);
+                                setConfirmDeleteBannerId(null);
+                                void handleQuickStorefrontPatch(
+                                  { customBanners: next },
+                                  lang === 'bn' ? 'ব্যানার ডিলিট হয়েছে।' : 'Banner deleted.'
+                                );
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer"
+                            >
+                              {lang === 'bn' ? 'মুছুন' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteBannerId(null)}
+                              className="px-2.5 py-1 rounded-lg border border-neutral-300 bg-white font-semibold cursor-pointer"
+                            >
+                              {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = storefrontForm.customBanners.map((x) =>
+                                  x.id === b.id ? { ...x, isActive: !x.isActive } : x
+                                );
+                                void handleQuickStorefrontPatch(
+                                  { customBanners: next },
+                                  b.isActive
+                                    ? lang === 'bn'
+                                      ? 'ব্যানার লুকানো হয়েছে।'
+                                      : 'Banner hidden.'
+                                    : lang === 'bn'
+                                    ? 'ব্যানার চালু করা হয়েছে।'
+                                    : 'Banner activated.'
+                                );
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-neutral-300 bg-white hover:border-neutral-400 font-semibold text-neutral-700 cursor-pointer"
+                            >
+                              {b.isActive
+                                ? lang === 'bn'
+                                  ? 'লুকান'
+                                  : 'Hide'
+                                : lang === 'bn'
+                                ? 'দেখান'
+                                : 'Show'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingBannerItem(b);
+                                setBannerModalOpen(true);
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-neutral-300 bg-white hover:border-[#E21B70] hover:text-[#E21B70] font-semibold text-neutral-700 cursor-pointer"
+                            >
+                              {lang === 'bn' ? 'এডিট' : 'Edit'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteBannerId(b.id)}
+                              className="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-600 hover:text-white font-semibold text-rose-700 cursor-pointer"
+                            >
+                              {lang === 'bn' ? 'ডিলিট' : 'Delete'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <BannerEditorModal
+                open={bannerModalOpen}
+                lang={lang}
+                initialBanner={editingBannerItem}
+                saving={savingActiveBarToggle}
+                onClose={() => {
+                  setBannerModalOpen(false);
+                  setEditingBannerItem(null);
+                }}
+                onSave={async (saved) => {
+                  const exists = storefrontForm.customBanners.some((x) => x.id === saved.id);
+                  const next = exists
+                    ? storefrontForm.customBanners.map((x) => (x.id === saved.id ? saved : x))
+                    : [...storefrontForm.customBanners, saved];
+                  await handleQuickStorefrontPatch(
+                    { customBanners: next },
+                    exists
+                      ? lang === 'bn'
+                        ? 'ব্যানার আপডেট হয়েছে।'
+                        : 'Banner updated live.'
+                      : lang === 'bn'
+                      ? 'নতুন ব্যানার যোগ হয়েছে।'
+                      : 'New banner added live.'
+                  );
+                  setBannerModalOpen(false);
+                  setEditingBannerItem(null);
+                }}
+              />
 
               <div className="bg-white rounded-2xl border border-neutral-200 p-5 space-y-3 text-xs">
                 <h3 className="font-bold text-sm text-[#2E3138]">

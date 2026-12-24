@@ -165,7 +165,10 @@ import {
   parseRestaurantWebsiteMenu,
   type AffiliateOrderActionKind,
 } from './src/lib/affiliate-restaurant-logic.ts';
-import { mergeStorefrontConfig } from './src/lib/storefront-config.ts';
+import {
+  mergeStorefrontConfig,
+  normalizeCustomBanners,
+} from './src/lib/storefront-config.ts';
 import {
   computeRestaurantLiveStatus,
   DIRECTORY_ONLY_NOTICE_EN,
@@ -10681,6 +10684,11 @@ app.patch(
             ...(typeof incomingStorefront.metaPixelId === 'string'
               ? {
                   metaPixelId: normalizeMetaPixelId(incomingStorefront.metaPixelId),
+                }
+              : {}),
+            ...(Array.isArray(incomingStorefront.customBanners)
+              ? {
+                  customBanners: normalizeCustomBanners(incomingStorefront.customBanners),
                 }
               : {}),
           }

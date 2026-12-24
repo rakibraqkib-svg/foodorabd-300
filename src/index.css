@@ -229,7 +229,9 @@
   .offer-time-color-effect,
   .offer-time-color-value,
   .offer-time-color-icon,
-  .offer-time-inline-effect {
+  .offer-time-inline-effect,
+  .banner-shimmer-sheen::after,
+  .banner-slide-img-active {
     animation: none;
   }
 }
@@ -918,4 +920,269 @@
 .sidebar-thin-scroll:hover::-webkit-scrollbar-thumb {
   background-color: rgba(226, 27, 112, 0.42);
 }
+
+@keyframes banner-shimmer-move {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  55%, 100% {
+    transform: translateX(260%) skewX(-18deg);
+  }
+}
+
+.banner-shimmer-sheen {
+  position: relative;
+}
+
+.banner-shimmer-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 36%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.28) 45%,
+    rgba(255, 255, 255, 0.42) 50%,
+    rgba(255, 255, 255, 0.16) 58%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 15;
+  animation: banner-shimmer-move 4.8s ease-in-out infinite;
+}
+
+@keyframes banner-ken-burns {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.07);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.banner-slide-img-active {
+  animation: banner-ken-burns 9s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes banner-progress-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.banner-progress-bar {
+  transform-origin: left center;
+  animation: banner-progress-fill 5s linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner-progress-bar {
+    animation: none;
+    transform: scaleX(1);
+  }
+}
+
+/* ===== Night / Dark Mode (html.dark) ===== */
+html.dark {
+  color-scheme: dark;
+  background-color: #0f1218;
+}
+
+html.dark body,
+html.dark #root > div {
+  background-color: #0f1218 !important;
+  color: #f1f5f9 !important;
+}
+
+/* Primary elevated surfaces */
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/92,
+html.dark .bg-white\/90,
+html.dark .bg-white\/88,
+html.dark .bg-white\/85,
+html.dark .bg-white\/80 {
+  background-color: #171c26 !important;
+}
+
+/* Keep sticky header & footer slightly deeper than elevated cards */
+html.dark header,
+html.dark header.bg-white {
+  background-color: rgba(19, 24, 34, 0.96) !important;
+  border-color: #2a3242 !important;
+}
+
+html.dark footer,
+html.dark footer.bg-white {
+  background-color: #131822 !important;
+  border-color: #2a3242 !important;
+}
+
+/* Subtle secondary surfaces */
+html.dark .bg-neutral-50,
+html.dark .bg-neutral-50\/80,
+html.dark .bg-neutral-50\/70,
+html.dark .bg-\[\#F7F7F7\],
+html.dark .bg-\[\#F7F7F8\],
+html.dark .bg-\[\#FAFAFB\],
+html.dark .bg-\[\#F8F9FA\],
+html.dark .bg-gray-50 {
+  background-color: #1f2633 !important;
+}
+
+html.dark .focus\:bg-white:focus {
+  background-color: #252d3c !important;
+}
+
+html.dark .bg-neutral-100,
+html.dark .bg-neutral-200\/50,
+html.dark .bg-gray-100 {
+  background-color: #252d3c !important;
+}
+
+/* Soft rose/pink tints */
+html.dark .bg-\[\#FFF0F6\],
+html.dark .bg-\[\#FFF0F6\]\/75,
+html.dark .bg-\[\#FFF5F9\],
+html.dark .bg-\[\#FFF7FA\],
+html.dark .bg-\[\#FFF7FA\]\/90,
+html.dark .bg-\[\#FFF7FA\]\/85 {
+  background-color: #2a1826 !important;
+}
+
+/* Soft emerald/amber alert chips */
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/60 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+
+html.dark .bg-amber-50,
+html.dark .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.16) !important;
+}
+
+html.dark .bg-rose-50 {
+  background-color: rgba(244, 63, 94, 0.16) !important;
+}
+
+/* Soft gradients on Hero / Promo Ticket / Banner Cards */
+html.dark .from-\[\#FFF0F6\],
+html.dark .from-\[\#FFF5F9\] {
+  --tw-gradient-from: #2a1625 var(--tw-gradient-from-position) !important;
+}
+html.dark .via-\[\#FCE6EE\],
+html.dark .via-white {
+  --tw-gradient-via: #1d1828 var(--tw-gradient-via-position) !important;
+}
+html.dark .to-\[\#FAD8E6\],
+html.dark .to-\[\#FFEAF2\] {
+  --tw-gradient-to: #171c26 var(--tw-gradient-to-position) !important;
+}
+
+/* Custom Promo Banner inline light gradients & right-edge image fades */
+html.dark [data-testid="custom-promo-banners-section"] article > div[style*="linear-gradient"] {
+  background: linear-gradient(115deg, rgba(226, 27, 112, 0.16) 0%, #171c26 74%) !important;
+}
+html.dark [data-testid="custom-promo-banners-section"] article > div > div[style*="linear-gradient(to right"] {
+  background: linear-gradient(to right, #171c26, transparent) !important;
+}
+html.dark [data-testid="custom-promo-banners-section"] [data-testid^="banner-offer-time-left-"] {
+  background-color: rgba(15, 18, 24, 0.86) !important;
+}
+html.dark [data-testid="custom-promo-banners-section"] [data-testid^="banner-offer-time-left-"] .text-\[\#2E3138\] {
+  color: #e2e8f0 !important;
+}
+
+/* Typography hierarchy */
+html.dark .text-\[\#181A20\],
+html.dark .text-\[\#2E3138\],
+html.dark .text-\[\#1F2937\],
+html.dark .text-neutral-900,
+html.dark .text-neutral-800,
+html.dark .text-gray-900,
+html.dark .text-gray-800 {
+  color: #f1f5f9 !important;
+}
+
+html.dark .text-neutral-700,
+html.dark .text-gray-700,
+html.dark .text-\[\#4A2535\] {
+  color: #cbd5e1 !important;
+}
+
+html.dark .text-neutral-600,
+html.dark .text-neutral-500,
+html.dark .text-gray-600,
+html.dark .text-gray-500 {
+  color: #94a3b8 !important;
+}
+
+html.dark .text-emerald-900,
+html.dark .text-emerald-800,
+html.dark .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+html.dark .text-amber-800,
+html.dark .text-amber-700 {
+  color: #fcd34d !important;
+}
+
+html.dark .text-rose-700 {
+  color: #fda4af !important;
+}
+
+/* Borders */
+html.dark .border-neutral-100,
+html.dark .border-neutral-200,
+html.dark .border-neutral-200\/90,
+html.dark .border-neutral-200\/80,
+html.dark .border-neutral-200\/75,
+html.dark .border-neutral-200\/70,
+html.dark .border-neutral-300,
+html.dark .border-gray-100,
+html.dark .border-gray-200,
+html.dark .border-\[\#FBCFE8\],
+html.dark .border-\[\#F5C6D8\]\/70 {
+  border-color: #2a3242 !important;
+}
+
+html.dark .hover\:bg-neutral-50:hover,
+html.dark .hover\:bg-neutral-100:hover {
+  background-color: #242c3b !important;
+}
+
+html.dark .hover\:bg-\[\#FFF0F6\]:hover,
+html.dark .hover\:bg-\[\#FFF5F9\]:hover {
+  background-color: #351b2d !important;
+}
+
+/* Form controls */
+html.dark input,
+html.dark select,
+html.dark textarea {
+  background-color: #1f2633;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b;
+}
+
+/* Subtle scrollbar in dark mode */
+html.dark .sidebar-thin-scroll {
+  scrollbar-color: rgba(244, 114, 182, 0.35) transparent;
+}
+
+
 
