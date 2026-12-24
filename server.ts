@@ -214,6 +214,15 @@ import {
   initRealtimeWebSocketServer,
 } from './src/services/realtime.ts';
 import {
+  clearCustomerLiveLocation,
+  setCustomerLiveLocation,
+} from './src/services/customer-live-location.ts';
+import {
+  canShareCustomerLiveLocation,
+  isCustomerLiveLocationTerminalStatus,
+  sanitizeCustomerLiveLocationInput,
+} from './src/lib/customer-location.ts';
+import {
   getGatewayAvailability,
   initiatePaymentSession,
   isEnvConfiguredForGateway,
@@ -2072,6 +2081,166 @@ app.get('/api/orders/:id', optionalAuth, async (req: AuthRequest, res) => {
     res.status(500).json({ error: error.message });
   }
 });
+
+// Customer opt-in live GPS sharing (browser permission required on client; ephemeral TTL store)
+const customerLocationRateLimit = createRateLimitMiddleware('customer_live_loc', 60, 60_000);
+
+app.patch(
+  '/api/orders/:id/customer-location',
+  customerLocationRateLimit,
+  optionalAuth,
+  async (req: AuthRequest, res) => {
+    const orderId = parsePositiveIntId(req.params.id);
+    if (!orderId) {
+      return res.status(400).json({ error: 'Invalid order ID' });
+    }
+    const schema = z.object({
+      lat: z.number().finite().min(-90).max(90),
+      lng: z.number().finite().min(-180).max(180),
+      accuracy: z.number().finite().min(0).max(10000).optional().nullable(),
+      trackingToken: z.string().trim().min(6).max(160).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Valid GPS latitude and longitude required.' });
+    }
+    const cleanCoords = sanitizeCustomerLiveLocationInput({
+      lat: parsed.data.lat,
+      lng: parsed.data.lng,
+      accuracy: parsed.data.accuracy,
+    });
+    if (!cleanCoords) {
+      return res.status(400).json({ error: 'Valid GPS coordinates required.' });
+    }
+
+    try {
+      const orderRows = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (orderRows.length === 0) return res.status(404).json({ error: 'Order not found' });
+      const order = orderRows[0];
+
+      const providedToken =
+        parsed.data.trackingToken ||
+        (typeof req.query.token === 'string' ? req.query.token.trim() : '');
+      const authorized = canShareCustomerLiveLocation({
+        userUid: req.user?.uid,
+        userRole: req.user?.role,
+        userEmail: req.user?.email,
+        providedToken,
+        orderCustomerUid: order.customerUid,
+        orderCustomerEmail: order.customerEmail,
+        orderTrackingToken: order.trackingToken,
+      });
+      if (!authorized) {
+        if (!req.user && !providedToken) {
+          return res.status(401).json({ error: 'Authentication or valid tracking token required.' });
+        }
+        return res.status(403).json({
+          error: 'Forbidden: Only the order owner or valid tracking link can share live location.',
+        });
+      }
+
+      if (isCustomerLiveLocationTerminalStatus(order.status)) {
+        clearCustomerLiveLocation(orderId);
+        return res.status(409).json({
+          error: 'Live location sharing is closed because this order is no longer active.',
+        });
+      }
+
+      const restRows = await db
+        .select({ ownerUid: restaurants.ownerUid })
+        .from(restaurants)
+        .where(eq(restaurants.id, order.restaurantId))
+        .limit(1);
+
+      const live = setCustomerLiveLocation(orderId, cleanCoords);
+      broadcastOrderEvent('customer:location', {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        restaurantId: order.restaurantId,
+        restaurantName: order.restaurantName,
+        restaurantOwnerUid: restRows[0]?.ownerUid ?? null,
+        customerUid: order.customerUid,
+        riderUid: order.riderUid,
+        status: order.status,
+        lat: live.lat,
+        lng: live.lng,
+        accuracyMeters: live.accuracyMeters,
+        sharingActive: true,
+        updatedAt: live.updatedAt,
+      });
+
+      res.json({ customerLiveLocation: live });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+app.delete(
+  '/api/orders/:id/customer-location',
+  customerLocationRateLimit,
+  optionalAuth,
+  async (req: AuthRequest, res) => {
+    const orderId = parsePositiveIntId(req.params.id);
+    if (!orderId) {
+      return res.status(400).json({ error: 'Invalid order ID' });
+    }
+    const providedToken =
+      typeof req.query.token === 'string'
+        ? req.query.token.trim()
+        : typeof req.body?.trackingToken === 'string'
+        ? req.body.trackingToken.trim()
+        : '';
+
+    try {
+      const orderRows = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (orderRows.length === 0) return res.status(404).json({ error: 'Order not found' });
+      const order = orderRows[0];
+
+      const authorized = canShareCustomerLiveLocation({
+        userUid: req.user?.uid,
+        userRole: req.user?.role,
+        userEmail: req.user?.email,
+        providedToken,
+        orderCustomerUid: order.customerUid,
+        orderCustomerEmail: order.customerEmail,
+        orderTrackingToken: order.trackingToken,
+      });
+      if (!authorized) {
+        if (!req.user && !providedToken) {
+          return res.status(401).json({ error: 'Authentication or valid tracking token required.' });
+        }
+        return res.status(403).json({
+          error: 'Forbidden: Only the order owner or valid tracking link can stop location sharing.',
+        });
+      }
+
+      clearCustomerLiveLocation(orderId);
+      const restRows = await db
+        .select({ ownerUid: restaurants.ownerUid })
+        .from(restaurants)
+        .where(eq(restaurants.id, order.restaurantId))
+        .limit(1);
+
+      broadcastOrderEvent('customer:location', {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        restaurantId: order.restaurantId,
+        restaurantName: order.restaurantName,
+        restaurantOwnerUid: restRows[0]?.ownerUid ?? null,
+        customerUid: order.customerUid,
+        riderUid: order.riderUid,
+        status: order.status,
+        sharingActive: false,
+        updatedAt: new Date().toISOString(),
+      });
+
+      res.json({ cleared: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
 
 app.post('/api/orders/:id/send-tracking-email', optionalAuth, async (req: AuthRequest, res) => {
   const id = Number(req.params.id);

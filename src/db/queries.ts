@@ -31,6 +31,7 @@ import {
   FOODRON_SERVICE_AREAS,
   normalizeFoodronServiceArea,
 } from '../lib/foodron-directory-logic.ts';
+import { getFreshCustomerLiveLocation } from '../services/customer-live-location.ts';
 import {
   DEFAULT_AI_PROVIDERS,
   DEFAULT_PAYMENT_GATEWAYS,
@@ -388,11 +389,13 @@ export async function getOrderById(orderId: number) {
         getPlatformSettingsRow(),
       ]);
 
+      const customerLiveLocation = getFreshCustomerLiveLocation(orderId);
       return {
-        order,
+        order: { ...order, customerLiveLocation },
         history,
         restaurant: restRows[0] ?? null,
         riderLocation,
+        customerLiveLocation,
         nearestRider,
         emailLogs,
         transactions,
@@ -749,7 +752,12 @@ export async function getRiderWorkspace(riderUid: string) {
               (o.paymentMethod === 'cod' || o.paymentStatus === 'paid')
           )
         : [];
-      const assignedOrders = withRestCoords.filter((o) => o.riderUid === riderUid);
+      const assignedOrders = withRestCoords
+        .filter((o) => o.riderUid === riderUid)
+        .map((o) => ({
+          ...o,
+          customerLiveLocation: getFreshCustomerLiveLocation(o.id),
+        }));
       const walletSummary = summarizeRiderWalletLedger(walletEntries);
       const financialConfig = mergeDeliveryFinancialConfig(
         (settings?.deliveryFinancialConfig as Record<string, unknown> | undefined) || null

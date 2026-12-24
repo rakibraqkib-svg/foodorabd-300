@@ -11,6 +11,7 @@ export type RealtimeEventType =
   | 'order:created'
   | 'order:updated'
   | 'rider:location'
+  | 'customer:location'
   | 'notification:created'
   | 'message:created';
 
@@ -30,6 +31,8 @@ export interface RealtimeOrderEventPayload {
   totalAmount?: number;
   lat?: number;
   lng?: number;
+  accuracyMeters?: number | null;
+  sharingActive?: boolean;
   updatedAt?: string;
 }
 
@@ -244,7 +247,8 @@ export async function attachSseRealtimeClient(
 
 function shouldReceiveOrderEvent(
   client: RealtimeClientMeta,
-  payload: RealtimeOrderEventPayload
+  payload: RealtimeOrderEventPayload,
+  eventType: 'order:created' | 'order:updated' | 'rider:location' | 'customer:location'
 ): boolean {
   if (client.role === 'admin' || client.role === 'super_admin') return true;
   if (client.watchOrderId && client.watchOrderId === payload.orderId) return true;
@@ -252,6 +256,8 @@ function shouldReceiveOrderEvent(
   if (client.uid && payload.restaurantOwnerUid && client.uid === payload.restaurantOwnerUid) return true;
   if (client.restaurantIds.has(payload.restaurantId)) return true;
   if (client.uid && payload.riderUid && client.uid === payload.riderUid) return true;
+  // Never broadcast a customer's live GPS to unassigned platform riders
+  if (eventType === 'customer:location') return false;
   // Platform riders should immediately see unassigned confirmed/ready orders
   if (
     client.role === 'rider' &&
@@ -265,7 +271,7 @@ function shouldReceiveOrderEvent(
 }
 
 export function broadcastOrderEvent(
-  type: 'order:created' | 'order:updated' | 'rider:location',
+  type: 'order:created' | 'order:updated' | 'rider:location' | 'customer:location',
   payload: RealtimeOrderEventPayload
 ) {
   if (clients.size === 0) return;
@@ -275,7 +281,7 @@ export function broadcastOrderEvent(
     ts: Date.now(),
   });
   for (const client of clients.values()) {
-    if (shouldReceiveOrderEvent(client, payload)) {
+    if (shouldReceiveOrderEvent(client, payload, type)) {
       try {
         client.send(serialized);
       } catch {

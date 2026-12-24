@@ -521,6 +521,7 @@ export function sanitizeOrderDetailForPublicTracking<
     trackingToken: '',
     paymentTxId: '',
     riderUid: '',
+    customerLiveLocation: null,
   };
 
   const sanitizedRestaurant = detail.restaurant
@@ -559,6 +560,7 @@ export function sanitizeOrderDetailForPublicTracking<
     restaurant: sanitizedRestaurant,
     riderLocation: sanitizedRiderLocation,
     nearestRider: sanitizedNearestRider,
+    customerLiveLocation: null,
     emailLogs: [],
     transactions: [],
     publicRedacted: true,

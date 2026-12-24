@@ -1060,8 +1060,10 @@ html.dark .bg-\[\#FFF7FA\]\/85 {
 
 /* Soft emerald/amber alert chips */
 html.dark .bg-emerald-50,
-html.dark .bg-emerald-50\/60 {
-  background-color: rgba(16, 185, 129, 0.14) !important;
+html.dark .bg-emerald-50\/60,
+html.dark .bg-emerald-50\/70,
+html.dark .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.16) !important;
 }
 
 html.dark .bg-amber-50,
@@ -1085,6 +1087,27 @@ html.dark .via-white {
 html.dark .to-\[\#FAD8E6\],
 html.dark .to-\[\#FFEAF2\] {
   --tw-gradient-to: #171c26 var(--tw-gradient-to-position) !important;
+}
+
+/* Edge-glitter live datetime / notice surfaces in Night Mode */
+html.dark .samsung-edge-glitter-border {
+  background-color: #171c26 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark .samsung-edge-glitter-banner {
+  background-color: #171c26 !important;
+  background-image: linear-gradient(90deg, rgba(226, 27, 112, 0.14) 0%, #171c26 52%, rgba(16, 185, 129, 0.12) 100%) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark .samsung-edge-glitter-border .text-\[\#E21B70\],
+html.dark .samsung-edge-glitter-border .text-\[\#C4135E\],
+html.dark .samsung-edge-glitter-banner .text-\[\#E21B70\],
+html.dark .samsung-edge-glitter-banner .text-\[\#C4135E\] {
+  color: #ff6ba8 !important;
 }
 
 /* Custom Promo Banner inline light gradients & right-edge image fades */

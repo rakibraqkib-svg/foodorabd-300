@@ -49,11 +49,13 @@ import {
 import { playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
 import { getFoodronOrderStatusLabel } from '../lib/foodron-directory-logic';
 import { computeUnifiedOrderEtaBreakdown } from '../lib/active-order-banner';
+import { resolveCustomerDropoffTarget } from '../lib/customer-location';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { LottieIcon } from './LottieIcon';
 import deliveryRiderAnimation from '../assets/lottie/deliveryRider.json';
 import hotFoodClocheAnimation from '../assets/lottie/hotFoodCloche.json';
 import type {
+  CustomerLiveLocation,
   Lang,
   OrderEmailLog,
   OrderRecord,
@@ -103,6 +105,12 @@ export function OrderTrackingView({
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
   const [riderLocation, setRiderLocation] = useState<RiderLiveLocation | null>(null);
+  const [customerLiveLocation, setCustomerLiveLocation] = useState<CustomerLiveLocation | null>(null);
+  const [sharingLiveLocation, setSharingLiveLocation] = useState(false);
+  const [liveShareError, setLiveShareError] = useState<string | null>(null);
+  const [liveShareNote, setLiveShareNote] = useState<string | null>(null);
+  const customerWatchIdRef = useRef<number | null>(null);
+  const lastCustomerLocSentMsRef = useRef<number>(0);
   const [nearestRider, setNearestRider] = useState<RiderLiveLocation | null>(null);
   const [emailLogs, setEmailLogs] = useState<OrderEmailLog[]>([]);
   const [transactions, setTransactions] = useState<PaymentTransactionRecord[]>([]);
@@ -153,6 +161,7 @@ export function OrderTrackingView({
         order: OrderRecord;
         restaurant: Restaurant | null;
         riderLocation?: RiderLiveLocation | null;
+        customerLiveLocation?: CustomerLiveLocation | null;
         nearestRider?: RiderLiveLocation | null;
         emailLogs?: OrderEmailLog[];
         transactions?: PaymentTransactionRecord[];
@@ -173,6 +182,9 @@ export function OrderTrackingView({
       setOrder(res.order);
       setRestaurant(res.restaurant);
       setRiderLocation(res.riderLocation ?? null);
+      setCustomerLiveLocation(
+        res.customerLiveLocation ?? res.order.customerLiveLocation ?? null
+      );
       setNearestRider(res.nearestRider ?? null);
       setEmailLogs(res.emailLogs ?? []);
       setTransactions(res.transactions ?? []);
@@ -210,6 +222,143 @@ export function OrderTrackingView({
     return () => window.clearInterval(timer);
   }, [isTerminal]);
 
+  const stopCustomerLiveSharing = useCallback(
+    async (notifyServer = true) => {
+      if (
+        customerWatchIdRef.current !== null &&
+        typeof navigator !== 'undefined' &&
+        navigator.geolocation
+      ) {
+        navigator.geolocation.clearWatch(customerWatchIdRef.current);
+        customerWatchIdRef.current = null;
+      }
+      setSharingLiveLocation(false);
+      setLiveShareError(null);
+      if (notifyServer) {
+        setCustomerLiveLocation(null);
+        setLiveShareNote(
+          lang === 'bn'
+            ? 'লাইভ লোকেশন শেয়ার বন্ধ করা হয়েছে।'
+            : 'Live location sharing stopped.'
+        );
+        const token = initialToken || order?.trackingToken || '';
+        const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+        await apiFetch(`/api/orders/${orderId}/customer-location${qs}`, {
+          method: 'DELETE',
+        }).catch(() => {});
+      }
+    },
+    [initialToken, lang, order?.trackingToken, orderId]
+  );
+
+  const sendCustomerLivePing = useCallback(
+    async (coords: { lat: number; lng: number; accuracy: number | null }, force = false) => {
+      const now = Date.now();
+      if (!force && now - lastCustomerLocSentMsRef.current < 3000) return;
+      lastCustomerLocSentMsRef.current = now;
+      const trackingToken = initialToken || order?.trackingToken || undefined;
+      try {
+        const res = await apiFetch<{ customerLiveLocation: CustomerLiveLocation }>(
+          `/api/orders/${orderId}/customer-location`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              lat: coords.lat,
+              lng: coords.lng,
+              accuracy: coords.accuracy,
+              ...(trackingToken ? { trackingToken } : {}),
+            }),
+          }
+        );
+        setCustomerLiveLocation(res.customerLiveLocation);
+        setLiveShareError(null);
+        setLiveShareNote(
+          lang === 'bn'
+            ? 'আপনার লাইভ GPS রাইডার ও অ্যাডমিনের সাথে শেয়ার হচ্ছে।'
+            : 'Sharing your live GPS with your rider & admin.'
+        );
+      } catch (err) {
+        setLiveShareError(
+          err instanceof Error
+            ? err.message
+            : lang === 'bn'
+            ? 'লাইভ লোকেশন পাঠানো যায়নি।'
+            : 'Failed to update live location.'
+        );
+      }
+    },
+    [initialToken, lang, order?.trackingToken, orderId]
+  );
+
+  const startCustomerLiveSharing = useCallback(() => {
+    setLiveShareError(null);
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLiveShareError(
+        lang === 'bn'
+          ? 'এই ব্রাউজারে GPS লোকেশন সাপোর্ট নেই।'
+          : 'GPS geolocation is not supported in this browser.'
+      );
+      return;
+    }
+    if (customerWatchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(customerWatchIdRef.current);
+      customerWatchIdRef.current = null;
+    }
+    setSharingLiveLocation(true);
+    setLiveShareNote(
+      lang === 'bn'
+        ? 'ব্রাউজারের লোকেশন পারমিশন Allow করুন...'
+        : 'Please allow Location permission in your browser...'
+    );
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        void sendCustomerLivePing({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+        });
+      },
+      (err) => {
+        setSharingLiveLocation(false);
+        if (customerWatchIdRef.current !== null && navigator.geolocation) {
+          navigator.geolocation.clearWatch(customerWatchIdRef.current);
+          customerWatchIdRef.current = null;
+        }
+        setLiveShareNote(null);
+        setLiveShareError(
+          err.code === 1
+            ? lang === 'bn'
+              ? 'লোকেশন পারমিশন দেওয়া হয়নি। ব্রাউজার সেটিংস থেকে Allow করুন।'
+              : 'Location permission denied. Allow it in browser settings to share live GPS.'
+            : lang === 'bn'
+            ? 'বর্তমান GPS পাওয়া যায়নি। আবার চেষ্টা করুন।'
+            : 'Unable to read current GPS location. Please try again.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 5000 }
+    );
+    customerWatchIdRef.current = watchId;
+  }, [lang, sendCustomerLivePing]);
+
+  useEffect(() => {
+    return () => {
+      if (
+        customerWatchIdRef.current !== null &&
+        typeof navigator !== 'undefined' &&
+        navigator.geolocation
+      ) {
+        navigator.geolocation.clearWatch(customerWatchIdRef.current);
+        customerWatchIdRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isTerminal && sharingLiveLocation) {
+      void stopCustomerLiveSharing(false);
+    }
+  }, [isTerminal, sharingLiveLocation, stopCustomerLiveSharing]);
+
   useRealtimeEvents({
     enabled: !isTerminal,
     token: getAuthToken(),
@@ -218,6 +367,28 @@ export function OrderTrackingView({
     pollFallbackMs: 3000,
     onSync: loadOrder,
     onEvent: (ev) => {
+      if (
+        ev.type === 'customer:location' &&
+        Number(ev.payload.orderId) === orderId
+      ) {
+        if (ev.payload.sharingActive === false) {
+          setCustomerLiveLocation(null);
+        } else if (
+          typeof ev.payload.lat === 'number' &&
+          typeof ev.payload.lng === 'number'
+        ) {
+          setCustomerLiveLocation({
+            lat: ev.payload.lat,
+            lng: ev.payload.lng,
+            accuracyMeters:
+              typeof ev.payload.accuracyMeters === 'number'
+                ? ev.payload.accuracyMeters
+                : null,
+            updatedAt: ev.payload.updatedAt || new Date().toISOString(),
+          });
+        }
+        return;
+      }
       if (
         (ev.type === 'order:updated' || ev.type === 'rider:location') &&
         Number(ev.payload.orderId) === orderId
@@ -1200,50 +1371,148 @@ export function OrderTrackingView({
             )}
           </div>
 
-          <DhakaMapPicker
-            mapsApiKey={mapsApiKey}
-            lang={lang}
-            center={{ lat: order.deliveryLat, lng: order.deliveryLng }}
-            markerLabel={order.customerName ? `${order.customerName} (${order.deliveryArea})` : order.deliveryArea}
-            pinType="user"
-            userName={order.customerName}
-            secondaryPoint={
-              restaurant
-                ? { lat: restaurant.lat, lng: restaurant.lng, label: restaurant.name }
-                : undefined
-            }
-            riderPoint={
-              riderLocation
-                ? {
-                    lat: riderLocation.lat,
-                    lng: riderLocation.lng,
-                    label: `${riderLocation.fullName.replace(/\s+\d{7,}$/, '')} (Live)`,
-                  }
-                : nearestRider
-                ? {
-                    lat: nearestRider.lat,
-                    lng: nearestRider.lng,
-                    label: `${nearestRider.fullName.replace(/\s+\d{7,}$/, '')} (${lang === 'bn' ? 'স্ট্যান্ডবাই' : 'Standby'})`,
-                  }
-                : undefined
-            }
-            riderTarget={
-              order.status === 'rider_assigned' && restaurant
-                ? { lat: restaurant.lat, lng: restaurant.lng }
-                : { lat: order.deliveryLat, lng: order.deliveryLng }
-            }
-            riderVehicleType={activeRiderVehicleType}
-            animateRiderVehicle={!isCancelled}
-            cruiseRiderAlongRoute={!isTerminal && shouldCruiseRiderAlongRoute(order.status)}
-            onVehicleProgressChange={setVehicleMotionInfo}
-            liveDistanceKm={unifiedDistanceKm}
-            liveEtaMinutes={unifiedEtaMinutes}
-            trackingStatus={order.status}
-            showTraffic
-            showDirectionsSummary
-            onRouteSummary={setLiveRouteSummary}
-            heightClass="h-[310px]"
-          />
+          {/* Customer Permission-Based Live Location Sharing */}
+          {!isTerminal && !publicRedacted && (() => {
+            const dropoffPreview = resolveCustomerDropoffTarget(order, customerLiveLocation, nowMs);
+            return (
+              <div
+                data-testid="customer-live-location-card"
+                className={`rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+                  dropoffPreview.isLive || sharingLiveLocation
+                    ? 'border-emerald-200 bg-emerald-50/70'
+                    : 'border-neutral-200 bg-neutral-50/80'
+                }`}
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#2E3138]">
+                    <LocateFixed
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        dropoffPreview.isLive || sharingLiveLocation
+                          ? 'text-emerald-600'
+                          : 'text-[#E21B70]'
+                      }`}
+                    />
+                    <span>
+                      {lang === 'bn'
+                        ? 'আমার লাইভ লোকেশন শেয়ার করুন'
+                        : 'Share My Live Location'}
+                    </span>
+                    {dropoffPreview.isLive && (
+                      <span
+                        data-testid="customer-live-location-badge"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        {lang === 'bn' ? 'লাইভ GPS চালু' : 'LIVE GPS ON'}
+                        {typeof dropoffPreview.accuracyMeters === 'number'
+                          ? ` · ±${dropoffPreview.accuracyMeters}m`
+                          : ''}
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    data-testid="customer-live-location-status"
+                    className={`text-[11px] leading-snug ${
+                      liveShareError ? 'text-rose-700 font-medium' : 'text-neutral-600'
+                    }`}
+                  >
+                    {liveShareError
+                      ? liveShareError
+                      : liveShareNote
+                      ? liveShareNote
+                      : lang === 'bn'
+                      ? 'ব্রাউজারের পারমিশন দিয়ে রাইডারকে আপনার বর্তমান অবস্থান দেখান (যেকোনো সময় বন্ধ করা যাবে)।'
+                      : 'Grant browser GPS permission so your rider sees your live pin (you can stop anytime).'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="customer-live-location-toggle"
+                  onClick={() => {
+                    if (sharingLiveLocation) {
+                      void stopCustomerLiveSharing(true);
+                    } else {
+                      startCustomerLiveSharing();
+                    }
+                  }}
+                  aria-pressed={sharingLiveLocation}
+                  className={`shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    sharingLiveLocation
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                      : 'bg-[#E21B70] hover:bg-[#C4135E] text-white'
+                  }`}
+                >
+                  <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {sharingLiveLocation
+                      ? lang === 'bn'
+                        ? 'শেয়ার বন্ধ করুন'
+                        : 'Stop Sharing'
+                      : lang === 'bn'
+                      ? 'লাইভ শেয়ার চালু'
+                      : 'Share Live GPS'}
+                  </span>
+                </button>
+              </div>
+            );
+          })()}
+
+          {(() => {
+            const effectiveDropoff = resolveCustomerDropoffTarget(order, customerLiveLocation, nowMs);
+            return (
+              <DhakaMapPicker
+                mapsApiKey={mapsApiKey}
+                lang={lang}
+                center={{ lat: effectiveDropoff.lat, lng: effectiveDropoff.lng }}
+                markerLabel={
+                  effectiveDropoff.isLive
+                    ? `${order.customerName || 'Customer'} (${lang === 'bn' ? 'লাইভ GPS' : 'Live GPS'})`
+                    : order.customerName
+                    ? `${order.customerName} (${order.deliveryArea})`
+                    : order.deliveryArea
+                }
+                pinType="user"
+                userName={order.customerName}
+                secondaryPoint={
+                  restaurant
+                    ? { lat: restaurant.lat, lng: restaurant.lng, label: restaurant.name }
+                    : undefined
+                }
+                riderPoint={
+                  riderLocation
+                    ? {
+                        lat: riderLocation.lat,
+                        lng: riderLocation.lng,
+                        label: `${riderLocation.fullName.replace(/\s+\d{7,}$/, '')} (Live)`,
+                      }
+                    : nearestRider
+                    ? {
+                        lat: nearestRider.lat,
+                        lng: nearestRider.lng,
+                        label: `${nearestRider.fullName.replace(/\s+\d{7,}$/, '')} (${lang === 'bn' ? 'স্ট্যান্ডবাই' : 'Standby'})`,
+                      }
+                    : undefined
+                }
+                riderTarget={
+                  order.status === 'rider_assigned' && restaurant
+                    ? { lat: restaurant.lat, lng: restaurant.lng }
+                    : { lat: effectiveDropoff.lat, lng: effectiveDropoff.lng }
+                }
+                riderVehicleType={activeRiderVehicleType}
+                animateRiderVehicle={!isCancelled}
+                cruiseRiderAlongRoute={!isTerminal && shouldCruiseRiderAlongRoute(order.status)}
+                onVehicleProgressChange={setVehicleMotionInfo}
+                liveDistanceKm={unifiedDistanceKm}
+                liveEtaMinutes={unifiedEtaMinutes}
+                trackingStatus={order.status}
+                showTraffic
+                showDirectionsSummary
+                onRouteSummary={setLiveRouteSummary}
+                heightClass="h-[310px]"
+              />
+            );
+          })()}
 
           {/* Live Vehicle Progress Track */}
           {!isCancelled && (riderLocation || nearestRider) && (() => {

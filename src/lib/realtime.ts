@@ -17,6 +17,7 @@ export interface ClientRealtimeMessage {
     | 'order:created'
     | 'order:updated'
     | 'rider:location'
+    | 'customer:location'
     | 'notification:created'
     | 'message:created';
   payload: Record<string, any>;

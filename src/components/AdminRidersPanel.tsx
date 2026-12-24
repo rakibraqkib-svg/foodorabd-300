@@ -44,6 +44,7 @@ import {
   getCompassDirectionMeta,
   shouldCruiseRiderAlongRoute,
 } from '../lib/rider-motion';
+import { resolveCustomerDropoffTarget } from '../lib/customer-location';
 import { DhakaMapPicker, type RiderZoneMapOverlay } from './DhakaMapPicker';
 import { SelectWithCustom } from './SelectWithCustom';
 import type {
@@ -531,10 +532,16 @@ export function AdminRidersPanel({
             : null;
           const goingToKitchen =
             selectedActiveOrder?.status === 'rider_assigned' && Boolean(targetRestaurant);
-          const trackCenter = selectedActiveOrder
+          const activeCustomerDropoff = selectedActiveOrder
+            ? resolveCustomerDropoffTarget(
+                selectedActiveOrder,
+                selectedActiveOrder.customerLiveLocation
+              )
+            : null;
+          const trackCenter = activeCustomerDropoff
             ? {
-                lat: selectedActiveOrder.deliveryLat,
-                lng: selectedActiveOrder.deliveryLng,
+                lat: activeCustomerDropoff.lat,
+                lng: activeCustomerDropoff.lng,
               }
             : {
                 lat: Number(selectedRider.currentLat) || BANGLADESH_AREAS[0].lat,
@@ -543,10 +550,12 @@ export function AdminRidersPanel({
           const trackTarget = selectedActiveOrder
             ? goingToKitchen && targetRestaurant
               ? { lat: targetRestaurant.lat, lng: targetRestaurant.lng }
-              : {
-                  lat: selectedActiveOrder.deliveryLat,
-                  lng: selectedActiveOrder.deliveryLng,
+              : activeCustomerDropoff
+              ? {
+                  lat: activeCustomerDropoff.lat,
+                  lng: activeCustomerDropoff.lng,
                 }
+              : undefined
             : undefined;
           const fallbackBearing = trackTarget
             ? computeBearingDegrees(

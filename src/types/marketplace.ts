@@ -228,6 +228,14 @@ export interface OrderRecord {
   cashCollectedAt?: string | null;
   itemsSnapshotJson: OrderSnapshotItem[];
   createdAt: string;
+  customerLiveLocation?: CustomerLiveLocation | null;
+}
+
+export interface CustomerLiveLocation {
+  lat: number;
+  lng: number;
+  accuracyMeters?: number | null;
+  updatedAt: string;
 }
 
 export interface RiderLiveLocation {

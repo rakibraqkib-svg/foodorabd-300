@@ -60,6 +60,7 @@ import {
 } from '../lib/marketplace-logic';
 import { emitLocalRealtimeSignal, playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
 import { getCompassDirectionMeta, shouldCruiseRiderAlongRoute } from '../lib/rider-motion';
+import { resolveCustomerDropoffTarget } from '../lib/customer-location';
 import {
   validateBangladeshNid,
   validateBangladeshPhone,
@@ -399,6 +400,34 @@ export function RiderDashboard({
     pollFallbackMs: 6000,
     onSync: () => loadWorkspace(true),
     onEvent: (ev) => {
+      if (ev.type === 'customer:location') {
+        const targetId = Number(ev.payload.orderId);
+        if (!Number.isInteger(targetId) || targetId <= 0) return;
+        setAssignedOrders((prev) =>
+          prev.map((o) => {
+            if (o.id !== targetId) return o;
+            if (ev.payload.sharingActive === false) {
+              return { ...o, customerLiveLocation: null };
+            }
+            if (typeof ev.payload.lat === 'number' && typeof ev.payload.lng === 'number') {
+              return {
+                ...o,
+                customerLiveLocation: {
+                  lat: ev.payload.lat,
+                  lng: ev.payload.lng,
+                  accuracyMeters:
+                    typeof ev.payload.accuracyMeters === 'number'
+                      ? ev.payload.accuracyMeters
+                      : null,
+                  updatedAt: ev.payload.updatedAt || new Date().toISOString(),
+                },
+              };
+            }
+            return o;
+          })
+        );
+        return;
+      }
       if (ev.type === 'order:created' || ev.type === 'order:updated' || ev.type === 'notification:created') {
         loadWorkspace(true);
       }
@@ -1799,8 +1828,14 @@ export function RiderDashboard({
                 ? { lat: displayOrder.restaurantLat, lng: displayOrder.restaurantLng }
                 : riderCoords;
 
-            const customerCoords = displayOrder
-              ? { lat: displayOrder.deliveryLat, lng: displayOrder.deliveryLng }
+            const customerDropoff = displayOrder
+              ? resolveCustomerDropoffTarget(
+                  displayOrder,
+                  sheetMode === 'active' ? displayOrder.customerLiveLocation : null
+                )
+              : null;
+            const customerCoords = customerDropoff
+              ? { lat: customerDropoff.lat, lng: customerDropoff.lng }
               : riderCoords;
 
             const isDropoffStage =
@@ -1930,7 +1965,13 @@ export function RiderDashboard({
                       markerLabel={
                         displayOrder
                           ? sheetMode === 'offer' || isDropoffStage
-                            ? `${displayOrder.customerName} (${displayOrder.deliveryArea})`
+                            ? `${displayOrder.customerName} (${
+                                customerDropoff?.isLive
+                                  ? sheetBn
+                                    ? 'লাইভ GPS'
+                                    : 'Live GPS'
+                                  : displayOrder.deliveryArea
+                              })`
                             : displayOrder.restaurantName
                           : rider?.fullName || 'Rider GPS'
                       }
@@ -1996,14 +2037,28 @@ export function RiderDashboard({
                     {/* Top Floating Map Actions (Refresh / Decline / Support) */}
                     <div className="pointer-events-none absolute top-3 left-3 right-3 z-[450] flex items-center justify-between gap-2">
                       {sheetMode === 'active' ? (
-                        <button
-                          type="button"
-                          onClick={() => void loadWorkspace(true)}
-                          aria-label="Refresh delivery state"
-                          className="pointer-events-auto w-10 h-10 rounded-full bg-white text-[#E21B70] shadow-md border border-neutral-200/70 flex items-center justify-center hover:bg-[#FFF0F6]"
-                        >
-                          <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-                        </button>
+                        <div className="pointer-events-auto flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void loadWorkspace(true)}
+                            aria-label="Refresh delivery state"
+                            className="w-10 h-10 rounded-full bg-white text-[#E21B70] shadow-md border border-neutral-200/70 flex items-center justify-center hover:bg-[#FFF0F6]"
+                          >
+                            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+                          </button>
+                          {customerDropoff?.isLive && (
+                            <span
+                              data-testid="rider-customer-live-gps-badge"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold shadow-md"
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                              {sheetBn ? 'কাস্টমার লাইভ GPS' : 'Customer Live GPS'}
+                              {typeof customerDropoff.accuracyMeters === 'number'
+                                ? ` ±${customerDropoff.accuracyMeters}m`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
                       ) : (
                         <span className="pointer-events-auto px-3 py-1.5 rounded-full bg-white/95 text-[#2E3138] text-[11px] font-bold shadow-sm border border-neutral-200/80">
                           {sheetMode === 'offer'
