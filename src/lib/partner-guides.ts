@@ -28,6 +28,7 @@ export interface GuideVideoMeta {
   url: string;
   youtubeIdEn?: string;
   urlEn?: string;
+  localVideoUrlBn?: string;
   titleEn: string;
   titleBn: string;
   subtitleEn: string;
@@ -579,10 +580,12 @@ export const SITE_ENGLISH_GUIDE_VIDEO: GuideVideoMeta = {
 };
 
 export const ORDER_NOW_MARKETING_VIDEO: GuideVideoMeta = {
-  youtubeId: 'dQtjXhYHya8',
-  url: 'https://youtu.be/dQtjXhYHya8',
+  youtubeId: 'wfT5IbHxjsI',
+  url: 'https://youtu.be/wfT5IbHxjsI',
+  youtubeIdEn: 'dQtjXhYHya8',
+  urlEn: 'https://youtu.be/dQtjXhYHya8',
   titleEn: 'Order Now — Foodron BD Promo',
-  titleBn: 'এখনই অর্ডার করুন — Foodron BD প্রোমো',
+  titleBn: 'এখনই অর্ডার করুন — Foodron BD প্রোমো (বাংলা)',
   subtitleEn:
     'Order your favorite meals fast on Foodron BD, apply promo code FOODORA50, and track your delivery live to your doorstep.',
   subtitleBn:

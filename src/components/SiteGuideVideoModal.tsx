@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bike, BookOpen, ExternalLink, PlayCircle, ShoppingBag, Store, X } from 'lucide-react';
+import { Bike, BookOpen, Download, ExternalLink, PlayCircle, ShoppingBag, Store, X } from 'lucide-react';
 import {
   getYouTubeEmbedUrl,
   ORDER_NOW_MARKETING_VIDEO,
@@ -114,8 +114,11 @@ export function SiteGuideVideoModal({
   ];
 
   const current = tabs.find((t) => t.id === activeTab) ?? tabs[0];
-  const hasBilingualVideo = Boolean(current.video.youtubeIdEn && current.video.urlEn);
+  const hasBilingualVideo = Boolean(
+    (current.video.youtubeIdEn && current.video.urlEn) || current.video.localVideoUrlBn
+  );
   const activeVideoLang: Lang = videoLangOverride ?? lang;
+  const useLocalBnVideo = activeVideoLang === 'bn' && Boolean(current.video.localVideoUrlBn);
   const resolvedVideo = resolveGuideVideo(current.video, activeVideoLang);
   const embedUrl = getYouTubeEmbedUrl(resolvedVideo.youtubeId);
 
@@ -140,7 +143,13 @@ export function SiteGuideVideoModal({
             </span>
             <div className="min-w-0">
               <p className="text-[11px] font-semibold text-[#E21B70]">
-                {isBn ? 'ভিডিও গাইড হাব · YouTube' : 'Video Guide Hub · YouTube'}
+                {useLocalBnVideo
+                  ? isBn
+                    ? 'ভিডিও গাইড হাব · বাংলা HD'
+                    : 'Video Guide Hub · Bangla HD'
+                  : isBn
+                    ? 'ভিডিও গাইড হাব · YouTube'
+                    : 'Video Guide Hub · YouTube'}
               </p>
               <h2 className="text-base sm:text-lg font-bold text-[#2E3138] truncate">
                 {activeVideoLang === 'bn' ? current.video.titleBn : current.video.titleEn}
@@ -188,15 +197,27 @@ export function SiteGuideVideoModal({
         {/* Body */}
         <div className="p-4 sm:p-6 space-y-3 overflow-y-auto">
           <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-neutral-950 border border-neutral-200">
-            <iframe
-              key={resolvedVideo.youtubeId}
-              src={embedUrl}
-              title={activeVideoLang === 'bn' ? current.video.titleBn : current.video.titleEn}
-              className="absolute inset-0 w-full h-full border-0"
-              referrerPolicy="strict-origin-when-cross-origin"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-            />
+            {useLocalBnVideo && current.video.localVideoUrlBn ? (
+              <video
+                key={current.video.localVideoUrlBn}
+                data-testid="site-guide-local-video-bn"
+                src={current.video.localVideoUrlBn}
+                controls
+                playsInline
+                preload="metadata"
+                className="absolute inset-0 w-full h-full object-contain bg-black"
+              />
+            ) : (
+              <iframe
+                key={resolvedVideo.youtubeId}
+                src={embedUrl}
+                title={activeVideoLang === 'bn' ? current.video.titleBn : current.video.titleEn}
+                className="absolute inset-0 w-full h-full border-0"
+                referrerPolicy="strict-origin-when-cross-origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+              />
+            )}
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
@@ -226,15 +247,27 @@ export function SiteGuideVideoModal({
                   })}
                 </div>
               )}
-              <a
-                href={resolvedVideo.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3.5 py-2 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-xs font-semibold text-[#2E3138] hover:text-[#E21B70] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>{isBn ? 'YouTube-এ দেখুন' : 'Watch on YouTube'}</span>
-              </a>
+              {useLocalBnVideo && current.video.localVideoUrlBn ? (
+                <a
+                  href={current.video.localVideoUrlBn}
+                  download="foodronbd-order-now-marketing-bn.mp4"
+                  data-testid="site-guide-download-video-bn"
+                  className="px-3.5 py-2 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-xs font-semibold text-[#2E3138] hover:text-[#E21B70] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'MP4 ডাউনলোড' : 'Download MP4'}</span>
+                </a>
+              ) : (
+                <a
+                  href={resolvedVideo.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3.5 py-2 rounded-xl border border-neutral-200 hover:border-[#E21B70] text-xs font-semibold text-[#2E3138] hover:text-[#E21B70] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'YouTube-এ দেখুন' : 'Watch on YouTube'}</span>
+                </a>
+              )}
             </div>
           </div>
         </div>

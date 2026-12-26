@@ -3023,7 +3023,8 @@ function sanitizeOrderDetailForPublicTracking(detail) {
     deliveryInstructions: "",
     trackingToken: "",
     paymentTxId: "",
-    riderUid: ""
+    riderUid: "",
+    customerLiveLocation: null
   };
   const sanitizedRestaurant = detail.restaurant ? {
     ...detail.restaurant,
@@ -3052,6 +3053,7 @@ function sanitizeOrderDetailForPublicTracking(detail) {
     restaurant: sanitizedRestaurant,
     riderLocation: sanitizedRiderLocation,
     nearestRider: sanitizedNearestRider,
+    customerLiveLocation: null,
     emailLogs: [],
     transactions: [],
     publicRedacted: true
@@ -5006,6 +5008,98 @@ async function runSeedIfEmpty() {
 
 // src/db/queries.ts
 import { and as and2, asc, desc, eq as eq2, gt, inArray as inArray2, isNull as isNull2, like, or } from "drizzle-orm";
+
+// src/lib/customer-location.ts
+var CUSTOMER_LIVE_LOCATION_TTL_MS = 15 * 60 * 1e3;
+var CUSTOMER_LIVE_LOCATION_TERMINAL_STATUSES = /* @__PURE__ */ new Set([
+  "delivered",
+  "cancelled",
+  "rejected"
+]);
+function roundCoordinate6(value) {
+  return Math.round(value * 1e6) / 1e6;
+}
+function isCustomerLiveLocationTerminalStatus(status) {
+  return CUSTOMER_LIVE_LOCATION_TERMINAL_STATUSES.has(String(status || "").trim().toLowerCase());
+}
+function sanitizeCustomerLiveLocationInput(input) {
+  const lat = Number(input.lat);
+  const lng = Number(input.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (!isValidCoordinatePair(lat, lng)) return null;
+  let accuracyMeters = null;
+  if (input.accuracy !== void 0 && input.accuracy !== null && input.accuracy !== "") {
+    const rawAcc = Number(input.accuracy);
+    if (Number.isFinite(rawAcc) && rawAcc >= 0 && rawAcc <= 1e4) {
+      accuracyMeters = Math.round(rawAcc);
+    }
+  }
+  return {
+    lat: roundCoordinate6(lat),
+    lng: roundCoordinate6(lng),
+    accuracyMeters
+  };
+}
+function isCustomerLiveLocationFresh(loc, nowMs = Date.now(), ttlMs = CUSTOMER_LIVE_LOCATION_TTL_MS) {
+  if (!loc) return false;
+  if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) return false;
+  if (!isValidCoordinatePair(loc.lat, loc.lng)) return false;
+  const updatedMs = Date.parse(loc.updatedAt);
+  if (!Number.isFinite(updatedMs)) return false;
+  return nowMs - updatedMs <= ttlMs && updatedMs - nowMs <= 6e4;
+}
+function canShareCustomerLiveLocation(ctx) {
+  const role = String(ctx.userRole || "").toLowerCase();
+  if (role === "admin" || role === "super_admin") return true;
+  if (ctx.userUid && ctx.orderCustomerUid && ctx.userUid === ctx.orderCustomerUid) {
+    return true;
+  }
+  const userEmail = String(ctx.userEmail || "").trim().toLowerCase();
+  const orderEmail = String(ctx.orderCustomerEmail || "").trim().toLowerCase();
+  if (userEmail && orderEmail && userEmail === orderEmail) {
+    return true;
+  }
+  const provided = String(ctx.providedToken || "").trim();
+  const expected = String(ctx.orderTrackingToken || "").trim();
+  if (provided && expected && constantTimeEqualStrings(provided, expected)) {
+    return true;
+  }
+  return false;
+}
+
+// src/services/customer-live-location.ts
+var liveCustomerLocations = /* @__PURE__ */ new Map();
+function pruneExpiredLocations(nowMs = Date.now()) {
+  if (liveCustomerLocations.size < 200) return;
+  for (const [orderId, entry] of liveCustomerLocations.entries()) {
+    if (!isCustomerLiveLocationFresh(entry, nowMs, CUSTOMER_LIVE_LOCATION_TTL_MS)) {
+      liveCustomerLocations.delete(orderId);
+    }
+  }
+}
+function setCustomerLiveLocation(orderId, coords, nowMs = Date.now()) {
+  pruneExpiredLocations(nowMs);
+  const entry = {
+    lat: coords.lat,
+    lng: coords.lng,
+    accuracyMeters: coords.accuracyMeters,
+    updatedAt: new Date(nowMs).toISOString()
+  };
+  liveCustomerLocations.set(orderId, entry);
+  return entry;
+}
+function getFreshCustomerLiveLocation(orderId, nowMs = Date.now()) {
+  const entry = liveCustomerLocations.get(orderId);
+  if (!entry) return null;
+  if (!isCustomerLiveLocationFresh(entry, nowMs, CUSTOMER_LIVE_LOCATION_TTL_MS)) {
+    liveCustomerLocations.delete(orderId);
+    return null;
+  }
+  return entry;
+}
+function clearCustomerLiveLocation(orderId) {
+  return liveCustomerLocations.delete(orderId);
+}
 
 // src/lib/marketplace-logic.ts
 function toBengaliDigits(input) {
@@ -9231,11 +9325,13 @@ async function getOrderById(orderId) {
         db.select().from(paymentTransactions).where(eq2(paymentTransactions.orderId, orderId)).orderBy(asc(paymentTransactions.id)),
         getPlatformSettingsRow()
       ]);
+      const customerLiveLocation = getFreshCustomerLiveLocation(orderId);
       return {
-        order,
+        order: { ...order, customerLiveLocation },
         history,
         restaurant: restRows[0] ?? null,
         riderLocation,
+        customerLiveLocation,
         nearestRider,
         emailLogs,
         transactions,
@@ -9463,7 +9559,10 @@ async function getRiderWorkspace(riderUid) {
       const availableOrders = isApprovedRider ? withRestCoords.filter(
         (o) => o.deliveryMode === "platform" && !o.riderUid && ["accepted", "preparing", "ready"].includes(o.status) && (o.paymentMethod === "cod" || o.paymentStatus === "paid")
       ) : [];
-      const assignedOrders = withRestCoords.filter((o) => o.riderUid === riderUid);
+      const assignedOrders = withRestCoords.filter((o) => o.riderUid === riderUid).map((o) => ({
+        ...o,
+        customerLiveLocation: getFreshCustomerLiveLocation(o.id)
+      }));
       const walletSummary = summarizeRiderWalletLedger(walletEntries);
       const financialConfig = mergeDeliveryFinancialConfig(
         settings?.deliveryFinancialConfig || null
@@ -10376,6 +10475,97 @@ ${input.acceptOrderUrl && canRespond ? `Accept Order: ${input.acceptOrderUrl}
 }
 
 // src/lib/storefront-config.ts
+var DEFAULT_CUSTOM_BANNERS = [
+  {
+    id: "default-promo-1",
+    badgeEn: "Weekend Special",
+    badgeBn: "\u0989\u0987\u0995\u09C7\u09A8\u09CD\u09A1 \u09B8\u09CD\u09AA\u09C7\u09B6\u09BE\u09B2",
+    titleEn: "Flat 30% Off on Family Platters & Biriyani",
+    titleBn: "\u09AB\u09CD\u09AF\u09BE\u09AE\u09BF\u09B2\u09BF \u09AA\u09CD\u09B2\u09CD\u09AF\u09BE\u099F\u09BE\u09B0 \u0993 \u09AC\u09BF\u09B0\u09BF\u09DF\u09BE\u09A8\u09BF\u09A4\u09C7 \u09E9\u09E6% \u09AA\u09B0\u09CD\u09AF\u09A8\u09CD\u09A4 \u099B\u09BE\u09DC",
+    subtitleEn: "Order from top-rated Dhaka kitchens with hot, fast delivery straight to your doorstep.",
+    subtitleBn: "\u09A2\u09BE\u0995\u09BE\u09B0 \u09B8\u09C7\u09B0\u09BE \u09B0\u09C7\u09B8\u09CD\u099F\u09C1\u09B0\u09C7\u09A8\u09CD\u099F \u09A5\u09C7\u0995\u09C7 \u0997\u09B0\u09AE \u0993 \u09A6\u09CD\u09B0\u09C1\u09A4 \u09A1\u09C7\u09B2\u09BF\u09AD\u09BE\u09B0\u09BF\u09A4\u09C7 \u0986\u09AA\u09A8\u09BE\u09B0 \u09AA\u099B\u09A8\u09CD\u09A6\u09C7\u09B0 \u0996\u09BE\u09AC\u09BE\u09B0 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8\u0964",
+    buttonTextEn: "Explore Deals",
+    buttonTextBn: "\u0985\u09AB\u09BE\u09B0 \u09A6\u09C7\u0996\u09C1\u09A8",
+    buttonUrl: "#storefront-daily-deals-section",
+    imageUrl: "/src/assets/images/hero_dhaka_feast_1794831374659.jpg",
+    accentColor: "#E21B70",
+    isActive: true
+  },
+  {
+    id: "default-promo-2",
+    badgeEn: "Hot & Fresh",
+    badgeBn: "\u0997\u09B0\u09AE \u0993 \u09AB\u09CD\u09B0\u09C7\u09B6",
+    titleEn: "Authentic Kacchi & Kabab Delivered in 30 Mins",
+    titleBn: "\u0986\u09B8\u09B2 \u0995\u09BE\u099A\u09CD\u099A\u09BF \u0993 \u0995\u09BE\u09AC\u09BE\u09AC \u09E9\u09E6 \u09AE\u09BF\u09A8\u09BF\u099F\u09C7\u0987 \u0986\u09AA\u09A8\u09BE\u09B0 \u09A6\u09B0\u099C\u09BE\u09DF",
+    subtitleEn: "Enjoy Dhaka\u2019s favorite biriyani houses with live rider tracking and cashless checkout.",
+    subtitleBn: "\u09B2\u09BE\u0987\u09AD \u09B0\u09BE\u0987\u09A1\u09BE\u09B0 \u099F\u09CD\u09B0\u09CD\u09AF\u09BE\u0995\u09BF\u0982 \u0993 \u09B8\u09B9\u099C \u09AA\u09C7\u09AE\u09C7\u09A8\u09CD\u099F\u09C7 \u0989\u09AA\u09AD\u09CB\u0997 \u0995\u09B0\u09C1\u09A8 \u09A2\u09BE\u0995\u09BE\u09B0 \u09B8\u09C7\u09B0\u09BE \u09AC\u09BF\u09B0\u09BF\u09DF\u09BE\u09A8\u09BF \u0993 \u0995\u09BE\u09AC\u09BE\u09AC\u0964",
+    buttonTextEn: "Order Now",
+    buttonTextBn: "\u098F\u0996\u09A8\u0987 \u0985\u09B0\u09CD\u09A1\u09BE\u09B0 \u0995\u09B0\u09C1\u09A8",
+    buttonUrl: "#all-restaurants-heading",
+    imageUrl: "/src/assets/images/food_kacchi_biriyani_1794831373742.jpg",
+    accentColor: "#0F766E",
+    isActive: true
+  }
+];
+function sanitizeBannerUrl(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("#") || trimmed.startsWith("/")) {
+    return trimmed.startsWith("//") ? "" : trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return trimmed;
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+function sanitizeBannerAccentColor(raw) {
+  if (typeof raw !== "string") return "#E21B70";
+  const trimmed = raw.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : "#E21B70";
+}
+function normalizeCustomBanners(raw) {
+  if (raw === void 0 || raw === null) {
+    return DEFAULT_CUSTOM_BANNERS.map((b) => ({ ...b }));
+  }
+  if (!Array.isArray(raw)) {
+    return DEFAULT_CUSTOM_BANNERS.map((b) => ({ ...b }));
+  }
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (let i = 0; i < raw.length && out.length < 12; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== "object") continue;
+    const obj = item;
+    const rawId = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim().slice(0, 64) : `banner-${i + 1}`;
+    const id = seen.has(rawId) ? `${rawId}-${i + 1}` : rawId;
+    seen.add(id);
+    const titleEn = typeof obj.titleEn === "string" ? obj.titleEn.trim().slice(0, 140) : "";
+    const titleBn = typeof obj.titleBn === "string" ? obj.titleBn.trim().slice(0, 140) : "";
+    if (!titleEn && !titleBn) continue;
+    out.push({
+      id,
+      titleEn: titleEn || titleBn,
+      titleBn: titleBn || titleEn,
+      subtitleEn: typeof obj.subtitleEn === "string" ? obj.subtitleEn.trim().slice(0, 260) : "",
+      subtitleBn: typeof obj.subtitleBn === "string" ? obj.subtitleBn.trim().slice(0, 260) : "",
+      badgeEn: typeof obj.badgeEn === "string" ? obj.badgeEn.trim().slice(0, 48) : "",
+      badgeBn: typeof obj.badgeBn === "string" ? obj.badgeBn.trim().slice(0, 48) : "",
+      buttonTextEn: typeof obj.buttonTextEn === "string" ? obj.buttonTextEn.trim().slice(0, 48) : "",
+      buttonTextBn: typeof obj.buttonTextBn === "string" ? obj.buttonTextBn.trim().slice(0, 48) : "",
+      buttonUrl: sanitizeBannerUrl(obj.buttonUrl),
+      imageUrl: sanitizeBannerUrl(obj.imageUrl),
+      accentColor: sanitizeBannerAccentColor(obj.accentColor),
+      isActive: obj.isActive === void 0 ? true : Boolean(obj.isActive)
+    });
+  }
+  return out;
+}
 var DEFAULT_STOREFRONT_CONFIG = {
   brandPrefix: "foodron",
   brandSuffix: "bd",
@@ -10429,14 +10619,22 @@ var DEFAULT_STOREFRONT_CONFIG = {
   messengerUrl: "https://www.facebook.com/messages/t/mdrakib.roni.1",
   xUrl: "https://x.com/MrRH16400648",
   whatsappNumber: "+8801712345678",
-  supportEmail: "support@foodronbd.com"
+  supportEmail: "support@foodronbd.com",
+  customBanners: DEFAULT_CUSTOM_BANNERS
 };
 function mergeStorefrontConfig(raw) {
   if (!raw || typeof raw !== "object") {
-    return { ...DEFAULT_STOREFRONT_CONFIG };
+    return {
+      ...DEFAULT_STOREFRONT_CONFIG,
+      customBanners: DEFAULT_CUSTOM_BANNERS.map((b) => ({ ...b }))
+    };
   }
-  const merged = { ...DEFAULT_STOREFRONT_CONFIG };
+  const merged = {
+    ...DEFAULT_STOREFRONT_CONFIG,
+    customBanners: normalizeCustomBanners(raw.customBanners)
+  };
   for (const key of Object.keys(DEFAULT_STOREFRONT_CONFIG)) {
+    if (key === "customBanners") continue;
     const val = raw[key];
     if (val === void 0 || val === null) continue;
     if (typeof DEFAULT_STOREFRONT_CONFIG[key] === "boolean") {
@@ -13482,13 +13680,14 @@ async function attachSseRealtimeClient(res, params) {
     clients.delete(clientId);
   };
 }
-function shouldReceiveOrderEvent(client, payload) {
+function shouldReceiveOrderEvent(client, payload, eventType) {
   if (client.role === "admin" || client.role === "super_admin") return true;
   if (client.watchOrderId && client.watchOrderId === payload.orderId) return true;
   if (client.uid && client.uid === payload.customerUid) return true;
   if (client.uid && payload.restaurantOwnerUid && client.uid === payload.restaurantOwnerUid) return true;
   if (client.restaurantIds.has(payload.restaurantId)) return true;
   if (client.uid && payload.riderUid && client.uid === payload.riderUid) return true;
+  if (eventType === "customer:location") return false;
   if (client.role === "rider" && !payload.riderUid && payload.deliveryMode !== "restaurant" && ["confirmed", "accepted", "preparing", "ready"].includes(payload.status)) {
     return true;
   }
@@ -13502,7 +13701,7 @@ function broadcastOrderEvent(type, payload) {
     ts: Date.now()
   });
   for (const client of clients.values()) {
-    if (shouldReceiveOrderEvent(client, payload)) {
+    if (shouldReceiveOrderEvent(client, payload, type)) {
       try {
         client.send(serialized);
       } catch {
@@ -15070,6 +15269,136 @@ app.get("/api/orders/:id", optionalAuth, async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 });
+var customerLocationRateLimit = createRateLimitMiddleware("customer_live_loc", 60, 6e4);
+app.patch(
+  "/api/orders/:id/customer-location",
+  customerLocationRateLimit,
+  optionalAuth,
+  async (req, res) => {
+    const orderId = parsePositiveIntId(req.params.id);
+    if (!orderId) {
+      return res.status(400).json({ error: "Invalid order ID" });
+    }
+    const schema = z.object({
+      lat: z.number().finite().min(-90).max(90),
+      lng: z.number().finite().min(-180).max(180),
+      accuracy: z.number().finite().min(0).max(1e4).optional().nullable(),
+      trackingToken: z.string().trim().min(6).max(160).optional()
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Valid GPS latitude and longitude required." });
+    }
+    const cleanCoords = sanitizeCustomerLiveLocationInput({
+      lat: parsed.data.lat,
+      lng: parsed.data.lng,
+      accuracy: parsed.data.accuracy
+    });
+    if (!cleanCoords) {
+      return res.status(400).json({ error: "Valid GPS coordinates required." });
+    }
+    try {
+      const orderRows = await db.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
+      if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
+      const order = orderRows[0];
+      const providedToken = parsed.data.trackingToken || (typeof req.query.token === "string" ? req.query.token.trim() : "");
+      const authorized = canShareCustomerLiveLocation({
+        userUid: req.user?.uid,
+        userRole: req.user?.role,
+        userEmail: req.user?.email,
+        providedToken,
+        orderCustomerUid: order.customerUid,
+        orderCustomerEmail: order.customerEmail,
+        orderTrackingToken: order.trackingToken
+      });
+      if (!authorized) {
+        if (!req.user && !providedToken) {
+          return res.status(401).json({ error: "Authentication or valid tracking token required." });
+        }
+        return res.status(403).json({
+          error: "Forbidden: Only the order owner or valid tracking link can share live location."
+        });
+      }
+      if (isCustomerLiveLocationTerminalStatus(order.status)) {
+        clearCustomerLiveLocation(orderId);
+        return res.status(409).json({
+          error: "Live location sharing is closed because this order is no longer active."
+        });
+      }
+      const restRows = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, order.restaurantId)).limit(1);
+      const live = setCustomerLiveLocation(orderId, cleanCoords);
+      broadcastOrderEvent("customer:location", {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        restaurantId: order.restaurantId,
+        restaurantName: order.restaurantName,
+        restaurantOwnerUid: restRows[0]?.ownerUid ?? null,
+        customerUid: order.customerUid,
+        riderUid: order.riderUid,
+        status: order.status,
+        lat: live.lat,
+        lng: live.lng,
+        accuracyMeters: live.accuracyMeters,
+        sharingActive: true,
+        updatedAt: live.updatedAt
+      });
+      res.json({ customerLiveLocation: live });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
+app.delete(
+  "/api/orders/:id/customer-location",
+  customerLocationRateLimit,
+  optionalAuth,
+  async (req, res) => {
+    const orderId = parsePositiveIntId(req.params.id);
+    if (!orderId) {
+      return res.status(400).json({ error: "Invalid order ID" });
+    }
+    const providedToken = typeof req.query.token === "string" ? req.query.token.trim() : typeof req.body?.trackingToken === "string" ? req.body.trackingToken.trim() : "";
+    try {
+      const orderRows = await db.select().from(orders).where(eq6(orders.id, orderId)).limit(1);
+      if (orderRows.length === 0) return res.status(404).json({ error: "Order not found" });
+      const order = orderRows[0];
+      const authorized = canShareCustomerLiveLocation({
+        userUid: req.user?.uid,
+        userRole: req.user?.role,
+        userEmail: req.user?.email,
+        providedToken,
+        orderCustomerUid: order.customerUid,
+        orderCustomerEmail: order.customerEmail,
+        orderTrackingToken: order.trackingToken
+      });
+      if (!authorized) {
+        if (!req.user && !providedToken) {
+          return res.status(401).json({ error: "Authentication or valid tracking token required." });
+        }
+        return res.status(403).json({
+          error: "Forbidden: Only the order owner or valid tracking link can stop location sharing."
+        });
+      }
+      clearCustomerLiveLocation(orderId);
+      const restRows = await db.select({ ownerUid: restaurants.ownerUid }).from(restaurants).where(eq6(restaurants.id, order.restaurantId)).limit(1);
+      broadcastOrderEvent("customer:location", {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        restaurantId: order.restaurantId,
+        restaurantName: order.restaurantName,
+        restaurantOwnerUid: restRows[0]?.ownerUid ?? null,
+        customerUid: order.customerUid,
+        riderUid: order.riderUid,
+        status: order.status,
+        sharingActive: false,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+      res.json({ cleared: true });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  }
+);
 app.post("/api/orders/:id/send-tracking-email", optionalAuth, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -21811,6 +22140,9 @@ app.patch(
         } : {},
         ...typeof incomingStorefront.metaPixelId === "string" ? {
           metaPixelId: normalizeMetaPixelId(incomingStorefront.metaPixelId)
+        } : {},
+        ...Array.isArray(incomingStorefront.customBanners) ? {
+          customBanners: normalizeCustomBanners(incomingStorefront.customBanners)
         } : {}
       } : null;
       const nextStorefront = sanitizedStorefront ? { ...curStorefront, ...sanitizedStorefront } : curStorefront;
