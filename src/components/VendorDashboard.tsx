@@ -10,6 +10,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Clock,
   Code2,
   Copy,
   Eye,
@@ -43,6 +44,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { formatScheduledDeliveryLabel } from '../lib/scheduled-delivery';
 import {
   Area,
   AreaChart,
@@ -4397,6 +4399,18 @@ export function VendorDashboard({
                                     )
                                     .join(', ')}
                                 </p>
+                                {ord.scheduledFor && (
+                                  <p
+                                    data-testid={`vendor-scheduled-badge-${ord.id}`}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold"
+                                  >
+                                    <Clock className="w-3 h-3 shrink-0" />
+                                    <span>
+                                      {lang === 'bn' ? 'প্রি-অর্ডার:' : 'Scheduled:'}{' '}
+                                      {formatScheduledDeliveryLabel(ord.scheduledFor, lang)}
+                                    </span>
+                                  </p>
+                                )}
                                 {ord.itemsSnapshotJson.some((i) => i.specialInstructions?.trim()) && (
                                   <div
                                     data-testid={`vendor-order-item-notes-${ord.id}`}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Bike,
+  Clock,
   CreditCard,
   Heart,
   Mail,
@@ -35,6 +36,11 @@ import {
   parseCustomRiderTipInput,
   RIDER_TIP_PRESETS,
 } from '../lib/rider-tip';
+import {
+  formatScheduledDeliveryLabel,
+  getAvailableDeliverySlots,
+  type ScheduledDayKey,
+} from '../lib/scheduled-delivery';
 import {
   BANGLADESH_DELIVERY_SERVICES,
   type BangladeshDeliveryServiceCode,
@@ -268,6 +274,9 @@ export function CartCheckoutDrawer({
   const [tipAmount, setTipAmount] = useState(0);
   const [customTipMode, setCustomTipMode] = useState(false);
   const [customTipInput, setCustomTipInput] = useState('');
+  const [scheduleMode, setScheduleMode] = useState<'asap' | 'scheduled'>('asap');
+  const [scheduleDay, setScheduleDay] = useState<ScheduledDayKey>('today');
+  const [scheduledFor, setScheduledFor] = useState('');
   const [deliveryServiceCode, setDeliveryServiceCode] = useState<BangladeshDeliveryServiceCode>(() =>
     selectAutoBangladeshiDeliveryService({
       restaurantDeliveryMode: restaurant?.deliveryMode || 'third_party',
@@ -343,6 +352,9 @@ export function CartCheckoutDrawer({
       setTipAmount(0);
       setCustomTipMode(false);
       setCustomTipInput('');
+      setScheduleMode('asap');
+      setScheduleDay('today');
+      setScheduledFor('');
     }
   }, [cartItems.length]);
 
@@ -525,6 +537,7 @@ export function CartCheckoutDrawer({
             paymentSplitMode: financials.paymentSplitMode,
             couponCode: appliedCoupon?.code || '',
             tipAmount: restIdx === 0 ? tipAmount : 0,
+            scheduledFor: scheduleMode === 'scheduled' ? scheduledFor : '',
             items: items.map((i) => ({
               foodItemId: i.foodItemId,
               quantity: i.quantity,
@@ -541,6 +554,9 @@ export function CartCheckoutDrawer({
       setTipAmount(0);
       setCustomTipMode(false);
       setCustomTipInput('');
+      setScheduleMode('asap');
+      setScheduleDay('today');
+      setScheduledFor('');
       setStep('cart');
       if (createdOrders.length > 0) {
         const primaryOrder = createdOrders[0];
@@ -1680,6 +1696,143 @@ export function CartCheckoutDrawer({
                   </div>
                 </div>
               </div>
+
+              {(() => {
+                const availableSlots = getAvailableDeliverySlots();
+                const todaySlots = availableSlots.filter((s) => s.dayKey === 'today');
+                const tomorrowSlots = availableSlots.filter((s) => s.dayKey === 'tomorrow');
+                const activeDay: ScheduledDayKey =
+                  scheduleDay === 'today' && todaySlots.length === 0 ? 'tomorrow' : scheduleDay;
+                const visibleSlots = activeDay === 'today' ? todaySlots : tomorrowSlots;
+                const selectedSlotLabel =
+                  scheduleMode === 'scheduled' && scheduledFor
+                    ? formatScheduledDeliveryLabel(scheduledFor, lang)
+                    : '';
+
+                return (
+                  <div
+                    data-testid="checkout-delivery-schedule-section"
+                    className="p-3 rounded-xl border border-neutral-200 bg-white space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-[#2E3138] flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-[#E21B70]" />
+                          <span>
+                            {lang === 'bn' ? 'ডেলিভারির সময়' : 'Delivery Time'}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-neutral-500 mt-0.5">
+                          {selectedSlotLabel
+                            ? selectedSlotLabel
+                            : lang === 'bn'
+                            ? 'এখনই দ্রুত ডেলিভারি অথবা পছন্দের সময় বেছে নিন'
+                            : 'Get it ASAP or pre-order for a preferred hour'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="schedule-mode-asap"
+                        aria-pressed={scheduleMode === 'asap'}
+                        onClick={() => {
+                          setScheduleMode('asap');
+                          setScheduledFor('');
+                        }}
+                        className={`px-2.5 py-2 rounded-lg text-[11px] font-bold border transition-colors ${
+                          scheduleMode === 'asap'
+                            ? 'bg-[#E21B70] border-[#E21B70] text-white'
+                            : 'bg-neutral-50 border-neutral-200 text-[#2E3138] hover:border-[#E21B70]'
+                        }`}
+                      >
+                        {lang === 'bn' ? 'এখনই (ASAP)' : 'Deliver Now (ASAP)'}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="schedule-mode-later"
+                        aria-pressed={scheduleMode === 'scheduled'}
+                        onClick={() => {
+                          setScheduleMode('scheduled');
+                          const firstAvailable = todaySlots[0] || tomorrowSlots[0];
+                          if (!scheduledFor && firstAvailable) {
+                            setScheduleDay(firstAvailable.dayKey);
+                            setScheduledFor(firstAvailable.value);
+                          }
+                        }}
+                        className={`px-2.5 py-2 rounded-lg text-[11px] font-bold border transition-colors ${
+                          scheduleMode === 'scheduled'
+                            ? 'bg-[#E21B70] border-[#E21B70] text-white'
+                            : 'bg-neutral-50 border-neutral-200 text-[#2E3138] hover:border-[#E21B70]'
+                        }`}
+                      >
+                        {lang === 'bn' ? 'সময় ঠিক করুন' : 'Schedule for Later'}
+                      </button>
+                    </div>
+
+                    {scheduleMode === 'scheduled' && (
+                      <div className="space-y-2 pt-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid="schedule-day-today"
+                            disabled={todaySlots.length === 0}
+                            onClick={() => {
+                              setScheduleDay('today');
+                              if (todaySlots[0]) setScheduledFor(todaySlots[0].value);
+                            }}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors disabled:opacity-40 ${
+                              activeDay === 'today'
+                                ? 'bg-[#2E3138] border-[#2E3138] text-white'
+                                : 'bg-neutral-50 border-neutral-200 text-[#2E3138]'
+                            }`}
+                          >
+                            {lang === 'bn' ? 'আজ' : 'Today'}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="schedule-day-tomorrow"
+                            onClick={() => {
+                              setScheduleDay('tomorrow');
+                              if (tomorrowSlots[0]) setScheduledFor(tomorrowSlots[0].value);
+                            }}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors ${
+                              activeDay === 'tomorrow'
+                                ? 'bg-[#2E3138] border-[#2E3138] text-white'
+                                : 'bg-neutral-50 border-neutral-200 text-[#2E3138]'
+                            }`}
+                          >
+                            {lang === 'bn' ? 'আগামীকাল' : 'Tomorrow'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-36 overflow-y-auto pr-0.5">
+                          {visibleSlots.map((slot) => {
+                            const active = scheduledFor === slot.value;
+                            return (
+                              <button
+                                key={slot.value}
+                                type="button"
+                                data-testid={`schedule-slot-${slot.dayKey}-${slot.hour24}`}
+                                aria-pressed={active}
+                                onClick={() => setScheduledFor(slot.value)}
+                                className={`px-2 py-1.5 rounded-lg text-[10.5px] font-semibold border transition-colors text-center tabular-nums ${
+                                  active
+                                    ? 'bg-[#E21B70] border-[#E21B70] text-white'
+                                    : 'bg-neutral-50 border-neutral-200 text-[#2E3138] hover:border-[#E21B70]'
+                                }`}
+                              >
+                                {lang === 'bn' ? slot.shortBn : slot.shortEn}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div
                 data-testid="checkout-rider-tip-section"

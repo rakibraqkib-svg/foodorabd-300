@@ -72,6 +72,7 @@ import {
   buildRestaurantStatusNotification,
   buildReviewNotificationForOwner,
 } from './src/lib/notifications-logic.ts';
+import { validateScheduledDelivery } from './src/lib/scheduled-delivery.ts';
 import {
   type AuthRequest,
   getOrCreateUser,
@@ -2817,6 +2818,7 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
       .optional(),
     couponCode: z.string().trim().max(40).optional(),
     tipAmount: z.number().finite().min(0).max(5000).optional(),
+    scheduledFor: z.string().trim().max(40).optional(),
     items: z
       .array(
         z.object({
@@ -2837,6 +2839,10 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
   }
 
   const input = parsed.data;
+  const scheduleCheck = validateScheduledDelivery(input.scheduledFor);
+  if (scheduleCheck.valid === false) {
+    return res.status(400).json({ error: scheduleCheck.reason });
+  }
   const phoneCheck = validateContactPhone(input.customerPhone);
   if (phoneCheck.valid === false) {
     return res.status(400).json({ error: phoneCheck.reason });
@@ -3159,6 +3165,7 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
           serviceFee: financials.serviceFee,
           taxAmount: financials.taxAmount,
           tipAmount: financials.tipAmount,
+          scheduledFor: scheduleCheck.normalized,
           totalAmount: financials.customerTotalCost,
           commissionRate: rest.commissionRate,
           platformCommission: financials.platformCommission,

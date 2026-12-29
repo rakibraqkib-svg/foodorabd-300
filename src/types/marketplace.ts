@@ -205,6 +205,7 @@ export interface OrderRecord {
   serviceFee: number;
   taxAmount: number;
   tipAmount?: number;
+  scheduledFor?: string;
   totalAmount: number;
   commissionRate: string;
   platformCommission: number;

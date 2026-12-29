@@ -207,6 +207,7 @@ export const orders = pgTable('orders', {
   serviceFee: integer('service_fee').notNull().default(10),
   taxAmount: integer('tax_amount').notNull().default(0),
   tipAmount: integer('tip_amount').notNull().default(0),
+  scheduledFor: text('scheduled_for').notNull().default(''),
   totalAmount: integer('total_amount').notNull(),
   commissionRate: numeric('commission_rate', { precision: 5, scale: 2 }).notNull().default('15.00'),
   platformCommission: integer('platform_commission').notNull().default(0),

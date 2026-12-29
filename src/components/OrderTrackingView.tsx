@@ -28,6 +28,7 @@ import { QRCodeModal } from './QRCodeModal';
 import { BarcodeGraphic } from './BarcodeGraphic';
 import { BarcodeModal } from './BarcodeModal';
 import { buildInvoiceBarcodeCode, buildOrderBarcodeEntries } from '../lib/barcode';
+import { formatScheduledDeliveryLabel } from '../lib/scheduled-delivery';
 import {
   buildOrderTrackingUrl,
   calculateLiveRiderEta,
@@ -1906,6 +1907,15 @@ export function OrderTrackingView({
                   <div data-testid="tracking-tip-row" className="flex justify-between text-emerald-700 font-semibold">
                     <span>{lang === 'bn' ? 'রাইডার টিপ' : 'Rider Tip'}</span>
                     <span>+{formatBdt(order.tipAmount ?? 0, lang)}</span>
+                  </div>
+                )}
+                {order.scheduledFor && (
+                  <div data-testid="tracking-scheduled-badge" className="flex justify-between text-[#E21B70] font-semibold">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3 shrink-0" />
+                      {lang === 'bn' ? 'নির্ধারিত ডেলিভারি' : 'Scheduled Delivery'}
+                    </span>
+                    <span className="tabular-nums">{formatScheduledDeliveryLabel(order.scheduledFor, lang)}</span>
                   </div>
                 )}
                 <div className="flex justify-between font-bold text-sm text-[#2E3138] pt-2 border-t border-neutral-100">
