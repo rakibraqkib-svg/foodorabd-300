@@ -4397,6 +4397,26 @@ export function VendorDashboard({
                                     )
                                     .join(', ')}
                                 </p>
+                                {ord.itemsSnapshotJson.some((i) => i.specialInstructions?.trim()) && (
+                                  <div
+                                    data-testid={`vendor-order-item-notes-${ord.id}`}
+                                    className="flex flex-wrap gap-1.5 pt-0.5"
+                                  >
+                                    {ord.itemsSnapshotJson
+                                      .filter((i) => i.specialInstructions?.trim())
+                                      .map((i, noteIdx) => (
+                                        <span
+                                          key={`${i.foodItemId}-note-${noteIdx}`}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium"
+                                        >
+                                          <strong className="font-bold">
+                                            {lang === 'bn' ? i.nameBn : i.name}:
+                                          </strong>
+                                          <span>{i.specialInstructions?.trim()}</span>
+                                        </span>
+                                      ))}
+                                  </div>
+                                )}
                                 <p className="text-xs text-neutral-600 flex items-center gap-1">
                                   <MapPin className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                                   <span>

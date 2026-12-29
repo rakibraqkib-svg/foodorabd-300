@@ -60,6 +60,8 @@ import { DhakaMapPicker, type NearbyRestaurantMapPin } from './components/DhakaM
 import { DesktopMegaMenuPanel, MobileMegaMenuDrawer } from './components/MegaMenu';
 import { LottieIcon } from './components/LottieIcon';
 import { NearbyRestaurantsMapSection } from './components/NearbyRestaurantsMapSection';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import deliveryRiderAnimation from './assets/lottie/deliveryRider.json';
 import foodBagAnimation from './assets/lottie/foodBag.json';
 import hotFoodClocheAnimation from './assets/lottie/hotFoodCloche.json';
@@ -1717,6 +1719,15 @@ function MarketplaceApp() {
     });
   };
 
+  const handleUpdateCartItemInstructions = (idx: number, value: string) => {
+    const capped = value.slice(0, 250);
+    setCartItems((prev) =>
+      prev.map((it, i) =>
+        i === idx ? { ...it, specialInstructions: capped } : it
+      )
+    );
+  };
+
   const handleRemoveCartItem = (idx: number) => {
     setCartItems((prev) => {
       const next = prev.filter((_, i) => i !== idx);
@@ -2557,6 +2568,8 @@ function MarketplaceApp() {
                 </span>
                 <span className="sm:hidden">{lang === 'bn' ? 'অ্যাডমিন' : 'Admin'}</span>
               </button>
+
+              <PWAInstallButton lang={lang} variant="topbar" />
             </div>
           </div>
         </div>
@@ -3617,6 +3630,8 @@ function MarketplaceApp() {
           onClose={() => setMegaMenuOpen(false)}
         />
       </header>
+
+      <PWAInstallButton lang={lang} variant="mobileBanner" />
 
       {/* Mobile & Tablet Search Bar right under Sticky Header (keeps sticky header compact <= 15% cap) */}
       {view.type === 'home' && (
@@ -6606,6 +6621,7 @@ function MarketplaceApp() {
                     <PlayCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>{lang === 'bn' ? 'ভিডিও গাইড (বাংলা / EN)' : 'Video Guide (EN / বাংলা)'}</span>
                   </button>
+                  <PWAInstallButton lang={lang} variant="footer" />
                 </div>
               </div>
 
@@ -6779,6 +6795,7 @@ function MarketplaceApp() {
         dhakaZoneCoverage={dhakaZoneCoverage}
         serviceAreas={serviceAreas}
         onUpdateQty={handleUpdateQty}
+        onUpdateItemInstructions={handleUpdateCartItemInstructions}
         onRemoveItem={handleRemoveCartItem}
         onClearCart={handleClearCart}
         onOrderCreated={(orderId, trackingToken, meta) => {
@@ -8635,6 +8652,8 @@ function MarketplaceApp() {
         initialTab={videoGuideInitialTab}
         onClose={() => setVideoGuideModalOpen(false)}
       />
+
+      <OfflineIndicator lang={lang} />
 
       {/* Toast Notification */}
       {toastMsg && (

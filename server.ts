@@ -2816,6 +2816,7 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
       ])
       .optional(),
     couponCode: z.string().trim().max(40).optional(),
+    tipAmount: z.number().finite().min(0).max(5000).optional(),
     items: z
       .array(
         z.object({
@@ -3119,6 +3120,7 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
         paymentMethod: normalizedMethod,
         paymentSplitMode: splitCompat.effectiveSplitMode,
         riderEarningRule: deliveryFinancialConfig.riderEarningRule,
+        tipAmount: input.tipAmount,
       });
 
       const provisionalOrderNumber = `FD-TMP-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
@@ -3126,7 +3128,7 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
         financials.paymentSplitMode === 'online_food_cash_delivery' ||
         financials.paymentSplitMode === 'full_online'
           ? financials.onlineFoodPayable
-          : financials.totalPayable;
+          : financials.customerTotalCost;
 
       const insertedOrders = await tx
         .insert(orders)
@@ -3156,6 +3158,7 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
           deliveryFee: financials.deliveryFee,
           serviceFee: financials.serviceFee,
           taxAmount: financials.taxAmount,
+          tipAmount: financials.tipAmount,
           totalAmount: financials.customerTotalCost,
           commissionRate: rest.commissionRate,
           platformCommission: financials.platformCommission,
@@ -13993,7 +13996,7 @@ async function startServer() {
     const vitePkg = 'vite';
     const { createServer } = await import(/* @vite-ignore */ vitePkg);
     const vite = await createServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.get(['/', '/index.html', '/shops'], async (req, res, next) => {
@@ -14026,6 +14029,26 @@ async function startServer() {
         return res.sendFile(svgPath);
       }
       return next();
+    });
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) return next();
+        const patched = result.code
+          .replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* HMR WebSocket disabled in Express middleware mode */'
+          )
+          .replace(
+            'this.transport.send(payload).catch((err) => {',
+            'Promise.resolve(payload).catch((err) => {'
+          );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        return res.status(200).send(patched);
+      } catch {
+        return next();
+      }
     });
     app.use(vite.middlewares);
   } else {

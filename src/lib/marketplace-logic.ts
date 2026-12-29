@@ -5916,6 +5916,7 @@ export interface SplitOrderFinancialBreakdown extends OrderFinancialBreakdown {
     | 'full_online'
     | 'legacy_cod'
     | 'pay_after_delivery_bkash';
+  tipAmount: number;
   onlineFoodPayable: number;
   cashDueToRider: number;
   customerTotalCost: number;
@@ -5937,6 +5938,7 @@ export function calculateSplitOrderFinancials(
     riderEarningRule?: DeliveryFinancialConfig['riderEarningRule'] | null;
     pricingMode?: 'commission_deduct' | 'affiliate_markup' | string | null;
     affiliateBaseSubtotal?: number | null;
+    tipAmount?: number | null;
   }
 ): SplitOrderFinancialBreakdown {
   const baseComputed = calculateOrderFinancials(params);
@@ -5945,6 +5947,9 @@ export function calculateSplitOrderFinancials(
       ? 'affiliate_markup'
       : 'commission_deduct';
   const rawBaseSub = Math.max(0, Math.round(Number(params.affiliateBaseSubtotal) || 0));
+  const rawTip = Number(params.tipAmount);
+  const tipAmount =
+    Number.isFinite(rawTip) && rawTip > 0 ? Math.min(5000, Math.round(rawTip)) : 0;
 
   let base = baseComputed;
   let effectiveAffiliateBaseSubtotal = 0;
@@ -5982,13 +5987,18 @@ export function calculateSplitOrderFinancials(
     foodoraDeliveryCommission = Math.max(0, base.deliveryFee - riderEarningAmount);
   }
 
+  // 100% of rider tip goes directly to the rider with 0% platform commission
+  riderEarningAmount += tipAmount;
+  const totalWithTip = base.totalPayable + tipAmount;
+
   if (isLegacyCod) {
     return {
       ...base,
       paymentSplitMode: 'legacy_cod',
+      tipAmount,
       onlineFoodPayable: 0,
-      cashDueToRider: base.totalPayable,
-      customerTotalCost: base.totalPayable,
+      cashDueToRider: totalWithTip,
+      customerTotalCost: totalWithTip,
       riderEarningAmount,
       foodoraDeliveryCommission,
       affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal,
@@ -5999,9 +6009,10 @@ export function calculateSplitOrderFinancials(
     return {
       ...base,
       paymentSplitMode: 'pay_after_delivery_bkash',
+      tipAmount,
       onlineFoodPayable: 0,
       cashDueToRider: 0,
-      customerTotalCost: base.totalPayable,
+      customerTotalCost: totalWithTip,
       riderEarningAmount,
       foodoraDeliveryCommission,
       affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal,
@@ -6012,9 +6023,10 @@ export function calculateSplitOrderFinancials(
     return {
       ...base,
       paymentSplitMode: 'full_online',
-      onlineFoodPayable: base.totalPayable,
+      tipAmount,
+      onlineFoodPayable: totalWithTip,
       cashDueToRider: 0,
-      customerTotalCost: base.totalPayable,
+      customerTotalCost: totalWithTip,
       riderEarningAmount,
       foodoraDeliveryCommission,
       affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal,
@@ -6022,12 +6034,13 @@ export function calculateSplitOrderFinancials(
   }
 
   const onlineFoodPayable = base.netFoodRevenue + base.serviceFee + base.taxAmount;
-  const cashDueToRider = base.deliveryFee;
+  const cashDueToRider = base.deliveryFee + tipAmount;
   const customerTotalCost = onlineFoodPayable + cashDueToRider;
 
   return {
     ...base,
     paymentSplitMode: 'online_food_cash_delivery',
+    tipAmount,
     onlineFoodPayable,
     cashDueToRider,
     customerTotalCost,

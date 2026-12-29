@@ -1848,15 +1848,28 @@ export function OrderTrackingView({
                       }}
                       className="w-10 h-10 rounded-lg object-cover border border-neutral-200 shrink-0"
                     />
-                    <span className="text-neutral-700 truncate">
-                      {item.quantity}x {lang === 'bn' ? item.nameBn : item.name}
-                      {item.variation ? ` (${item.variation})` : ''}
-                      {item.unitPrice > 0 ? (
-                        <span className="text-[11px] text-neutral-400 ml-1">
-                          @ {formatBdt(item.unitPrice, lang)}
+                    <div className="min-w-0">
+                      <span className="block text-neutral-700 truncate">
+                        {item.quantity}x {lang === 'bn' ? item.nameBn : item.name}
+                        {item.variation ? ` (${item.variation})` : ''}
+                        {item.unitPrice > 0 ? (
+                          <span className="text-[11px] text-neutral-400 ml-1">
+                            @ {formatBdt(item.unitPrice, lang)}
+                          </span>
+                        ) : null}
+                      </span>
+                      {item.specialInstructions && (
+                        <span
+                          data-testid={`tracking-item-note-${idx}`}
+                          className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[11px] text-amber-800 max-w-full"
+                        >
+                          <span className="font-semibold shrink-0">
+                            {lang === 'bn' ? 'নির্দেশনা:' : 'Note:'}
+                          </span>
+                          <span className="truncate">{item.specialInstructions}</span>
                         </span>
-                      ) : null}
-                    </span>
+                      )}
+                    </div>
                   </div>
                   <span className="font-semibold tabular-nums shrink-0">{formatBdt(item.lineTotal, lang)}</span>
                 </div>
@@ -1887,6 +1900,12 @@ export function OrderTrackingView({
                   <div className="flex justify-between">
                     <span>{lang === 'bn' ? 'ভ্যাট / ট্যাক্স' : 'VAT / Tax'}</span>
                     <span>{formatBdt(order.taxAmount, lang)}</span>
+                  </div>
+                )}
+                {(order.tipAmount ?? 0) > 0 && (
+                  <div data-testid="tracking-tip-row" className="flex justify-between text-emerald-700 font-semibold">
+                    <span>{lang === 'bn' ? 'রাইডার টিপ' : 'Rider Tip'}</span>
+                    <span>+{formatBdt(order.tipAmount ?? 0, lang)}</span>
                   </div>
                 )}
                 <div className="flex justify-between font-bold text-sm text-[#2E3138] pt-2 border-t border-neutral-100">

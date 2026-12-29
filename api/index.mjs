@@ -256,6 +256,7 @@ var orders = pgTable("orders", {
   deliveryFee: integer("delivery_fee").notNull().default(0),
   serviceFee: integer("service_fee").notNull().default(10),
   taxAmount: integer("tax_amount").notNull().default(0),
+  tipAmount: integer("tip_amount").notNull().default(0),
   totalAmount: integer("total_amount").notNull(),
   commissionRate: numeric("commission_rate", { precision: 5, scale: 2 }).notNull().default("15.00"),
   platformCommission: integer("platform_commission").notNull().default(0),
@@ -712,7 +713,8 @@ async function runCreateTablesIfMissing() {
       ADD COLUMN IF NOT EXISTS foodora_delivery_commission INTEGER NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS cash_collection_status TEXT NOT NULL DEFAULT 'pending',
       ADD COLUMN IF NOT EXISTS cash_collected_amount INTEGER NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS cash_collected_at TIMESTAMP;
+      ADD COLUMN IF NOT EXISTS cash_collected_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS tip_amount INTEGER NOT NULL DEFAULT 0;
     `);
     await db.execute(sql`
       ALTER TABLE platform_settings
@@ -8003,6 +8005,8 @@ function calculateSplitOrderFinancials(params) {
   const baseComputed = calculateOrderFinancials(params);
   const pricingMode = String(params.pricingMode || "").trim().toLowerCase() === "affiliate_markup" ? "affiliate_markup" : "commission_deduct";
   const rawBaseSub = Math.max(0, Math.round(Number(params.affiliateBaseSubtotal) || 0));
+  const rawTip = Number(params.tipAmount);
+  const tipAmount = Number.isFinite(rawTip) && rawTip > 0 ? Math.min(5e3, Math.round(rawTip)) : 0;
   let base = baseComputed;
   let effectiveAffiliateBaseSubtotal = 0;
   if (pricingMode === "affiliate_markup" && rawBaseSub > 0 && baseComputed.netFoodRevenue > 0) {
@@ -8034,13 +8038,16 @@ function calculateSplitOrderFinancials(params) {
     }
     foodoraDeliveryCommission = Math.max(0, base.deliveryFee - riderEarningAmount);
   }
+  riderEarningAmount += tipAmount;
+  const totalWithTip = base.totalPayable + tipAmount;
   if (isLegacyCod) {
     return {
       ...base,
       paymentSplitMode: "legacy_cod",
+      tipAmount,
       onlineFoodPayable: 0,
-      cashDueToRider: base.totalPayable,
-      customerTotalCost: base.totalPayable,
+      cashDueToRider: totalWithTip,
+      customerTotalCost: totalWithTip,
       riderEarningAmount,
       foodoraDeliveryCommission,
       affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal
@@ -8050,9 +8057,10 @@ function calculateSplitOrderFinancials(params) {
     return {
       ...base,
       paymentSplitMode: "pay_after_delivery_bkash",
+      tipAmount,
       onlineFoodPayable: 0,
       cashDueToRider: 0,
-      customerTotalCost: base.totalPayable,
+      customerTotalCost: totalWithTip,
       riderEarningAmount,
       foodoraDeliveryCommission,
       affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal
@@ -8062,20 +8070,22 @@ function calculateSplitOrderFinancials(params) {
     return {
       ...base,
       paymentSplitMode: "full_online",
-      onlineFoodPayable: base.totalPayable,
+      tipAmount,
+      onlineFoodPayable: totalWithTip,
       cashDueToRider: 0,
-      customerTotalCost: base.totalPayable,
+      customerTotalCost: totalWithTip,
       riderEarningAmount,
       foodoraDeliveryCommission,
       affiliateBaseSubtotal: effectiveAffiliateBaseSubtotal
     };
   }
   const onlineFoodPayable = base.netFoodRevenue + base.serviceFee + base.taxAmount;
-  const cashDueToRider = base.deliveryFee;
+  const cashDueToRider = base.deliveryFee + tipAmount;
   const customerTotalCost = onlineFoodPayable + cashDueToRider;
   return {
     ...base,
     paymentSplitMode: "online_food_cash_delivery",
+    tipAmount,
     onlineFoodPayable,
     cashDueToRider,
     customerTotalCost,
@@ -15859,6 +15869,7 @@ app.post("/api/orders", optionalAuth, async (req, res) => {
       "pay_after_delivery_bkash"
     ]).optional(),
     couponCode: z.string().trim().max(40).optional(),
+    tipAmount: z.number().finite().min(0).max(5e3).optional(),
     items: z.array(
       z.object({
         foodItemId: z.number().int().positive(),
@@ -16074,10 +16085,11 @@ app.post("/api/orders", optionalAuth, async (req, res) => {
         affiliateBaseSubtotal,
         paymentMethod: normalizedMethod,
         paymentSplitMode: splitCompat.effectiveSplitMode,
-        riderEarningRule: deliveryFinancialConfig.riderEarningRule
+        riderEarningRule: deliveryFinancialConfig.riderEarningRule,
+        tipAmount: input.tipAmount
       });
       const provisionalOrderNumber = `FD-TMP-${crypto4.randomBytes(4).toString("hex").toUpperCase()}`;
-      const onlineChargeAmount = financials.paymentSplitMode === "online_food_cash_delivery" || financials.paymentSplitMode === "full_online" ? financials.onlineFoodPayable : financials.totalPayable;
+      const onlineChargeAmount = financials.paymentSplitMode === "online_food_cash_delivery" || financials.paymentSplitMode === "full_online" ? financials.onlineFoodPayable : financials.customerTotalCost;
       const insertedOrders = await tx.insert(orders).values({
         orderNumber: provisionalOrderNumber,
         customerUid: effectiveCustomerUid,
@@ -16104,6 +16116,7 @@ app.post("/api/orders", optionalAuth, async (req, res) => {
         deliveryFee: financials.deliveryFee,
         serviceFee: financials.serviceFee,
         taxAmount: financials.taxAmount,
+        tipAmount: financials.tipAmount,
         totalAmount: financials.customerTotalCost,
         commissionRate: rest.commissionRate,
         platformCommission: financials.platformCommission,
@@ -24715,7 +24728,7 @@ async function startServer() {
       vitePkg
     );
     const vite = await createServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: "spa"
     });
     app.get(["/", "/index.html", "/shops"], async (req, res, next) => {

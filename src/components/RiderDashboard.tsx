@@ -2611,9 +2611,19 @@ export function RiderDashboard({
                         {/* Order & Expandable Items */}
                         <div className="space-y-2">
                           <div className="flex items-center justify-between gap-2">
-                            <p className="text-2xl font-extrabold text-[#2E3138] tracking-tight tabular-nums">
-                              #{shortCode}
-                            </p>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <p className="text-2xl font-extrabold text-[#2E3138] tracking-tight tabular-nums">
+                                #{shortCode}
+                              </p>
+                              {(displayOrder.tipAmount ?? 0) > 0 && (
+                                <span
+                                  data-testid="rider-tip-badge"
+                                  className="px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-800 text-[11px] font-bold tabular-nums shrink-0"
+                                >
+                                  {sheetBn ? 'টিপ' : 'Tip'} +{formatBdt(displayOrder.tipAmount ?? 0, sheetBn ? 'bn' : 'en')}
+                                </span>
+                              )}
+                            </div>
                             <button
                               type="button"
                               onClick={() =>
@@ -2671,10 +2681,23 @@ export function RiderDashboard({
                                     <span className="font-bold text-[#2E3138] tabular-nums">
                                       {it.quantity}
                                     </span>
-                                    <span className="text-neutral-700 truncate">
-                                      {it.name}
-                                      {it.variation ? ` - ${it.variation}` : ''}
-                                    </span>
+                                    <div className="min-w-0">
+                                      <span className="block text-neutral-700 truncate">
+                                        {it.name}
+                                        {it.variation ? ` - ${it.variation}` : ''}
+                                      </span>
+                                      {it.specialInstructions?.trim() && (
+                                        <span
+                                          data-testid={`rider-item-note-${idx}`}
+                                          className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] text-amber-800 max-w-full"
+                                        >
+                                          <strong className="shrink-0">
+                                            {sheetBn ? 'নির্দেশনা:' : 'Note:'}
+                                          </strong>
+                                          <span className="truncate">{it.specialInstructions.trim()}</span>
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                   <span className="font-semibold text-neutral-600 tabular-nums shrink-0">
                                     {it.lineTotal.toFixed(2)} Tk

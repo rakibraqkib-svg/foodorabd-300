@@ -95,7 +95,8 @@ async function runCreateTablesIfMissing(): Promise<void> {
       ADD COLUMN IF NOT EXISTS foodora_delivery_commission INTEGER NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS cash_collection_status TEXT NOT NULL DEFAULT 'pending',
       ADD COLUMN IF NOT EXISTS cash_collected_amount INTEGER NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS cash_collected_at TIMESTAMP;
+      ADD COLUMN IF NOT EXISTS cash_collected_at TIMESTAMP,
+      ADD COLUMN IF NOT EXISTS tip_amount INTEGER NOT NULL DEFAULT 0;
     `);
     await db.execute(sql`
       ALTER TABLE platform_settings

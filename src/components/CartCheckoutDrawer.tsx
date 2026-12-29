@@ -3,9 +3,11 @@ import {
   AlertCircle,
   Bike,
   CreditCard,
+  Heart,
   Mail,
   ShieldCheck,
   ShoppingBag,
+  StickyNote,
   Store,
   Tag,
   Trash2,
@@ -23,6 +25,16 @@ import {
   normalizeFoodronServiceArea,
   validateFoodronServiceArea,
 } from '../lib/foodron-directory-logic';
+import {
+  CART_QUICK_NOTE_CHIPS,
+  hasQuickNoteChip,
+  toggleQuickNoteChip,
+} from '../lib/cart-instructions';
+import {
+  MAX_RIDER_TIP_BDT,
+  parseCustomRiderTipInput,
+  RIDER_TIP_PRESETS,
+} from '../lib/rider-tip';
 import {
   BANGLADESH_DELIVERY_SERVICES,
   type BangladeshDeliveryServiceCode,
@@ -72,6 +84,7 @@ interface CartCheckoutDrawerProps {
   customerName: string;
   customerEmail?: string;
   onUpdateQty: (idx: number, delta: number) => void;
+  onUpdateItemInstructions?: (idx: number, value: string) => void;
   onRemoveItem: (idx: number) => void;
   onClearCart: () => void;
   onOrderCreated: (
@@ -148,6 +161,7 @@ export function CartCheckoutDrawer({
   customerName,
   customerEmail,
   onUpdateQty,
+  onUpdateItemInstructions,
   onRemoveItem,
   onClearCart,
   onOrderCreated,
@@ -251,6 +265,9 @@ export function CartCheckoutDrawer({
     lng: initialMatchedArea.lng,
   });
   const [instructions, setInstructions] = useState('');
+  const [tipAmount, setTipAmount] = useState(0);
+  const [customTipMode, setCustomTipMode] = useState(false);
+  const [customTipInput, setCustomTipInput] = useState('');
   const [deliveryServiceCode, setDeliveryServiceCode] = useState<BangladeshDeliveryServiceCode>(() =>
     selectAutoBangladeshiDeliveryService({
       restaurantDeliveryMode: restaurant?.deliveryMode || 'third_party',
@@ -323,6 +340,9 @@ export function CartCheckoutDrawer({
       setStep('cart');
       setAppliedCoupon(null);
       setCouponError(null);
+      setTipAmount(0);
+      setCustomTipMode(false);
+      setCustomTipInput('');
     }
   }, [cartItems.length]);
 
@@ -388,6 +408,7 @@ export function CartCheckoutDrawer({
     paymentMethod: paymentOptionMode === 'pay_after_delivery_bkash' ? 'bkash' : paymentMethod,
     paymentSplitMode: paymentOptionMode,
     riderEarningRule: activeFinancialConfig.riderEarningRule,
+    tipAmount,
   });
   const matchedAreaZone = matchDhakaDeliveryZone(area);
   const matchedZoneCoverage = matchedAreaZone
@@ -473,7 +494,8 @@ export function CartCheckoutDrawer({
         estimatedMinutes?: number;
       }> = [];
 
-      for (const restId of restIds) {
+      for (let restIdx = 0; restIdx < restIds.length; restIdx++) {
+        const restId = restIds[restIdx];
         const items = itemsByRestaurant.get(restId) || [];
 
         const res = await apiFetch<{
@@ -502,12 +524,13 @@ export function CartCheckoutDrawer({
             paymentMethod,
             paymentSplitMode: financials.paymentSplitMode,
             couponCode: appliedCoupon?.code || '',
+            tipAmount: restIdx === 0 ? tipAmount : 0,
             items: items.map((i) => ({
               foodItemId: i.foodItemId,
               quantity: i.quantity,
               variationName: i.variationName,
               addons: i.addons.map((a) => a.name),
-              specialInstructions: i.specialInstructions || instructions.trim() || undefined,
+              specialInstructions: i.specialInstructions?.trim() || instructions.trim() || undefined,
             })),
           }),
         });
@@ -515,6 +538,9 @@ export function CartCheckoutDrawer({
       }
 
       onClearCart();
+      setTipAmount(0);
+      setCustomTipMode(false);
+      setCustomTipInput('');
       setStep('cart');
       if (createdOrders.length > 0) {
         const primaryOrder = createdOrders[0];
@@ -633,65 +659,139 @@ export function CartCheckoutDrawer({
                   return (
                     <div
                       key={`${item.foodItemId}-${idx}`}
-                      className="flex items-start justify-between gap-3 p-3 rounded-xl border border-neutral-200"
+                      className="flex flex-col gap-2.5 p-3 rounded-xl border border-neutral-200"
                     >
-                      <CartItemThumbnail
-                        src={item.imageUrl}
-                        fallbackSrc={itemRest?.coverUrl || primaryRestaurant?.coverUrl}
-                        alt={lang === 'bn' ? item.nameBn : item.name}
-                        sizeClass="w-14 h-14"
-                      />
-                      <div className="min-w-0 flex-1">
-                        {itemsByRestaurant.size > 1 && itemRest && (
-                          <span className="text-[10px] font-semibold text-[#E21B70] bg-[#FFF0F6] px-1.5 py-0.5 rounded border border-pink-100 inline-block mb-1">
-                            🏠 {lang === 'bn' ? itemRest.nameBn : itemRest.name}
-                          </span>
-                        )}
-                        <p className="font-semibold text-sm text-[#2E3138] truncate">
-                          {lang === 'bn' ? item.nameBn : item.name}
-                        </p>
-                        {item.variationName && (
-                          <p className="text-xs text-neutral-500">{item.variationName}</p>
-                        )}
-                        {item.addons.length > 0 && (
-                          <p className="text-xs text-neutral-500">
-                            + {item.addons.map((a) => a.name).join(', ')}
+                      <div className="flex items-start justify-between gap-3">
+                        <CartItemThumbnail
+                          src={item.imageUrl}
+                          fallbackSrc={itemRest?.coverUrl || primaryRestaurant?.coverUrl}
+                          alt={lang === 'bn' ? item.nameBn : item.name}
+                          sizeClass="w-14 h-14"
+                        />
+                        <div className="min-w-0 flex-1">
+                          {itemsByRestaurant.size > 1 && itemRest && (
+                            <span className="text-[10px] font-semibold text-[#E21B70] bg-[#FFF0F6] px-1.5 py-0.5 rounded border border-pink-100 inline-block mb-1">
+                              🏠 {lang === 'bn' ? itemRest.nameBn : itemRest.name}
+                            </span>
+                          )}
+                          <p className="font-semibold text-sm text-[#2E3138] truncate">
+                            {lang === 'bn' ? item.nameBn : item.name}
                           </p>
-                        )}
-                        <p className="text-sm font-bold text-[#E21B70] mt-1 tabular-nums">
-                          {formatBdt(unit * item.quantity, lang)}
-                        </p>
+                          {item.variationName && (
+                            <p className="text-xs text-neutral-500">{item.variationName}</p>
+                          )}
+                          {item.addons.length > 0 && (
+                            <p className="text-xs text-neutral-500">
+                              + {item.addons.map((a) => a.name).join(', ')}
+                            </p>
+                          )}
+                          <p className="text-sm font-bold text-[#E21B70] mt-1 tabular-nums">
+                            {formatBdt(unit * item.quantity, lang)}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            aria-label={`Decrease quantity of ${item.name}`}
+                            onClick={() => onUpdateQty(idx, -1)}
+                            className="w-7 h-7 rounded-md border border-neutral-200 text-xs font-bold hover:bg-neutral-100"
+                          >
+                            −
+                          </button>
+                          <span className="w-6 text-center text-xs font-semibold tabular-nums">
+                            {item.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Increase quantity of ${item.name}`}
+                            onClick={() => onUpdateQty(idx, 1)}
+                            className="w-7 h-7 rounded-md border border-neutral-200 text-xs font-bold hover:bg-neutral-100"
+                          >
+                            +
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${item.name}`}
+                            onClick={() => onRemoveItem(idx)}
+                            className="p-1.5 text-neutral-400 hover:text-red-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          aria-label={`Decrease quantity of ${item.name}`}
-                          onClick={() => onUpdateQty(idx, -1)}
-                          className="w-7 h-7 rounded-md border border-neutral-200 text-xs font-bold hover:bg-neutral-100"
-                        >
-                          −
-                        </button>
-                        <span className="w-6 text-center text-xs font-semibold tabular-nums">
-                          {item.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Increase quantity of ${item.name}`}
-                          onClick={() => onUpdateQty(idx, 1)}
-                          className="w-7 h-7 rounded-md border border-neutral-200 text-xs font-bold hover:bg-neutral-100"
-                        >
-                          +
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${item.name}`}
-                          onClick={() => onRemoveItem(idx)}
-                          className="p-1.5 text-neutral-400 hover:text-red-600"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      {onUpdateItemInstructions && (
+                        <div className="space-y-1.5">
+                          <div className="relative flex items-center">
+                            <StickyNote className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 pointer-events-none shrink-0" />
+                            <input
+                              type="text"
+                              data-testid={`cart-item-instructions-${idx}`}
+                              value={item.specialInstructions ?? ''}
+                              onChange={(e) => onUpdateItemInstructions(idx, e.target.value)}
+                              maxLength={250}
+                              aria-label={
+                                lang === 'bn'
+                                  ? `${item.nameBn}-এর জন্য বিশেষ নির্দেশনা`
+                                  : `Special instructions for ${item.name}`
+                              }
+                              placeholder={
+                                lang === 'bn'
+                                  ? 'বিশেষ নির্দেশনা (যেমন: কম ঝাল, অতিরিক্ত চামচ)'
+                                  : "Special instructions (e.g. 'less spicy', 'extra cutlery')"
+                              }
+                              className={`w-full pl-8 ${
+                                (item.specialInstructions?.length ?? 0) >= 200 ? 'pr-12' : 'pr-3'
+                              } py-1.5 text-xs border border-neutral-200 rounded-lg bg-neutral-50 text-[#2E3138] placeholder:text-neutral-400 focus:bg-white focus:outline-none focus:border-[#E21B70] focus:ring-1 focus:ring-[#E21B70]/25 transition-colors`}
+                            />
+                            {(item.specialInstructions?.length ?? 0) >= 200 && (
+                              <span className="absolute right-2.5 text-[10px] text-neutral-400 tabular-nums pointer-events-none">
+                                {item.specialInstructions?.length}/250
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            className="flex flex-wrap gap-1.5"
+                            role="group"
+                            aria-label={lang === 'bn' ? 'দ্রুত নির্দেশনা' : 'Quick note presets'}
+                          >
+                            {CART_QUICK_NOTE_CHIPS.map((chip) => {
+                              const label = lang === 'bn' ? chip.labelBn : chip.labelEn;
+                              const active =
+                                hasQuickNoteChip(item.specialInstructions ?? '', chip.labelEn) ||
+                                hasQuickNoteChip(item.specialInstructions ?? '', chip.labelBn);
+                              return (
+                                <button
+                                  key={chip.id}
+                                  type="button"
+                                  data-testid={`cart-item-chip-${idx}-${chip.id}`}
+                                  aria-pressed={active}
+                                  onClick={() => {
+                                    const current = item.specialInstructions ?? '';
+                                    const targetLabel = hasQuickNoteChip(current, chip.labelEn)
+                                      ? chip.labelEn
+                                      : hasQuickNoteChip(current, chip.labelBn)
+                                        ? chip.labelBn
+                                        : label;
+                                    onUpdateItemInstructions(
+                                      idx,
+                                      toggleQuickNoteChip(current, targetLabel, 250)
+                                    );
+                                  }}
+                                  className={`px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors ${
+                                    active
+                                      ? 'bg-[#FFF0F6] border-[#E21B70] text-[#E21B70]'
+                                      : 'bg-neutral-50 border-neutral-200 text-neutral-600 hover:border-[#E21B70]/60 hover:text-[#E21B70]'
+                                  }`}
+                                >
+                                  {active ? `✓ ${label}` : `+ ${label}`}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1558,14 +1658,133 @@ export function CartCheckoutDrawer({
                       </div>
                     )}
 
+                    {financials.tipAmount > 0 && (
+                      <div
+                        data-testid="checkout-tip-summary-row"
+                        className="flex items-center justify-between text-emerald-700 font-semibold"
+                      >
+                        <span className="inline-flex items-center gap-1">
+                          <Heart className="w-3 h-3" />
+                          {lang === 'bn' ? 'রাইডার টিপ (১০০% রাইডারের)' : 'Rider Tip (100% to rider)'}
+                        </span>
+                        <span className="tabular-nums">+{formatBdt(financials.tipAmount, lang)}</span>
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between pt-1 border-t border-neutral-200 font-bold text-sm text-[#2E3138]">
                       <span>{lang === 'bn' ? 'সর্বমোট বিল (Total)' : 'Total Payable'}</span>
-                      <span className="text-[#E21B70] tabular-nums">
+                      <span data-testid="checkout-total-payable" className="text-[#E21B70] tabular-nums">
                         {formatBdt(financials.customerTotalCost, lang)}
                       </span>
                     </div>
                   </div>
                 </div>
+              </div>
+
+              <div
+                data-testid="checkout-rider-tip-section"
+                className="p-3 rounded-xl border border-neutral-200 bg-white space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#2E3138] flex items-center gap-1.5">
+                      <Heart className="w-3.5 h-3.5 text-[#E21B70]" />
+                      <span>{lang === 'bn' ? 'রাইডার টিপ (ঐচ্ছিক)' : 'Tip Your Rider (Optional)'}</span>
+                    </p>
+                    <p className="text-[11px] text-neutral-500 mt-0.5">
+                      {lang === 'bn'
+                        ? '১০০% টাকা সরাসরি আপনার ডেলিভারি রাইডার পাবেন'
+                        : '100% goes directly to your delivery rider'}
+                    </p>
+                  </div>
+                  {tipAmount > 0 && (
+                    <span className="text-xs font-bold text-emerald-700 tabular-nums shrink-0">
+                      +{formatBdt(tipAmount, lang)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-5 gap-1.5">
+                  {RIDER_TIP_PRESETS.map((preset) => {
+                    const active = !customTipMode && tipAmount === preset;
+                    const label =
+                      preset === 0
+                        ? lang === 'bn'
+                          ? 'টিপ নেই'
+                          : 'No Tip'
+                        : formatBdt(preset, lang);
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        data-testid={`tip-preset-${preset}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setCustomTipMode(false);
+                          setCustomTipInput('');
+                          setTipAmount(preset);
+                        }}
+                        className={`px-1.5 py-2 rounded-lg text-[11px] font-bold border transition-colors tabular-nums ${
+                          active
+                            ? 'bg-[#E21B70] border-[#E21B70] text-white'
+                            : 'bg-neutral-50 border-neutral-200 text-[#2E3138] hover:border-[#E21B70]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    data-testid="tip-preset-custom"
+                    aria-pressed={customTipMode}
+                    onClick={() => {
+                      setCustomTipMode(true);
+                      if (!customTipInput && tipAmount > 0) {
+                        setCustomTipInput(String(tipAmount));
+                      }
+                    }}
+                    className={`px-1.5 py-2 rounded-lg text-[11px] font-bold border transition-colors ${
+                      customTipMode
+                        ? 'bg-[#E21B70] border-[#E21B70] text-white'
+                        : 'bg-neutral-50 border-neutral-200 text-[#2E3138] hover:border-[#E21B70]'
+                    }`}
+                  >
+                    {lang === 'bn' ? 'কাস্টম' : 'Custom'}
+                  </button>
+                </div>
+
+                {customTipMode && (
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <div className="relative flex-1">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-neutral-500">
+                        ৳
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        data-testid="tip-custom-input"
+                        value={customTipInput}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const parsed = parseCustomRiderTipInput(raw);
+                          setCustomTipInput(raw.replace(/[^0-9]/g, '').slice(0, 5));
+                          setTipAmount(parsed);
+                        }}
+                        placeholder={
+                          lang === 'bn'
+                            ? `০–${MAX_RIDER_TIP_BDT} টাকার মধ্যে লিখুন`
+                            : `Enter amount (0–${MAX_RIDER_TIP_BDT})`
+                        }
+                        aria-label={lang === 'bn' ? 'কাস্টম রাইডার টিপ' : 'Custom rider tip amount'}
+                        className="w-full pl-7 pr-3 py-2 text-xs border border-neutral-200 rounded-lg tabular-nums"
+                      />
+                    </div>
+                    <span className="text-[10px] text-neutral-500 shrink-0 tabular-nums">
+                      {lang === 'bn' ? `সর্বোচ্চ ${formatBdt(MAX_RIDER_TIP_BDT, lang)}` : `Max ${formatBdt(MAX_RIDER_TIP_BDT, lang)}`}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div>

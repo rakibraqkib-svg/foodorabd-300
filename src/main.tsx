@@ -1,7 +1,12 @@
 import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 import { classifyGoogleMapsErrorMessage, type GoogleMapsErrorKind } from './lib/marketplace-logic';
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  registerSW({ immediate: true });
+}
 
 const GMP_BLOCK_KEY = 'foodora_gmp_quota_blocked_until';
 const GMP_QUOTA_TTL_MS = 12 * 60 * 60 * 1000;
