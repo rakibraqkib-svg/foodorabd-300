@@ -7110,13 +7110,13 @@ export function AdminDashboard({
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
                   {lang === 'bn'
-                    ? 'FOODRON সার্ভিস এলাকা নিয়ন্ত্রণ (শুধু ৩টি জোন: গুলশান, বনানী, বসুন্ধরা R/A)'
-                    : 'FOODRON Service Areas (Gulshan, Banani & Bashundhara R/A Only)'}
+                    ? 'প্রধান রেস্টুরেন্ট হাব নিয়ন্ত্রণ (মোট ১৩টি ঢাকা সিটি ডেলিভারি এলাকা চালু)'
+                    : 'Core Restaurant Hubs (3 Managed Hubs · 13 Dhaka City Delivery Areas Active)'}
                 </p>
                 <p className="text-xs text-neutral-500">
                   {lang === 'bn'
-                    ? 'এখান থেকে প্রতিটি সার্ভিস এলাকার অর্ডার গ্রহণ চালু/বন্ধ ও ডেলিভারি ফি নির্ধারণ করুন।'
-                    : 'Manage active ordering status, delivery fee, and minimum order per Dhaka service area.'}
+                    ? 'গুলশান, বনানী ও বসুন্ধরা হাবের ফি/অর্ডার নিয়ন্ত্রণ করুন। চেকআউটে ধানমন্ডি, উত্তরা, মিরপুর, মোহাম্মদপুর, মতিঝিল, বাড্ডা, রামপুরা, খিলগাঁও, তেজগাঁও ও পুরান ঢাকাসহ মোট ১৩টি ঢাকা এলাকায় ডেলিভারি চালু আছে।'
+                    : 'Control Gulshan, Banani & Bashundhara hub status/fees. Checkout delivers to 13 Dhaka City areas including Dhanmondi, Uttara, Mirpur, Mohammadpur, Motijheel, Badda, Rampura, Khilgaon, Tejgaon & Old Dhaka.'}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5">

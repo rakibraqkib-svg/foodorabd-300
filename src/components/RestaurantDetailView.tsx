@@ -1156,8 +1156,8 @@ export function RestaurantDetailView({
                 </p>
                 <p>
                   {lang === 'bn'
-                    ? 'ডেলিভারি এলাকা: গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকা'
-                    : 'Delivery zones: Gulshan, Banani & Bashundhara R/A only'}
+                    ? 'ডেলিভারি এলাকা: শুধুমাত্র ঢাকা সিটি (১৩টি এলাকা)'
+                    : 'Delivery zones: Dhaka City Only (13 areas)'}
                 </p>
               </div>
             )}

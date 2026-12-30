@@ -414,11 +414,11 @@ export function NearbyRestaurantsMapSection({
               <p className="text-xs text-neutral-600 font-medium">
                 {isShopsMode
                   ? lang === 'bn'
-                    ? `গুলশান (${areaCounts.gulshan}), বনানী (${areaCounts.banani}) ও বসুন্ধরা (${areaCounts.bashundhara}) — সুপারমার্কেট, কাঁচাবাজার ও ফার্মেসি ম্যাপে দেখুন।`
-                    : `Gulshan (${areaCounts.gulshan}), Banani (${areaCounts.banani}) & Bashundhara R/A (${areaCounts.bashundhara}) — Browse supermarkets, kacha bazar & pharmacies on map.`
+                    ? `ঢাকা সিটির ১৩টি এলাকায় ডেলিভারি — প্রধান হাব: গুলশান (${areaCounts.gulshan}), বনানী (${areaCounts.banani}) ও বসুন্ধরা (${areaCounts.bashundhara})।`
+                    : `Delivery across 13 Dhaka City areas — main hubs: Gulshan (${areaCounts.gulshan}), Banani (${areaCounts.banani}) & Bashundhara R/A (${areaCounts.bashundhara}).`
                   : lang === 'bn'
-                  ? `গুলশান (${areaCounts.gulshan}), বনানী (${areaCounts.banani}) এবং বসুন্ধরা আবাসিক এলাকা (${areaCounts.bashundhara}) — লাইভ ম্যাপে সব শাখা দেখুন।`
-                  : `Gulshan (${areaCounts.gulshan}), Banani (${areaCounts.banani}) & Bashundhara R/A (${areaCounts.bashundhara}) — View live Open/Closed status & menus on map.`}
+                  ? `ঢাকা সিটির ১৩টি এলাকায় ডেলিভারি — প্রধান হাব: গুলশান (${areaCounts.gulshan}), বনানী (${areaCounts.banani}) ও বসুন্ধরা (${areaCounts.bashundhara})।`
+                  : `Delivery across 13 Dhaka City areas — main hubs: Gulshan (${areaCounts.gulshan}), Banani (${areaCounts.banani}) & Bashundhara R/A (${areaCounts.bashundhara}).`}
               </p>
             </div>
 
@@ -502,11 +502,11 @@ export function NearbyRestaurantsMapSection({
                 <h2 className="text-sm sm:text-base font-extrabold text-[#2E3138] truncate">
                   {isShopsMode
                     ? lang === 'bn'
-                      ? 'গুলশান, বনানী ও বসুন্ধরা শপ ম্যাপ'
-                      : 'Explore shops around you'
+                      ? 'ঢাকা সিটি শপ ম্যাপ (১৩টি এলাকা)'
+                      : 'Explore Dhaka shops around you'
                     : lang === 'bn'
-                    ? 'গুলশান, বনানী ও বসুন্ধরা রেস্টুরেন্ট ম্যাপ'
-                    : 'Explore restaurants around you'}
+                    ? 'ঢাকা সিটি রেস্টুরেন্ট ম্যাপ (১৩টি এলাকা)'
+                    : 'Explore Dhaka restaurants around you'}
                 </h2>
                 <p className="text-[11px] text-neutral-500 truncate">
                   {lang === 'bn'

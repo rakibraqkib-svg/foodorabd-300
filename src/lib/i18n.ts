@@ -1,23 +1,24 @@
 import type { Lang } from '../types/marketplace';
+import { DHAKA_ONLY_DELIVERY_AREAS } from './all-bangladesh-delivery';
 
 export const copy = {
   bn: {
     partnerCta: 'রেস্টুরেন্ট পার্টনার হোন',
     riderCta: 'রাইডার পোর্টাল',
     adminCta: 'অ্যাডমিন প্যানেল',
-    selectAddress: 'ডেলিভারি এলাকা নির্বাচন করুন (গুলশান, বনানী, বসুন্ধরা)',
+    selectAddress: 'ঢাকা সিটির ডেলিভারি এলাকা নির্বাচন করুন (১৩টি এলাকা)',
     login: 'লগইন',
     signup: 'সাইন আপ',
     delivery: 'ডেলিভারি',
     pickup: 'পিক আপ',
     shops: 'শপস',
-    searchPlaceholder: 'গুলশান, বনানী বা বসুন্ধরায় রেস্টুরেন্ট ও খাবার খুঁজুন...',
+    searchPlaceholder: 'ঢাকায় রেস্টুরেন্ট ও খাবার খুঁজুন (গুলশান, বনানী, ধানমন্ডি, উত্তরা...)...',
     searchShopsPlaceholder: 'সুপারমার্কেট, কাঁচাবাজার, ফল বা নিত্যপণ্য খুঁজুন...',
-    heroBadge: 'গুলশান · বনানী · বসুন্ধরা',
-    heroHeadline: 'গুলশান, বনানী ও বসুন্ধরার সেরা রেস্টুরেন্ট এক ম্যাপে',
-    heroSub: 'ঢাকার গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকার শীর্ষ ১০টি রেস্টুরেন্টের ভেরিফায়েড মেনু, লাইভ ওপেন/ক্লোজড স্ট্যাটাস ও ইমেইল অর্ডার সিস্টেম।',
+    heroBadge: 'ঢাকা সিটি · ১৩টি ডেলিভারি এলাকা',
+    heroHeadline: 'ঢাকার সেরা রেস্টুরেন্ট থেকে দ্রুত ডেলিভারি',
+    heroSub: 'গুলশান, বনানী, বসুন্ধরা, ধানমন্ডি, উত্তরা, মিরপুরসহ ঢাকা সিটির ১৩টি এলাকায় ভেরিফায়েড মেনু ও লাইভ এক্সপ্রেস ডেলিভারি।',
     heroBtn: 'মেনু দেখুন',
-    heroTrust: 'গুলশান, বনানী ও বসুন্ধরা সার্ভিস · লাইভ খোলা/বন্ধ স্ট্যাটাস · ইমেইল অর্ডার · বিকাশ ও ক্যাশ',
+    heroTrust: 'ঢাকা সিটির ১৩টি এলাকা · লাইভ খোলা/বন্ধ স্ট্যাটাস · এক্সপ্রেস রাইডার · বিকাশ ও ক্যাশ',
     favCuisines: 'আপনার পছন্দের কুইজিন',
     shopCategoryRibbon: 'শপ ক্যাটাগরি অনুযায়ী ব্রাউজ করুন',
     dailyDeals: 'আপনার প্রতিদিনের ভাউচার ও ডিল',
@@ -53,19 +54,19 @@ export const copy = {
     partnerCta: 'Become a Restaurant Partner',
     riderCta: 'Join as Rider (Job)',
     adminCta: 'Super Admin',
-    selectAddress: 'Select Delivery Area (Gulshan, Banani, Bashundhara R/A)',
+    selectAddress: 'Select Dhaka Delivery Area (13 Areas)',
     login: 'Log in',
     signup: 'Sign up',
     delivery: 'Delivery',
     pickup: 'Pickup',
     shops: 'Shops',
-    searchPlaceholder: 'Search restaurants & dishes in Gulshan, Banani, or Bashundhara...',
+    searchPlaceholder: 'Search restaurants & dishes across Dhaka (Gulshan, Dhanmondi, Uttara...)...',
     searchShopsPlaceholder: 'Search shops, groceries, fresh produce, or pharmacy...',
-    heroBadge: 'Gulshan · Banani · Bashundhara R/A',
-    heroHeadline: 'Discover Top Dhaka Restaurants & Order via Email',
-    heroSub: 'Browse verified menus, live Open/Closed status, and map locations for 10 top restaurants across Gulshan, Banani, and Bashundhara R/A.',
+    heroBadge: 'Dhaka City Only · 13 Areas',
+    heroHeadline: 'Discover Top Dhaka Restaurants & Fast Delivery',
+    heroSub: 'Browse verified menus, live Open/Closed status, and fast express delivery across 13 Dhaka neighborhoods including Gulshan, Banani, Dhanmondi, Uttara & Mirpur.',
     heroBtn: 'Explore Menu',
-    heroTrust: 'Gulshan, Banani & Bashundhara R/A · Live Hours · Direct Restaurant Email · bKash & Cash',
+    heroTrust: '13 Dhaka Areas · Live Hours · Express Rider · bKash & Cash',
     favCuisines: 'Explore by Cuisine',
     shopCategoryRibbon: 'Browse Shop Categories',
     dailyDeals: 'Daily Vouchers & Deals',
@@ -334,35 +335,16 @@ export const BANGLADESH_SEARCH_PLACES: BangladeshLandmarkPreset[] = [
   ...BANGLADESH_LANDMARKS,
 ];
 
-export const FOODRON_PUBLIC_AREA_PRESETS: BangladeshAreaPreset[] = [
-  {
-    name: 'Gulshan',
-    nameBn: 'গুলশান',
+export const FOODRON_PUBLIC_AREA_PRESETS: BangladeshAreaPreset[] =
+  DHAKA_ONLY_DELIVERY_AREAS.map((a, idx) => ({
+    name: a.name,
+    nameBn: a.nameBn,
     division: 'Dhaka',
-    zoneCode: 'ZONE 01',
-    zoneLabel: 'Gulshan · Dhaka',
-    lat: 23.7925,
-    lng: 90.4078,
-  },
-  {
-    name: 'Banani',
-    nameBn: 'বনানী',
-    division: 'Dhaka',
-    zoneCode: 'ZONE 02',
-    zoneLabel: 'Banani · Dhaka',
-    lat: 23.7937,
-    lng: 90.4066,
-  },
-  {
-    name: 'Bashundhara R/A',
-    nameBn: 'বসুন্ধরা আবাসিক এলাকা',
-    division: 'Dhaka',
-    zoneCode: 'ZONE 03',
-    zoneLabel: 'Bashundhara R/A · Dhaka',
-    lat: 23.8165,
-    lng: 90.4312,
-  },
-];
+    zoneCode: `ZONE ${String(idx + 1).padStart(2, '0')}`,
+    zoneLabel: `${a.name} · Dhaka`,
+    lat: a.lat,
+    lng: a.lng,
+  }));
 
 export function getFoodronAreaSelectPresets(lang: Lang) {
   return FOODRON_PUBLIC_AREA_PRESETS.map((a) => ({

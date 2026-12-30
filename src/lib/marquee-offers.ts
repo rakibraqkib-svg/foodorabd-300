@@ -160,8 +160,8 @@ export function buildTimeMarqueeItems({
       badge: lang === 'bn' ? 'আপডেট' : 'Update',
       text:
         lang === 'bn'
-          ? 'গুলশান, বনানী ও বসুন্ধরায় দ্রুত ডেলিভারি ও নতুন অফার চালু আছে'
-          : 'Fast delivery & fresh offers live across Gulshan, Banani & Bashundhara R/A',
+          ? 'ঢাকা সিটির ১৩টি এলাকায় দ্রুত ডেলিভারি ও নতুন অফার চালু আছে'
+          : 'Fast delivery & fresh offers live across 13 Dhaka City areas',
       meta: lang === 'bn' ? 'মেনু দেখুন →' : 'Explore →',
     });
   }

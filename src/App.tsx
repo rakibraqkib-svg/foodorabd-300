@@ -79,6 +79,7 @@ import { buildSidebarOffers } from './lib/sidebar-offers';
 import { formatOfferRemainingTime, isCouponExpired } from './lib/offer-countdown';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { apiFetch, getAuthToken } from './lib/api';
+import { matchDhakaOnlyDeliveryArea } from './lib/all-bangladesh-delivery';
 import {
   CUISINE_CATEGORIES,
   FOODRON_PUBLIC_AREA_PRESETS,
@@ -5206,11 +5207,11 @@ function MarketplaceApp() {
                     <p className="text-xs text-neutral-500 mt-0.5">
                       {isShopsMode
                         ? lang === 'bn'
-                          ? 'গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকার সুপারমার্কেট, কাঁচাবাজার ও ফার্মেসি পণ্য ১ ক্লিকে অর্ডার করুন'
-                          : 'Verified groceries, fresh produce & daily essentials across Gulshan, Banani & Bashundhara R/A'
+                          ? 'ঢাকা সিটির ১৩টি এলাকায় সুপারমার্কেট, কাঁচাবাজার ও ফার্মেসি পণ্য ১ ক্লিকে অর্ডার করুন'
+                          : 'Verified groceries, fresh produce & daily essentials across 13 Dhaka City areas'
                         : lang === 'bn'
-                        ? 'গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকার সেরা রেস্টুরেন্টের তাজা খাবার দেখুন ও অর্ডার করুন'
-                        : 'Verified dishes across Gulshan, Banani & Bashundhara R/A — tap + Add when ordering is enabled'}
+                        ? 'ঢাকা সিটির ১৩টি এলাকায় সেরা রেস্টুরেন্টের তাজা খাবার দেখুন ও অর্ডার করুন'
+                        : 'Verified dishes delivered across 13 Dhaka City areas — tap + Add when ordering is enabled'}
                     </p>
                   </div>
                   {filteredProducts.length > 8 && (
@@ -6490,8 +6491,8 @@ function MarketplaceApp() {
                   <MapPin className="w-3.5 h-3.5 text-white shrink-0" />
                   <span>
                     {lang === 'bn'
-                      ? 'গুলশান · বনানী · বসুন্ধরা আবাসিক এলাকা, ঢাকা'
-                      : 'Gulshan · Banani · Bashundhara R/A, Dhaka'}
+                      ? 'ঢাকা সিটি (১৩টি ডেলিভারি এলাকা)'
+                      : 'Dhaka City Only (13 Delivery Areas)'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 pt-1">
@@ -6898,8 +6899,8 @@ function MarketplaceApp() {
                   </h3>
                   <p className="text-[11px] text-neutral-500 truncate">
                     {lang === 'bn'
-                      ? 'FOODRON ডেলিভারি শুধু গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকায় উপলব্ধ'
-                      : 'FOODRON service is available in Gulshan, Banani & Bashundhara R/A'}
+                      ? 'ঢাকা সিটির ১৩টি এলাকায় এক্সপ্রেস ডেলিভারি চালু আছে'
+                      : 'Express delivery available across 13 Dhaka City areas'}
                   </p>
                 </div>
               </div>
@@ -6922,7 +6923,7 @@ function MarketplaceApp() {
               onUseGps={() => handleUseCurrentGps(false)}
               currentCoords={{ lat: selectedArea.lat, lng: selectedArea.lng }}
               onSelectAddress={(picked) => {
-                const canonical = normalizeFoodronServiceArea(picked.shortName || picked.displayName);
+                const canonical = matchDhakaOnlyDeliveryArea(picked.shortName || picked.displayName);
                 setSelectedArea({
                   name: canonical?.name || picked.shortName,
                   nameBn: canonical?.nameBn || picked.shortNameBn || picked.shortName,
@@ -6937,8 +6938,8 @@ function MarketplaceApp() {
                       ? `ডেলিভারি এলাকা নির্বাচন হয়েছে: ${canonical.nameBn}`
                       : `Delivery area set: ${canonical.name}`
                     : lang === 'bn'
-                    ? 'দ্রষ্টব্য: ডেলিভারি শুধু গুলশান, বনানী ও বসুন্ধরা R/A-তে উপলব্ধ'
-                    : 'Note: Checkout delivery is only available in Gulshan, Banani, and Bashundhara R/A'
+                    ? 'দ্রষ্টব্য: বর্তমানে শুধুমাত্র ঢাকা সিটির ১৩টি এলাকায় ডেলিভারি দেওয়া হয়'
+                    : 'Note: Delivery is currently available inside Dhaka City only (13 areas)'
                 );
               }}
             />
@@ -6966,11 +6967,13 @@ function MarketplaceApp() {
                       : 'text-neutral-600 hover:text-[#2E3138]'
                   }`}
                 >
-                  {lang === 'bn' ? 'সার্ভিস এলাকা (৩টি)' : 'Service Areas (3)'}
+                  {lang === 'bn'
+                    ? `সার্ভিস এলাকা (${String(FOODRON_PUBLIC_AREA_PRESETS.length).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)])}টি)`
+                    : `Service Areas (${FOODRON_PUBLIC_AREA_PRESETS.length})`}
                 </button>
               </div>
               <span className="text-[11px] font-semibold text-neutral-500">
-                Gulshan · Banani · Bashundhara R/A
+                {lang === 'bn' ? 'শুধুমাত্র ঢাকা সিটি' : 'Dhaka City Only'}
               </span>
             </div>
 
@@ -7034,7 +7037,7 @@ function MarketplaceApp() {
                 }}
                 heightClass="h-[290px]"
                 onSelectLocation={(c) => {
-                  const canonical = normalizeFoodronServiceArea(c.areaName || c.displayName);
+                  const canonical = matchDhakaOnlyDeliveryArea(c.areaName || c.displayName);
                   const exactPreset = canonical
                     ? FOODRON_PUBLIC_AREA_PRESETS.find(
                         (a) => a.name.toLowerCase() === canonical.name.toLowerCase()
@@ -7060,7 +7063,7 @@ function MarketplaceApp() {
                 }}
               />
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 py-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 py-1 max-h-[300px] overflow-y-auto pr-1">
                 {FOODRON_PUBLIC_AREA_PRESETS.map((a) => {
                   const isExactPreset =
                     selectedArea.name.toLowerCase().includes(a.name.toLowerCase().split(' ')[0]) ||
@@ -7070,7 +7073,7 @@ function MarketplaceApp() {
                     (s) => s.name.toLowerCase() === a.name.toLowerCase()
                   );
                   const areaRestCount = restaurants.filter((r) => {
-                    const norm = normalizeFoodronServiceArea(r.area);
+                    const norm = matchDhakaOnlyDeliveryArea(r.area);
                     return norm?.name.toLowerCase() === a.name.toLowerCase();
                   }).length;
                   const isAreaDisabled = saMatch ? !saMatch.isActive : false;
@@ -7086,18 +7089,22 @@ function MarketplaceApp() {
                         });
                         setLocationModalTab('map');
                       }}
-                      className={`px-4 py-3.5 rounded-xl border text-xs font-semibold text-left transition-colors disabled:opacity-50 ${
+                      className={`px-3.5 py-3 rounded-xl border text-xs font-semibold text-left transition-colors disabled:opacity-50 ${
                         isExactPreset
                           ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
                           : 'border-neutral-200 text-neutral-700 hover:border-[#E21B70]/40 hover:bg-[#FFF9FB]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-extrabold text-sm text-[#2E3138]">
+                        <span className="font-extrabold text-sm text-[#2E3138] truncate">
                           {lang === 'bn' ? a.nameBn : a.name}
                         </span>
                         <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-extrabold shrink-0 tabular-nums">
-                          {areaRestCount} {lang === 'bn' ? 'টি' : 'spots'}
+                          {areaRestCount > 0
+                            ? `${areaRestCount} ${lang === 'bn' ? 'টি' : 'spots'}`
+                            : lang === 'bn'
+                            ? 'ডেলিভারি চালু'
+                            : 'Delivery OK'}
                         </span>
                       </div>
                       <span className="block text-[11px] text-neutral-500 mt-1">
