@@ -1018,7 +1018,7 @@ function MarketplaceApp() {
                 name: 'How does food delivery work on Foodron BD?',
                 acceptedAnswer: {
                   '@type': 'Answer',
-                  text: 'Add dishes from Dhaka or any Bangladesh restaurant to your cart, where Pathao Food, Foodron Express Rider, Steadfast, or RedX delivery is automatically calculated, then pay via bKash, Nagad, SSLCommerz, or Cash on Delivery.',
+                  text: 'Add dishes from Dhaka restaurants to your cart, where Pathao Food, Foodron Express Rider, or restaurant rider delivery is automatically calculated, then pay via bKash, Nagad, SSLCommerz, or Cash on Delivery.',
                 },
               },
               {
@@ -1026,7 +1026,7 @@ function MarketplaceApp() {
                 name: 'Which areas in Dhaka are covered for FOODRON orders?',
                 acceptedAnswer: {
                   '@type': 'Answer',
-                  text: 'FOODRON provides delivery exclusively in Gulshan, Banani, and Bashundhara R/A in Dhaka.',
+                  text: 'FOODRON delivers inside Dhaka city only, covering Gulshan, Banani, Bashundhara R/A, Dhanmondi, Uttara, Mirpur, Mohammadpur, Motijheel, Badda, Rampura, Khilgaon, Tejgaon, and Old Dhaka.',
                 },
               },
             ],

@@ -194,11 +194,11 @@ test('resolveMegaMenuQuickFilter maps presets to clean catalog filter states', (
   assert.equal(fastest.sortBy, 'fastest');
 });
 
-test('selectFeaturedMegaMenuAreas picks top 8 Dhaka & nationwide presets', () => {
+test('selectFeaturedMegaMenuAreas picks top 8 Dhaka city presets', () => {
   const areas = selectFeaturedMegaMenuAreas(BANGLADESH_AREAS);
   assert.equal(areas.length, 8);
   assert.equal(areas[0]?.name, 'Gulshan 2');
-  assert.equal(areas.some((a) => a.name.includes('Chattogram')), true);
+  assert.equal(areas.every((a) => a.division === 'Dhaka'), true);
 });
 
 test('formatMegaMenuCountLabel formats cleanly in EN and BN', () => {

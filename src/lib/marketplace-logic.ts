@@ -4754,8 +4754,8 @@ export const BANGLADESH_DELIVERY_SERVICES: BangladeshDeliveryServiceMeta[] = [
     mode: 'third_party',
     minBaseFee: 55,
     etaOffsetMin: 2,
-    coverageNoteEn: 'Instant Pathao Food / Parcel rider across Bangladesh',
-    coverageNoteBn: 'পাঠাও ফুড/কুরিয়ারের মাধ্যমে সারা বাংলাদেশে দ্রুত ডেলিভারি',
+    coverageNoteEn: 'Instant Pathao Food rider inside Dhaka city',
+    coverageNoteBn: 'পাঠাও ফুডের মাধ্যমে ঢাকা সিটিতে দ্রুত ডেলিভারি',
   },
   {
     code: 'foodora_express',
@@ -8097,10 +8097,10 @@ export function buildDefaultSeoJsonLdGraph(params: {
         },
         {
           '@type': 'Question',
-          name: 'Which areas in Bangladesh does Foodron BD deliver to?',
+          name: 'Which areas does Foodron BD deliver to?',
           acceptedAnswer: {
             '@type': 'Answer',
-            text: 'Foodron BD delivers across Gulshan, Banani, Bashundhara R/A, Dhanmondi, Uttara, Mirpur, Motijheel, Chattogram, Sylhet, Rajshahi, Khulna, and nationwide districts in Bangladesh.',
+            text: 'Foodron BD currently delivers inside Dhaka city only, covering Gulshan, Banani, Bashundhara R/A, Dhanmondi, Uttara, Mirpur, Mohammadpur, Motijheel, Badda, Rampura, Khilgaon, Tejgaon, and Old Dhaka.',
           },
         },
       ],

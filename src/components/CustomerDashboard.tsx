@@ -431,7 +431,7 @@ export function CustomerDashboard({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                    {lang === 'bn' ? 'শহর / এলাকা (সারা বাংলাদেশ)' : 'City / Area (All Bangladesh)'}
+                    {lang === 'bn' ? 'এলাকা (শুধুমাত্র ঢাকা সিটি)' : 'Area (Dhaka City Only)'}
                   </label>
                   <SelectWithCustom
                     required
@@ -442,8 +442,8 @@ export function CustomerDashboard({
                     ariaLabel="Customer delivery area"
                     placeholder={
                       lang === 'bn'
-                        ? 'কাস্টম এলাকার নাম লিখুন (যেমন: বগুড়া সদর)'
-                        : 'Type custom area (e.g. Rampura, Dhaka or Bogura)'
+                        ? 'ঢাকার এলাকার নাম লিখুন (যেমন: ধানমন্ডি, রামপুরা)'
+                        : 'Type Dhaka area (e.g. Dhanmondi, Rampura)'
                     }
                     customOptionLabel={
                       lang === 'bn'

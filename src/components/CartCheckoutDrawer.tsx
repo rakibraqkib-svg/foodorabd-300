@@ -23,9 +23,13 @@ import emptyCartImage from '../assets/images/foodron_empty_cart_1797925040165.jp
 import {
   computeRestaurantLiveStatus,
   FOODRON_SERVICE_AREAS,
-  normalizeFoodronServiceArea,
-  validateFoodronServiceArea,
 } from '../lib/foodron-directory-logic';
+import {
+  calculateAllBangladeshDeliveryRate,
+  DHAKA_ONLY_DELIVERY_AREAS,
+  matchDhakaOnlyDeliveryArea,
+  validateDhakaOnlyDeliveryArea,
+} from '../lib/all-bangladesh-delivery';
 import {
   CART_QUICK_NOTE_CHIPS,
   hasQuickNoteChip,
@@ -251,7 +255,7 @@ export function CartCheckoutDrawer({
   }, [serviceAreas]);
 
   const initialMatchedArea =
-    normalizeFoodronServiceArea(selectedArea.name) || allowedAreas[0] || FOODRON_SERVICE_AREAS[0];
+    matchDhakaOnlyDeliveryArea(selectedArea.name) || DHAKA_ONLY_DELIVERY_AREAS[0];
 
   const [name, setName] = useState(customerName || '');
   const [phone, setPhone] = useState('');
@@ -303,7 +307,7 @@ export function CartCheckoutDrawer({
   }, [activeGateways, paymentMethod]);
 
   useEffect(() => {
-    const matched = normalizeFoodronServiceArea(selectedArea.name);
+    const matched = matchDhakaOnlyDeliveryArea(selectedArea.name);
     if (!matched) return;
     setArea(matched.name);
     setCoords({ lat: matched.lat, lng: matched.lng });
@@ -399,13 +403,24 @@ export function CartCheckoutDrawer({
       })
       .catch(() => {
         const meta = getBangladeshDeliveryServiceMeta(deliveryServiceCode);
-        setQuoteFee(Math.max(meta.minBaseFee, restaurant.deliveryFee));
+        const fallbackCalc = calculateAllBangladeshDeliveryRate({
+          area,
+          fallbackFee: Math.max(meta.minBaseFee, restaurant.deliveryFee),
+          etaMinutes: (restaurant.deliveryTimeMin ?? 25) + meta.etaOffsetMin,
+        });
+        setQuoteFee(fallbackCalc.fee);
+        setQuoteEta(fallbackCalc.etaMinutes);
       });
   }, [restaurant, coords.lat, coords.lng, area, deliveryMode, deliveryServiceCode]);
 
   if (!open) return null;
 
   const subtotal = calculateCartSubtotal(cartItems);
+  const currentBdRate = calculateAllBangladeshDeliveryRate({
+    area: matchDhakaOnlyDeliveryArea(area)?.name || DHAKA_ONLY_DELIVERY_AREAS[0].name,
+    fallbackFee: quoteFee,
+    etaMinutes: quoteEta,
+  });
   const effectiveDeliveryFee = appliedCoupon?.freeDelivery ? 0 : quoteFee;
   const activeFinancialConfig = deliveryFinancialConfig || DEFAULT_DELIVERY_FINANCIAL_CONFIG;
   const financials = calculateSplitOrderFinancials({
@@ -484,9 +499,13 @@ export function CartCheckoutDrawer({
       setSubmitError(lang === 'bn' ? 'সঠিক ডেলিভারি ঠিকানা লিখুন।' : 'Please enter your complete delivery address.');
       return;
     }
-    const areaCheck = validateFoodronServiceArea(trimmedArea, serviceAreas);
+    const areaCheck = validateDhakaOnlyDeliveryArea(trimmedArea, serviceAreas);
     if (areaCheck.valid === false) {
-      setSubmitError(areaCheck.reason);
+      setSubmitError(
+        lang === 'bn'
+          ? 'বর্তমানে শুধুমাত্র ঢাকা সিটির ভেতরে ডেলিভারি দেওয়া হয়। অনুগ্রহ করে ঢাকার একটি এলাকা সিলেক্ট করুন।'
+          : areaCheck.reason
+      );
       return;
     }
     if (!isValidCoordinatePair(coords.lat, coords.lng)) {
@@ -865,7 +884,7 @@ export function CartCheckoutDrawer({
                   </span>
                 </div>
                 <select
-                  aria-label="Cart Bangladeshi delivery service"
+                  aria-label="Cart Dhaka delivery service"
                   value={deliveryServiceCode}
                   onChange={(e) => {
                     const nextMeta = getBangladeshDeliveryServiceMeta(e.target.value);
@@ -874,7 +893,12 @@ export function CartCheckoutDrawer({
                   }}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-neutral-50 text-xs font-semibold text-[#2E3138]"
                 >
-                  {BANGLADESH_DELIVERY_SERVICES.map((svc) => (
+                  {BANGLADESH_DELIVERY_SERVICES.filter(
+                    (svc) =>
+                      svc.code === 'foodora_express' ||
+                      svc.code === 'pathao_food' ||
+                      svc.code === 'restaurant_fleet'
+                  ).map((svc) => (
                     <option key={svc.code} value={svc.code}>
                       {lang === 'bn' ? svc.nameBn : svc.nameEn}
                     </option>
@@ -882,8 +906,8 @@ export function CartCheckoutDrawer({
                 </select>
                 <p className="text-[11px] text-neutral-500">
                   {lang === 'bn'
-                    ? getBangladeshDeliveryServiceMeta(deliveryServiceCode).coverageNoteBn
-                    : getBangladeshDeliveryServiceMeta(deliveryServiceCode).coverageNoteEn}
+                    ? 'শুধুমাত্র ঢাকা সিটির ভেতরে এক্সপ্রেস রাইডার ডেলিভারি।'
+                    : 'Express rider delivery available inside Dhaka city only.'}
                 </p>
               </div>
 
@@ -1255,38 +1279,96 @@ export function CartCheckoutDrawer({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                  {lang === 'bn'
-                    ? 'ডেলিভারি এলাকা (শুধু গুলশান, বনানী ও বসুন্ধরা R/A)'
-                    : 'Delivery Area (Gulshan, Banani & Bashundhara R/A only)'}
-                </label>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-neutral-700">
+                    {lang === 'bn'
+                      ? 'ডেলিভারি এলাকা (শুধুমাত্র ঢাকা সিটি)'
+                      : 'Delivery Area (Dhaka City Only)'}
+                  </label>
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-700">
+                    {lang === 'bn' ? 'এক্সপ্রেস রাইডার' : 'Express Rider'}
+                  </span>
+                </div>
+
                 <select
                   required
                   data-testid="checkout-delivery-area-select"
                   aria-label="Checkout delivery area"
-                  value={area}
+                  value={
+                    matchDhakaOnlyDeliveryArea(area)?.name || DHAKA_ONLY_DELIVERY_AREAS[0].name
+                  }
                   onChange={(e) => {
                     const nextName = e.target.value;
+                    setSubmitError(null);
                     setArea(nextName);
-                    const found = allowedAreas.find((a) => a.name === nextName);
+                    const found = matchDhakaOnlyDeliveryArea(nextName);
                     if (found) {
                       setCoords({ lat: found.lat, lng: found.lng });
                       setAddressLine(`${found.name}, Dhaka, Bangladesh`);
                     }
+                    const nextRate = calculateAllBangladeshDeliveryRate({
+                      area: nextName,
+                      fallbackFee: restaurant?.deliveryFee ?? 60,
+                      etaMinutes: restaurant?.deliveryTimeMin ?? 35,
+                    });
+                    setQuoteFee(nextRate.fee);
+                    setQuoteEta(nextRate.etaMinutes);
                   }}
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg bg-white font-semibold text-[#2E3138]"
                 >
-                  {allowedAreas.map((a) => (
+                  {DHAKA_ONLY_DELIVERY_AREAS.filter((a) => {
+                    if (
+                      a.code === 'gulshan' ||
+                      a.code === 'banani' ||
+                      a.code === 'bashundhara'
+                    ) {
+                      const allowedRow = allowedAreas.find((x) => x.code === a.code);
+                      return allowedRow ? allowedRow.isActive : true;
+                    }
+                    return true;
+                  }).map((a) => (
                     <option key={a.code} value={a.name}>
-                      {lang === 'bn' ? a.nameBn : a.name}
+                      {lang === 'bn' ? `${a.nameBn} (${a.name})` : a.name}
                     </option>
                   ))}
                 </select>
-                <p className="text-[11px] text-neutral-500 mt-1">
+
+                <div
+                  data-testid="checkout-dhaka-only-badge"
+                  className="px-2.5 py-2 rounded-lg border text-[11px] flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border-emerald-200 text-emerald-900"
+                >
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <Truck className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {lang === 'bn' ? 'শুধুমাত্র ঢাকা সিটি' : 'Inside Dhaka Only'}
+                    </span>
+                    <span className="opacity-60">·</span>
+                    <span className="font-semibold">
+                      {lang === 'bn'
+                        ? getBangladeshDeliveryServiceMeta(deliveryServiceCode).nameBn
+                        : getBangladeshDeliveryServiceMeta(deliveryServiceCode).nameEn}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 font-bold tabular-nums">
+                    <span>
+                      {appliedCoupon?.freeDelivery
+                        ? lang === 'bn'
+                          ? 'ফ্রি'
+                          : 'FREE'
+                        : formatBdt(effectiveDeliveryFee, lang)}
+                    </span>
+                    <span className="opacity-60">·</span>
+                    <span>
+                      {lang === 'bn' ? currentBdRate.etaLabelBn : currentBdRate.etaLabelEn}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-neutral-500">
                   {lang === 'bn'
-                    ? 'FOODRON বর্তমানে শুধুমাত্র গুলশান, বনানী ও বসুন্ধরা আবাসিক এলাকায় সার্ভিস দিচ্ছে।'
-                    : 'FOODRON delivers exclusively within Gulshan, Banani, and Bashundhara R/A.'}
+                    ? 'বর্তমানে শুধুমাত্র ঢাকা সিটির ভেতরে এক্সপ্রেস রাইডারে ডেলিভারি করা হচ্ছে (৩০–৪৫ মিনিট)।'
+                    : 'Delivery is currently available inside Dhaka city only (Express Rider · 30–45 min).'}
                 </p>
                 {matchedAreaZone && (
                   <div
@@ -1332,12 +1414,31 @@ export function CartCheckoutDrawer({
                   showGpsButton={false}
                   currentCoords={coords}
                   onSelectAddress={(picked) => {
+                    const matchedPicked = matchDhakaOnlyDeliveryArea(
+                      `${picked.shortName} ${picked.displayName}`
+                    );
+                    if (!matchedPicked) {
+                      setSubmitError(
+                        lang === 'bn'
+                          ? 'বর্তমানে শুধুমাত্র ঢাকা সিটির ভেতরে ডেলিভারি দেওয়া হয়।'
+                          : 'Delivery is currently available inside Dhaka city only.'
+                      );
+                      return;
+                    }
+                    setSubmitError(null);
                     setCoords({ lat: picked.lat, lng: picked.lng });
-                    setArea(picked.shortName);
+                    setArea(matchedPicked.name);
+                    const pickedRate = calculateAllBangladeshDeliveryRate({
+                      area: matchedPicked.name,
+                      fallbackFee: restaurant?.deliveryFee ?? 60,
+                      etaMinutes: restaurant?.deliveryTimeMin ?? 35,
+                    });
+                    setQuoteFee(pickedRate.fee);
+                    setQuoteEta(pickedRate.etaMinutes);
                     const formatted =
                       formatResolvedMapAddress({
                         displayName: picked.displayName,
-                        areaName: picked.shortName,
+                        areaName: matchedPicked.name,
                         lat: picked.lat,
                         lng: picked.lng,
                       }) || picked.displayName;
@@ -1386,13 +1487,25 @@ export function CartCheckoutDrawer({
                   enableInteractivePointRoute={!primaryRestaurant}
                   heightClass={primaryRestaurant ? 'h-[220px]' : 'h-[210px]'}
                   onSelectLocation={(c) => {
+                    const matchedPin = c.areaName
+                      ? matchDhakaOnlyDeliveryArea(`${c.areaName} ${c.displayName || ''}`)
+                      : null;
+                    if (c.areaName && !matchedPin) {
+                      setSubmitError(
+                        lang === 'bn'
+                          ? 'বর্তমানে শুধুমাত্র ঢাকা সিটির ভেতরে ডেলিভারি দেওয়া হয়।'
+                          : 'Delivery is currently available inside Dhaka city only.'
+                      );
+                      return;
+                    }
+                    setSubmitError(null);
                     setCoords({ lat: c.lat, lng: c.lng });
-                    if (c.areaName) {
-                      setArea(c.areaName);
+                    if (matchedPin) {
+                      setArea(matchedPin.name);
                     }
                     const formatted = formatResolvedMapAddress({
                       displayName: c.displayName,
-                      areaName: c.areaName,
+                      areaName: matchedPin?.name || c.areaName,
                       lat: c.lat,
                       lng: c.lng,
                     });
@@ -1406,16 +1519,13 @@ export function CartCheckoutDrawer({
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
                   {lang === 'bn'
-                    ? 'বাংলাদেশী ডেলিভারি সার্ভিস (পাঠাও ফুড ও অন্যান্য কুরিয়ার)'
-                    : 'Bangladeshi Delivery Service (Pathao Food & Couriers)'}
+                    ? 'ঢাকা ডেলিভারি সার্ভিস'
+                    : 'Dhaka Delivery Service'}
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   {[
                     { code: 'pathao_food' as const, label: 'Pathao Food', icon: Truck },
                     { code: 'foodora_express' as const, label: 'Foodron Rider', icon: Bike },
-                    { code: 'steadfast' as const, label: 'Steadfast BD', icon: Truck },
-                    { code: 'redx' as const, label: 'RedX BD', icon: Truck },
-                    { code: 'paperfly' as const, label: 'Paperfly BD', icon: Truck },
                     { code: 'restaurant_fleet' as const, label: 'Restaurant', icon: Store },
                   ].map((opt) => {
                     const Icon = opt.icon;

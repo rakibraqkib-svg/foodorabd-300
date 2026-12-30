@@ -294,22 +294,7 @@ export const DHAKA_AREAS = DHAKA_DELIVERY_ZONES.map((z) => ({
   lng: z.areas[0].lng,
 }));
 
-const NATIONWIDE_BD_AREAS: BangladeshAreaPreset[] = [
-  { name: 'Chattogram (GEC / Agrabad)', nameBn: 'চট্টগ্রাম (জিইসি / আগ্রাবাদ)', division: 'Chattogram', zoneLabel: 'Nationwide Bangladesh Cities', lat: 22.3569, lng: 91.7832 },
-  { name: 'Sylhet (Zindabazar)', nameBn: 'সিলেট (জিন্দাবাজার)', division: 'Sylhet', zoneLabel: 'Nationwide Bangladesh Cities', lat: 24.8949, lng: 91.8687 },
-  { name: 'Rajshahi (Shaheb Bazar)', nameBn: 'রাজশাহী (সাহেব বাজার)', division: 'Rajshahi', zoneLabel: 'Nationwide Bangladesh Cities', lat: 24.3745, lng: 88.6042 },
-  { name: 'Khulna (Shib Bari)', nameBn: 'খুলনা (শিববাড়ী)', division: 'Khulna', zoneLabel: 'Nationwide Bangladesh Cities', lat: 22.8456, lng: 89.5403 },
-  { name: 'Barishal (Sadar)', nameBn: 'বরিশাল (সদর)', division: 'Barishal', zoneLabel: 'Nationwide Bangladesh Cities', lat: 22.701, lng: 90.3535 },
-  { name: 'Rangpur (Jahaj Company)', nameBn: 'রংপুর (জাহাজ কোম্পানি)', division: 'Rangpur', zoneLabel: 'Nationwide Bangladesh Cities', lat: 25.7439, lng: 89.2752 },
-  { name: 'Mymensingh (Town Hall)', nameBn: 'ময়মনসিংহ (টাউন হল)', division: 'Mymensingh', zoneLabel: 'Nationwide Bangladesh Cities', lat: 24.7471, lng: 90.4203 },
-  { name: 'Narayanganj (Chashara)', nameBn: 'নারায়ণগঞ্জ (চাষাঢ়া)', division: 'Dhaka', zoneLabel: 'Nationwide Bangladesh Cities', lat: 23.6238, lng: 90.5 },
-  { name: 'Gazipur (Joydebpur)', nameBn: 'গাজীপুর (জয়দেবপুর)', division: 'Dhaka', zoneLabel: 'Nationwide Bangladesh Cities', lat: 23.9999, lng: 90.4203 },
-  { name: 'Savar (City Center)', nameBn: 'সাভার (সিটি সেন্টার)', division: 'Dhaka', zoneLabel: 'Nationwide Bangladesh Cities', lat: 23.8583, lng: 90.2667 },
-  { name: 'Cumilla (Kandirpar)', nameBn: 'কুমিল্লা (কান্দিরপাড়)', division: 'Chattogram', zoneLabel: 'Nationwide Bangladesh Cities', lat: 23.4607, lng: 91.1809 },
-  { name: "Cox's Bazar (Kolatoli)", nameBn: 'কক্সবাজার (কলাতলী)', division: 'Chattogram', zoneLabel: 'Nationwide Bangladesh Cities', lat: 21.4272, lng: 92.0058 },
-  { name: 'Bogura (Satmatha)', nameBn: 'বগুড়া (সাতমাথা)', division: 'Rajshahi', zoneLabel: 'Nationwide Bangladesh Cities', lat: 24.8481, lng: 89.373 },
-  { name: 'Jashore (Town)', nameBn: 'যশোর (শহর)', division: 'Khulna', zoneLabel: 'Nationwide Bangladesh Cities', lat: 23.1664, lng: 89.2081 },
-];
+const NATIONWIDE_BD_AREAS: BangladeshAreaPreset[] = [];
 
 export interface BangladeshLandmarkPreset extends BangladeshAreaPreset {
   keywords?: string;
@@ -318,8 +303,6 @@ export interface BangladeshLandmarkPreset extends BangladeshAreaPreset {
 
 export const BANGLADESH_LANDMARKS: BangladeshLandmarkPreset[] = [
   { name: 'Saad Musa City Center', nameBn: 'সাদ মুসা সিটি সেন্টার', division: 'Dhaka', zoneCode: 'ZONE 07', zoneLabel: 'Pragati Sarani · Kuril / Nikunja', addressHint: 'Ka-96-E Pragati Sarani, Kuril, Nikunja 1, Dhaka 1229', keywords: 'sad musa city center citycenter corporate tower kuril nikunja', lat: 23.81801, lng: 90.42001 },
-  { name: 'Saad Musa Tower (Agrabad)', nameBn: 'সাদ মুসা টাওয়ার (আগ্রাবাদ)', division: 'Chattogram', zoneLabel: 'Agrabad C/A · Chattogram', addressHint: 'Agrabad Commercial Area, Chattogram', keywords: 'sad musa tower building commercial chittagong agrabad', lat: 22.3264, lng: 91.8122 },
-  { name: 'Saad Musa Industrial Park', nameBn: 'সাদ মুসা ইন্ডাস্ট্রিয়াল পার্ক', division: 'Chattogram', zoneLabel: 'Kalurghat · Chattogram', addressHint: 'Kalurghat Heavy Industrial Area, Chattogram', keywords: 'sad musa group factory textile chittagong', lat: 22.3911, lng: 91.8842 },
   { name: 'Jamuna Future Park', nameBn: 'যমুনা ফিউচার পার্ক', division: 'Dhaka', zoneCode: 'ZONE 07', zoneLabel: 'ZONE 07 · Kuril / Bashundhara', addressHint: 'Ka-244 Pragati Sarani, Kuril, Dhaka 1229', keywords: 'futurepark shopping mall kuril bashundhara', lat: 23.8135, lng: 90.4242 },
   { name: 'Bashundhara City Shopping Complex', nameBn: 'বসুন্ধরা সিটি শপিং মল', division: 'Dhaka', zoneCode: 'ZONE 11', zoneLabel: 'Panthapath · Karwan Bazar', addressHint: 'Panthapath, West Karwan Bazar, Dhaka 1215', keywords: 'bashundhara city shopping mall panthapath farmgate', lat: 23.7509, lng: 90.3905 },
   { name: 'Police Plaza Concord', nameBn: 'পুলিশ প্লাজা কনকর্ড', division: 'Dhaka', zoneCode: 'ZONE 01', zoneLabel: 'Hatirjheel · Gulshan 1', addressHint: 'Plot 2, Road 144, Gulshan 1 (Hatirjheel Link), Dhaka 1212', keywords: 'policeplaza concord mall shopping tower gulshan', lat: 23.7731, lng: 90.4156 },
@@ -339,8 +322,6 @@ export const BANGLADESH_LANDMARKS: BangladeshLandmarkPreset[] = [
   { name: 'University of Dhaka (TSC / Shahbagh)', nameBn: 'ঢাকা বিশ্ববিদ্যালয় (টিএসসি)', division: 'Dhaka', zoneCode: 'ZONE 03', zoneLabel: 'Shahbagh · Nilkhet', addressHint: 'TSC Road, University of Dhaka, Shahbagh, Dhaka 1000', keywords: 'du dhaka university tsc shahbagh nilkhet', lat: 23.7339, lng: 90.3953 },
   { name: 'Hazrat Shahjalal International Airport', nameBn: 'হযরত শাহজালাল আন্তর্জাতিক বিমানবন্দর', division: 'Dhaka', zoneCode: 'ZONE 05', zoneLabel: 'Airport Road · Kurmitola', addressHint: 'Airport Road, Kurmitola, Dhaka 1229', keywords: 'hsia airport terminal 1 2 3 kurmitola dhaka', lat: 23.8433, lng: 90.3978 },
   { name: 'Kamalapur Railway Station', nameBn: 'কমলাপুর রেলওয়ে স্টেশন', division: 'Dhaka', zoneCode: 'ZONE 09', zoneLabel: 'Motijheel · Kamalapur', addressHint: 'Kamalapur Station Road, Motijheel, Dhaka 1217', keywords: 'railwaystation train station komlapur motijheel', lat: 23.7317, lng: 90.4262 },
-  { name: 'Sanmar Ocean City (Chattogram)', nameBn: 'সানমার ওশান সিটি (চট্টগ্রাম)', division: 'Chattogram', zoneLabel: 'CDA Avenue · GEC Circle', addressHint: 'CDA Avenue, East Nasirabad, GEC Circle, Chattogram', keywords: 'sanmar oceancity mall gec chittagong', lat: 22.3596, lng: 91.8219 },
-  { name: 'Al-Hamra Shopping City (Sylhet)', nameBn: 'আল-হামরা শপিং সিটি (সিলেট)', division: 'Sylhet', zoneLabel: 'Zindabazar · Sylhet', addressHint: 'Zindabazar Main Road, Sylhet 3100', keywords: 'al hamra shopping city mall zindabazar sylhet', lat: 24.8965, lng: 91.8682 },
 ];
 
 export const BANGLADESH_AREAS: BangladeshAreaPreset[] = [

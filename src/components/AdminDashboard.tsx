@@ -11223,8 +11223,8 @@ export function AdminDashboard({
               <div>
                 <label className="block font-semibold text-neutral-700 mb-1">
                   {lang === 'bn'
-                    ? 'শহর / এলাকা (ঢাকা বা সারা বাংলাদেশ + কাস্টম)'
-                    : 'City / Area (All Bangladesh + Custom)'}
+                    ? 'এলাকা (শুধুমাত্র ঢাকা সিটি + কাস্টম)'
+                    : 'Area (Dhaka City Only + Custom)'}
                 </label>
                 <SelectWithCustom
                   required
@@ -11235,13 +11235,13 @@ export function AdminDashboard({
                   ariaLabel="Restaurant city or area"
                   placeholder={
                     lang === 'bn'
-                      ? 'কাস্টম এলাকা লিখুন (যেমন: রামপুরা, ঢাকা)'
-                      : 'Custom area (e.g. Rampura, Dhaka or Bogura Sadar)'
+                      ? 'ঢাকার এলাকা লিখুন (যেমন: রামপুরা, ধানমন্ডি)'
+                      : 'Custom Dhaka area (e.g. Rampura, Dhanmondi)'
                   }
                   customOptionLabel={
                     lang === 'bn'
-                      ? '+ কাস্টম এলাকা যোগ করুন (ঢাকা/সারা দেশ)...'
-                      : '+ Add Custom Area (Dhaka / Bangladesh)...'
+                      ? '+ ঢাকার কাস্টম এলাকা যোগ করুন...'
+                      : '+ Add Custom Dhaka Area...'
                   }
                   presets={getBangladeshAreaSelectPresets(lang)}
                   onSelectPreset={(val) => {
@@ -11280,8 +11280,8 @@ export function AdminDashboard({
                     <MapPin className="w-3.5 h-3.5 text-[#E21B70]" />
                     <span>
                       {lang === 'bn'
-                        ? 'রেস্টুরেন্ট পিন অবস্থান (সারা বাংলাদেশ)'
-                        : 'Restaurant Map Pin (Anywhere in Bangladesh)'}
+                        ? 'রেস্টুরেন্ট পিন অবস্থান (ঢাকা সিটি)'
+                        : 'Restaurant Map Pin (Dhaka City Only)'}
                     </span>
                   </span>
                 </label>

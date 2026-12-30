@@ -74,6 +74,10 @@ import {
 } from './src/lib/notifications-logic.ts';
 import { validateScheduledDelivery } from './src/lib/scheduled-delivery.ts';
 import {
+  calculateAllBangladeshDeliveryRate,
+  validateDhakaOnlyDeliveryArea,
+} from './src/lib/all-bangladesh-delivery.ts';
+import {
   type AuthRequest,
   getOrCreateUser,
   optionalAuth,
@@ -1824,6 +1828,20 @@ app.post('/api/delivery/quote', async (req, res) => {
       config: deliveryFinancialConfig,
     });
 
+    const dhakaAreaCheck = validateDhakaOnlyDeliveryArea(parsed.data.dropoffArea || rest.area);
+    if (dhakaAreaCheck.valid === false) {
+      return res.status(400).json({ error: dhakaAreaCheck.reason, dhakaOnly: true });
+    }
+    const rawEtaMinutes = Math.max(
+      12,
+      osrmRoute.drivingMinutes + 12 + weather.rainBufferMin + selectedService.etaOffsetMin
+    );
+    const bdRate = calculateAllBangladeshDeliveryRate({
+      area: dhakaAreaCheck.area.name,
+      fallbackFee: zoneDistanceCalc.deliveryFee,
+      etaMinutes: rawEtaMinutes,
+    });
+
     res.json({
       quote: {
         ...baseQuote,
@@ -1831,14 +1849,18 @@ app.post('/api/delivery/quote', async (req, res) => {
         provider: provider.name,
         mode: selectedService.mode,
         distanceKm: osrmRoute.distanceKm,
-        fee: zoneDistanceCalc.deliveryFee,
+        fee: bdRate.fee,
         zoneCode: zoneDistanceCalc.zoneCode,
         zoneName: zoneDistanceCalc.zoneName,
-        pricingSource: zoneDistanceCalc.pricingSource,
-        etaMinutes: Math.max(
-          12,
-          osrmRoute.drivingMinutes + 12 + weather.rainBufferMin + selectedService.etaOffsetMin
-        ),
+        pricingSource: bdRate.isNationwideCourier ? `bd_${bdRate.tier}` : zoneDistanceCalc.pricingSource,
+        etaMinutes: bdRate.etaMinutes,
+        deliveryTier: bdRate.tier,
+        deliveryTierLabelEn: bdRate.tierLabelEn,
+        deliveryTierLabelBn: bdRate.tierLabelBn,
+        etaLabelEn: bdRate.etaLabelEn,
+        etaLabelBn: bdRate.etaLabelBn,
+        isNationwideCourier: bdRate.isNationwideCourier,
+        recommendedServiceCode: bdRate.recommendedServiceCode,
         routeSource: osrmRoute.source,
         rainBufferMin: weather.rainBufferMin,
         weatherLabel: weather.labelEn,
@@ -2849,7 +2871,7 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
   }
 
   const activeAreas = await getFoodronServiceAreas().catch(() => []);
-  const areaCheck = validateFoodronServiceArea(input.deliveryArea, activeAreas);
+  const areaCheck = validateDhakaOnlyDeliveryArea(input.deliveryArea, activeAreas);
   if (areaCheck.valid === false) {
     return res.status(400).json({ error: areaCheck.reason });
   }
@@ -3056,10 +3078,15 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
         restaurantId: rest.id,
         config: deliveryFinancialConfig,
       });
+      const bdRate = calculateAllBangladeshDeliveryRate({
+        area: normalizedDeliveryArea,
+        fallbackFee: zoneFeeCalc.deliveryFee,
+        etaMinutes: quote.etaMinutes,
+      });
 
       // 4. Coupon evaluation & atomic usage increment
       let discountAmount = 0;
-      let deliveryFeeAfterCoupon = zoneFeeCalc.deliveryFee;
+      let deliveryFeeAfterCoupon = bdRate.fee;
       let appliedCouponCode = '';
 
       if (input.couponCode && input.couponCode.trim()) {
@@ -3087,7 +3114,7 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
             expiresAt: c.expiresAt,
           },
           subtotal,
-          zoneFeeCalc.deliveryFee,
+          bdRate.fee,
           rest.id
         );
         if (!evalRes.valid) {
@@ -3179,7 +3206,7 @@ app.post('/api/orders', optionalAuth, async (req: AuthRequest, res) => {
           cashCollectionStatus: financials.cashDueToRider === 0 ? 'collected' : 'pending',
           cashCollectedAmount: 0,
           status: 'pending_confirmation',
-          estimatedMinutes: quote.etaMinutes,
+          estimatedMinutes: bdRate.etaMinutes,
           itemsSnapshotJson: snapshotItems,
         })
         .returning();

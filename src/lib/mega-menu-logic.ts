@@ -201,8 +201,8 @@ const FEATURED_AREA_NAMES = [
   'Uttara Sector 7',
   'Mirpur 10',
   'Bashundhara R/A',
-  'Chattogram (GEC / Agrabad)',
-  'Sylhet (Zindabazar)',
+  'Mohammadpur',
+  'Badda',
 ] as const;
 
 export function selectFeaturedMegaMenuAreas(

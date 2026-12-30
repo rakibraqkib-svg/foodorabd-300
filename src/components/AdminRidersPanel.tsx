@@ -773,17 +773,8 @@ export function AdminRidersPanel({
                         ))}
                       </optgroup>
                     ))}
-                    <optgroup
-                      label={lang === 'bn' ? 'অন্যান্য জেলা' : 'Nationwide Bangladesh Cities'}
-                    >
-                      {BANGLADESH_AREAS.filter((a) => !a.zoneCode).map((a) => (
-                        <option key={a.name} value={a.name}>
-                          {a.name} ({a.division})
-                        </option>
-                      ))}
-                    </optgroup>
                     <option value="__custom__">
-                      {lang === 'bn' ? '+ কাস্টম এলাকা লিখুন...' : '+ Custom Area in BD...'}
+                      {lang === 'bn' ? '+ ঢাকার কাস্টম এলাকা লিখুন...' : '+ Custom Dhaka Area...'}
                     </option>
                   </select>
                   {showCustomRiderMove && (

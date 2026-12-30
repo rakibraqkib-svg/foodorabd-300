@@ -3438,8 +3438,8 @@ export function VendorDashboard({
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
                       {lang === 'bn'
-                        ? 'শহর / এলাকা নির্বাচন (সারা বাংলাদেশ + কাস্টম এলাকা)'
-                        : 'City / Area (All Bangladesh + Custom Area)'}
+                        ? 'এলাকা নির্বাচন (শুধুমাত্র ঢাকা সিটি + কাস্টম)'
+                        : 'Area (Dhaka City Only + Custom Area)'}
                     </label>
                     <SelectWithCustom
                       required
@@ -3450,13 +3450,13 @@ export function VendorDashboard({
                       ariaLabel="Restaurant city or area"
                       placeholder={
                         lang === 'bn'
-                          ? 'কাস্টম এলাকা লিখুন (যেমন: রামপুরা, ঢাকা বা সিলেট জিন্দাবাজার)'
-                          : 'Type custom area (e.g. Rampura, Dhaka or Zindabazar, Sylhet)'
+                          ? 'ঢাকার এলাকার নাম লিখুন (যেমন: রামপুরা, ধানমন্ডি)'
+                          : 'Type Dhaka area (e.g. Rampura, Dhanmondi)'
                       }
                       customOptionLabel={
                         lang === 'bn'
-                          ? '+ কাস্টম এলাকা যোগ করুন (ঢাকা/বাংলাদেশ)...'
-                          : '+ Add Custom Area (Dhaka / All Bangladesh)...'
+                          ? '+ ঢাকার কাস্টম এলাকা যোগ করুন...'
+                          : '+ Add Custom Dhaka Area...'
                       }
                       presets={getBangladeshAreaSelectPresets(lang)}
                       onSelectPreset={(val) => {
@@ -8395,8 +8395,8 @@ export function VendorDashboard({
                     <div>
                       <label className="block text-xs font-semibold text-neutral-700 mb-1">
                         {lang === 'bn'
-                          ? 'ব্যবসার শহর / এলাকা (সারা বাংলাদেশ + কাস্টম)'
-                          : 'Business Area / City (All Bangladesh + Custom)'}
+                          ? 'ব্যবসার এলাকা (শুধুমাত্র ঢাকা সিটি + কাস্টম)'
+                          : 'Business Area (Dhaka City Only + Custom)'}
                       </label>
                       <SelectWithCustom
                         required
@@ -8407,8 +8407,8 @@ export function VendorDashboard({
                         ariaLabel="Store business area"
                         placeholder={
                           lang === 'bn'
-                            ? 'কাস্টম এলাকার নাম লিখুন (যেমন: মিরপুর ডিওএইচএস)'
-                            : 'Type any city, district or thana in Bangladesh'
+                            ? 'ঢাকার এলাকার নাম লিখুন (যেমন: মিরপুর ডিওএইচএস)'
+                            : 'Type Dhaka area (e.g. Mirpur DOHS)'
                         }
                         customOptionLabel={
                           lang === 'bn'

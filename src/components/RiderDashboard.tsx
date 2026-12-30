@@ -1217,13 +1217,13 @@ export function RiderDashboard({
                   ariaLabel="Working city or zone in Bangladesh"
                   placeholder={
                     lang === 'bn'
-                      ? 'কাস্টম জেলা/এলাকা লিখুন (যেমন: জিন্দাবাজার, সিলেট)'
-                      : 'e.g. Zindabazar, Sylhet or Coxs Bazar Town'
+                      ? 'ঢাকার এলাকা লিখুন (যেমন: ধানমন্ডি, উত্তরা)'
+                      : 'e.g. Dhanmondi, Uttara or Mirpur'
                   }
                   customOptionLabel={
                     lang === 'bn'
-                      ? '+ কাস্টম এলাকা যোগ করুন...'
-                      : '+ Add Custom Area in Bangladesh...'
+                      ? '+ ঢাকার কাস্টম এলাকা যোগ করুন...'
+                      : '+ Add Custom Dhaka Area...'
                   }
                   presets={getBangladeshAreaSelectPresets(lang)}
                   onSelectPreset={(val) => {
@@ -3270,14 +3270,7 @@ export function RiderDashboard({
                         ))}
                       </optgroup>
                     ))}
-                    <optgroup label={lang === 'bn' ? 'অন্যান্য বাংলাদেশ শহর' : 'Nationwide Bangladesh Cities'}>
-                      {BANGLADESH_AREAS.filter((a) => !a.zoneCode).map((a) => (
-                        <option key={a.name} value={a.name}>
-                          {a.name} ({a.division})
-                        </option>
-                      ))}
-                    </optgroup>
-                    <option value="__custom__">Custom Area...</option>
+                    <option value="__custom__">Custom Dhaka Area...</option>
                   </select>
                   {selectedSyncZone === '__custom__' && (
                     <input
