@@ -9,6 +9,7 @@ import {
   Copy,
   CreditCard,
   Eye,
+  Gauge,
   LocateFixed,
   Mail,
   MapPin,
@@ -16,6 +17,8 @@ import {
   Phone,
   QrCode,
   RefreshCw,
+  RotateCcw,
+  Route,
   Send,
   ShieldCheck,
   Star,
@@ -51,6 +54,18 @@ import { playOrderAlertChime, useRealtimeEvents } from '../lib/realtime';
 import { getFoodronOrderStatusLabel } from '../lib/foodron-directory-logic';
 import { computeUnifiedOrderEtaBreakdown } from '../lib/active-order-banner';
 import { resolveCustomerDropoffTarget } from '../lib/customer-location';
+import {
+  appendCustomerTravelPoint,
+  clearPersistedCustomerTravelTrail,
+  computeCustomerTravelSummary,
+  formatTravelDistance,
+  formatTravelDuration,
+  formatTravelSpeed,
+  getCompassLabel,
+  loadPersistedCustomerTravelTrail,
+  savePersistedCustomerTravelTrail,
+  type CustomerTravelPoint,
+} from '../lib/customer-travel-tracker';
 import { DhakaMapPicker } from './DhakaMapPicker';
 import { LottieIcon } from './LottieIcon';
 import deliveryRiderAnimation from '../assets/lottie/deliveryRider.json';
@@ -107,6 +122,9 @@ export function OrderTrackingView({
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
   const [riderLocation, setRiderLocation] = useState<RiderLiveLocation | null>(null);
   const [customerLiveLocation, setCustomerLiveLocation] = useState<CustomerLiveLocation | null>(null);
+  const [customerTravelTrail, setCustomerTravelTrail] = useState<CustomerTravelPoint[]>(() =>
+    loadPersistedCustomerTravelTrail(orderId)
+  );
   const [sharingLiveLocation, setSharingLiveLocation] = useState(false);
   const [liveShareError, setLiveShareError] = useState<string | null>(null);
   const [liveShareNote, setLiveShareNote] = useState<string | null>(null);
@@ -211,6 +229,7 @@ export function OrderTrackingView({
     prevStatusRef.current = null;
     setLiveStatusNotice(null);
     setVehicleMotionInfo(null);
+    setCustomerTravelTrail(loadPersistedCustomerTravelTrail(orderId));
   }, [orderId]);
 
   useEffect(() => {
@@ -219,9 +238,46 @@ export function OrderTrackingView({
 
   useEffect(() => {
     if (isTerminal) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 5000);
+    const intervalMs = sharingLiveLocation ? 1000 : 5000;
+    const timer = window.setInterval(() => setNowMs(Date.now()), intervalMs);
     return () => window.clearInterval(timer);
-  }, [isTerminal]);
+  }, [isTerminal, sharingLiveLocation]);
+
+  const recordCustomerTravelPoint = useCallback(
+    (point: {
+      lat: number;
+      lng: number;
+      timestampMs?: number;
+      accuracyMeters?: number | null;
+      speedMps?: number | null;
+      headingDeg?: number | null;
+    }) => {
+      setCustomerTravelTrail((prev) => {
+        const next = appendCustomerTravelPoint(prev, point);
+        if (next !== prev) {
+          savePersistedCustomerTravelTrail(orderId, next);
+        }
+        return next;
+      });
+    },
+    [orderId]
+  );
+
+  const resetCustomerTravelTrail = useCallback(() => {
+    clearPersistedCustomerTravelTrail(orderId);
+    if (customerLiveLocation) {
+      const restarted = appendCustomerTravelPoint([], {
+        lat: customerLiveLocation.lat,
+        lng: customerLiveLocation.lng,
+        accuracyMeters: customerLiveLocation.accuracyMeters ?? null,
+        timestampMs: Date.now(),
+      });
+      setCustomerTravelTrail(restarted);
+      savePersistedCustomerTravelTrail(orderId, restarted);
+    } else {
+      setCustomerTravelTrail([]);
+    }
+  }, [customerLiveLocation, orderId]);
 
   const stopCustomerLiveSharing = useCallback(
     async (notifyServer = true) => {
@@ -237,6 +293,8 @@ export function OrderTrackingView({
       setLiveShareError(null);
       if (notifyServer) {
         setCustomerLiveLocation(null);
+        setCustomerTravelTrail([]);
+        clearPersistedCustomerTravelTrail(orderId);
         setLiveShareNote(
           lang === 'bn'
             ? 'লাইভ লোকেশন শেয়ার বন্ধ করা হয়েছে।'
@@ -313,10 +371,29 @@ export function OrderTrackingView({
     );
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        const accuracyMeters = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null;
+        const speedMps =
+          typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed)
+            ? pos.coords.speed
+            : null;
+        const headingDeg =
+          typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
+            ? pos.coords.heading
+            : null;
+        const rawTs = Number.isFinite(pos.timestamp) ? pos.timestamp : Date.now();
+        const freshTs = Math.abs(Date.now() - rawTs) > 3000 ? Date.now() : rawTs;
+        recordCustomerTravelPoint({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          timestampMs: freshTs,
+          accuracyMeters,
+          speedMps,
+          headingDeg,
+        });
         void sendCustomerLivePing({
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
-          accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+          accuracy: accuracyMeters,
         });
       },
       (err) => {
@@ -336,10 +413,10 @@ export function OrderTrackingView({
             : 'Unable to read current GPS location. Please try again.'
         );
       },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 5000 }
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
     customerWatchIdRef.current = watchId;
-  }, [lang, sendCustomerLivePing]);
+  }, [lang, recordCustomerTravelPoint, sendCustomerLivePing]);
 
   useEffect(() => {
     return () => {
@@ -355,10 +432,14 @@ export function OrderTrackingView({
   }, []);
 
   useEffect(() => {
-    if (isTerminal && sharingLiveLocation) {
-      void stopCustomerLiveSharing(false);
+    if (isTerminal) {
+      if (sharingLiveLocation) {
+        void stopCustomerLiveSharing(false);
+      }
+      clearPersistedCustomerTravelTrail(orderId);
+      setCustomerTravelTrail([]);
     }
-  }, [isTerminal, sharingLiveLocation, stopCustomerLiveSharing]);
+  }, [isTerminal, orderId, sharingLiveLocation, stopCustomerLiveSharing]);
 
   useRealtimeEvents({
     enabled: !isTerminal,
@@ -378,14 +459,22 @@ export function OrderTrackingView({
           typeof ev.payload.lat === 'number' &&
           typeof ev.payload.lng === 'number'
         ) {
+          const updatedAt = ev.payload.updatedAt || new Date().toISOString();
+          const accuracyMeters =
+            typeof ev.payload.accuracyMeters === 'number'
+              ? ev.payload.accuracyMeters
+              : null;
           setCustomerLiveLocation({
             lat: ev.payload.lat,
             lng: ev.payload.lng,
-            accuracyMeters:
-              typeof ev.payload.accuracyMeters === 'number'
-                ? ev.payload.accuracyMeters
-                : null,
-            updatedAt: ev.payload.updatedAt || new Date().toISOString(),
+            accuracyMeters,
+            updatedAt,
+          });
+          recordCustomerTravelPoint({
+            lat: ev.payload.lat,
+            lng: ev.payload.lng,
+            accuracyMeters,
+            timestampMs: Date.parse(updatedAt) || Date.now(),
           });
         }
         return;
@@ -1375,92 +1464,251 @@ export function OrderTrackingView({
           {/* Customer Permission-Based Live Location Sharing */}
           {!isTerminal && !publicRedacted && (() => {
             const dropoffPreview = resolveCustomerDropoffTarget(order, customerLiveLocation, nowMs);
+            const activeRiderAnchor = riderLocation || nearestRider;
+            const travelSummary = computeCustomerTravelSummary(customerTravelTrail, {
+              riderCoords: activeRiderAnchor
+                ? { lat: activeRiderAnchor.lat, lng: activeRiderAnchor.lng }
+                : null,
+              riderSpeedKmh: vehicleMotionInfo?.speedKmh ?? null,
+              nowMs,
+            });
+            const compass = getCompassLabel(travelSummary.headingDeg, lang);
+            const showTravelPanel =
+              sharingLiveLocation || dropoffPreview.isLive || customerTravelTrail.length > 0;
             return (
-              <div
-                data-testid="customer-live-location-card"
-                className={`rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
-                  dropoffPreview.isLive || sharingLiveLocation
-                    ? 'border-emerald-200 bg-emerald-50/70'
-                    : 'border-neutral-200 bg-neutral-50/80'
-                }`}
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#2E3138]">
-                    <LocateFixed
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        dropoffPreview.isLive || sharingLiveLocation
-                          ? 'text-emerald-600'
-                          : 'text-[#E21B70]'
-                      }`}
-                    />
-                    <span>
-                      {lang === 'bn'
-                        ? 'আমার লাইভ লোকেশন শেয়ার করুন'
-                        : 'Share My Live Location'}
-                    </span>
-                    {dropoffPreview.isLive && (
-                      <span
-                        data-testid="customer-live-location-badge"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold"
-                      >
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                        {lang === 'bn' ? 'লাইভ GPS চালু' : 'LIVE GPS ON'}
-                        {typeof dropoffPreview.accuracyMeters === 'number'
-                          ? ` · ±${dropoffPreview.accuracyMeters}m`
-                          : ''}
-                      </span>
-                    )}
-                  </div>
-                  <p
-                    data-testid="customer-live-location-status"
-                    className={`text-[11px] leading-snug ${
-                      liveShareError ? 'text-rose-700 font-medium' : 'text-neutral-600'
-                    }`}
-                  >
-                    {liveShareError
-                      ? liveShareError
-                      : liveShareNote
-                      ? liveShareNote
-                      : lang === 'bn'
-                      ? 'ব্রাউজারের পারমিশন দিয়ে রাইডারকে আপনার বর্তমান অবস্থান দেখান (যেকোনো সময় বন্ধ করা যাবে)।'
-                      : 'Grant browser GPS permission so your rider sees your live pin (you can stop anytime).'}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="customer-live-location-toggle"
-                  onClick={() => {
-                    if (sharingLiveLocation) {
-                      void stopCustomerLiveSharing(true);
-                    } else {
-                      startCustomerLiveSharing();
-                    }
-                  }}
-                  aria-pressed={sharingLiveLocation}
-                  className={`shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                    sharingLiveLocation
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                      : 'bg-[#E21B70] hover:bg-[#C4135E] text-white'
+              <div className="space-y-2">
+                <div
+                  data-testid="customer-live-location-card"
+                  className={`rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+                    dropoffPreview.isLive || sharingLiveLocation
+                      ? 'border-emerald-200 bg-emerald-50/70'
+                      : 'border-neutral-200 bg-neutral-50/80'
                   }`}
                 >
-                  <LocateFixed className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {sharingLiveLocation
-                      ? lang === 'bn'
-                        ? 'শেয়ার বন্ধ করুন'
-                        : 'Stop Sharing'
-                      : lang === 'bn'
-                      ? 'লাইভ শেয়ার চালু'
-                      : 'Share Live GPS'}
-                  </span>
-                </button>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#2E3138]">
+                      <LocateFixed
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          dropoffPreview.isLive || sharingLiveLocation
+                            ? 'text-emerald-600'
+                            : 'text-[#E21B70]'
+                        }`}
+                      />
+                      <span>
+                        {lang === 'bn'
+                          ? 'আমার লাইভ লোকেশন শেয়ার করুন'
+                          : 'Share My Live Location'}
+                      </span>
+                      {dropoffPreview.isLive && (
+                        <span
+                          data-testid="customer-live-location-badge"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          {lang === 'bn' ? 'লাইভ GPS চালু' : 'LIVE GPS ON'}
+                          {typeof dropoffPreview.accuracyMeters === 'number'
+                            ? ` · ±${dropoffPreview.accuracyMeters}m`
+                            : ''}
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      data-testid="customer-live-location-status"
+                      className={`text-[11px] leading-snug ${
+                        liveShareError ? 'text-rose-700 font-medium' : 'text-neutral-600'
+                      }`}
+                    >
+                      {liveShareError
+                        ? liveShareError
+                        : liveShareNote
+                        ? liveShareNote
+                        : lang === 'bn'
+                        ? 'ব্রাউজারের পারমিশন দিয়ে রাইডারকে আপনার বর্তমান অবস্থান ও লাইভ চলাচলের পথ দেখান।'
+                        : 'Grant browser GPS permission to share your live pin and real-time travel trail with your rider.'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="customer-live-location-toggle"
+                    onClick={() => {
+                      if (sharingLiveLocation) {
+                        void stopCustomerLiveSharing(true);
+                      } else {
+                        startCustomerLiveSharing();
+                      }
+                    }}
+                    aria-pressed={sharingLiveLocation}
+                    className={`shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      sharingLiveLocation
+                        ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                        : 'bg-[#E21B70] hover:bg-[#C4135E] text-white'
+                    }`}
+                  >
+                    <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {sharingLiveLocation
+                        ? lang === 'bn'
+                          ? 'শেয়ার বন্ধ করুন'
+                          : 'Stop Sharing'
+                        : lang === 'bn'
+                        ? 'লাইভ শেয়ার চালু'
+                        : 'Share Live GPS'}
+                    </span>
+                  </button>
+                </div>
+
+                {showTravelPanel && (
+                  <div
+                    data-testid="customer-live-travel-panel"
+                    className="rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2.5 space-y-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 font-bold text-teal-900">
+                        <Route className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'কাস্টমার রিয়েল-টাইম ট্রাভেল'
+                            : 'Live Customer Travel'}
+                        </span>
+                        <span
+                          data-testid="customer-travel-state-badge"
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            travelSummary.isMeetingNearby
+                              ? 'bg-emerald-600 text-white'
+                              : travelSummary.movementState === 'moving'
+                              ? 'bg-teal-600 text-white'
+                              : 'bg-teal-100 text-teal-800'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              travelSummary.isMeetingNearby || travelSummary.movementState === 'moving'
+                                ? 'bg-white animate-pulse'
+                                : 'bg-teal-600'
+                            }`}
+                          />
+                          {travelSummary.isMeetingNearby
+                            ? lang === 'bn'
+                              ? 'রাইডারের কাছাকাছি!'
+                              : 'Meeting Rider Nearby!'
+                            : travelSummary.movementState === 'moving'
+                            ? lang === 'bn'
+                              ? 'চলমান'
+                              : 'Moving'
+                            : travelSummary.movementState === 'waiting'
+                            ? lang === 'bn'
+                              ? 'চলাচলের অপেক্ষায়...'
+                              : 'Waiting for movement'
+                            : lang === 'bn'
+                            ? 'স্থির আছেন'
+                            : 'Stationary'}
+                        </span>
+                      </div>
+
+                      {customerTravelTrail.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="customer-travel-reset-btn"
+                          onClick={resetCustomerTravelTrail}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-teal-300 bg-white hover:bg-teal-100/70 text-teal-800 text-[10px] font-bold transition-colors cursor-pointer"
+                          title={lang === 'bn' ? 'ট্রাভেল ট্রেইল রিসেট করুন' : 'Reset travel trail'}
+                        >
+                          <RotateCcw className="w-3 h-3 shrink-0" />
+                          <span>{lang === 'bn' ? 'রিসেট' : 'Reset Trail'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                      <div className="rounded-lg bg-white/90 border border-teal-100 px-2.5 py-1.5">
+                        <p className="text-[10px] font-semibold text-neutral-500 flex items-center gap-1">
+                          <Gauge className="w-3 h-3 text-teal-600 shrink-0" />
+                          <span>{lang === 'bn' ? 'গতি' : 'Speed'}</span>
+                        </p>
+                        <p
+                          data-testid="customer-travel-speed"
+                          className="font-bold text-[#2E3138] tabular-nums"
+                        >
+                          {formatTravelSpeed(travelSummary.currentSpeedKmh, lang)}
+                        </p>
+                      </div>
+
+                      <div className="rounded-lg bg-white/90 border border-teal-100 px-2.5 py-1.5">
+                        <p className="text-[10px] font-semibold text-neutral-500 flex items-center gap-1">
+                          <Route className="w-3 h-3 text-teal-600 shrink-0" />
+                          <span>{lang === 'bn' ? 'অতিক্রান্ত' : 'Traveled'}</span>
+                        </p>
+                        <p
+                          data-testid="customer-travel-distance"
+                          className="font-bold text-[#2E3138] tabular-nums"
+                        >
+                          {formatTravelDistance(travelSummary.totalDistanceMeters, lang)}
+                        </p>
+                      </div>
+
+                      <div className="rounded-lg bg-white/90 border border-teal-100 px-2.5 py-1.5">
+                        <p className="text-[10px] font-semibold text-neutral-500 flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-teal-600 shrink-0" />
+                          <span>{lang === 'bn' ? 'সময়' : 'Duration'}</span>
+                        </p>
+                        <p
+                          data-testid="customer-travel-duration"
+                          className="font-bold text-[#2E3138] tabular-nums"
+                        >
+                          {formatTravelDuration(travelSummary.elapsedSeconds, lang)}
+                        </p>
+                      </div>
+
+                      <div className="rounded-lg bg-white/90 border border-teal-100 px-2.5 py-1.5">
+                        <p className="text-[10px] font-semibold text-neutral-500 flex items-center gap-1">
+                          <Navigation className="w-3 h-3 text-teal-600 shrink-0" />
+                          <span>{lang === 'bn' ? 'দিক' : 'Heading'}</span>
+                        </p>
+                        <p
+                          data-testid="customer-travel-heading"
+                          className="font-bold text-[#2E3138] tabular-nums"
+                        >
+                          {compass.arrow} {compass.short}
+                        </p>
+                      </div>
+                    </div>
+
+                    {travelSummary.distanceToRiderMeters !== null && (
+                      <div
+                        data-testid="customer-travel-rider-gap"
+                        className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-teal-900 pt-0.5"
+                      >
+                        <span className="font-medium">
+                          {lang === 'bn'
+                            ? `রাইডার থেকে দূরত্ব: ${formatTravelDistance(travelSummary.distanceToRiderMeters, 'bn')}`
+                            : `Distance to rider: ${formatTravelDistance(travelSummary.distanceToRiderMeters, 'en')}`}
+                        </span>
+                        {travelSummary.etaToRiderMinutes !== null && (
+                          <span className="font-bold text-teal-800 tabular-nums">
+                            {lang === 'bn'
+                              ? `দেখা হওয়ার ETA: ~${formatDurationEstimate(travelSummary.etaToRiderMinutes, 'bn')}`
+                              : `Meet ETA: ~${formatDurationEstimate(travelSummary.etaToRiderMinutes, 'en')}`}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })()}
 
           {(() => {
             const effectiveDropoff = resolveCustomerDropoffTarget(order, customerLiveLocation, nowMs);
+            const activeRiderAnchor = riderLocation || nearestRider;
+            const mapTravelSummary = computeCustomerTravelSummary(customerTravelTrail, {
+              riderCoords: activeRiderAnchor
+                ? { lat: activeRiderAnchor.lat, lng: activeRiderAnchor.lng }
+                : null,
+              riderSpeedKmh: vehicleMotionInfo?.speedKmh ?? null,
+              nowMs,
+            });
             return (
               <DhakaMapPicker
                 mapsApiKey={mapsApiKey}
@@ -1507,6 +1755,8 @@ export function OrderTrackingView({
                 liveDistanceKm={unifiedDistanceKm}
                 liveEtaMinutes={unifiedEtaMinutes}
                 trackingStatus={order.status}
+                customerTrail={mapTravelSummary.trail}
+                customerHeadingDeg={mapTravelSummary.headingDeg}
                 showTraffic
                 showDirectionsSummary
                 onRouteSummary={setLiveRouteSummary}

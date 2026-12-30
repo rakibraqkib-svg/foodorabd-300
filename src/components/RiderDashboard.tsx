@@ -63,6 +63,12 @@ import { emitLocalRealtimeSignal, playOrderAlertChime, useRealtimeEvents } from 
 import { getCompassDirectionMeta, shouldCruiseRiderAlongRoute } from '../lib/rider-motion';
 import { resolveCustomerDropoffTarget } from '../lib/customer-location';
 import {
+  appendCustomerTravelPoint,
+  computeCustomerTravelSummary,
+  formatTravelSpeed,
+  type CustomerTravelPoint,
+} from '../lib/customer-travel-tracker';
+import {
   validateBangladeshNid,
   validateBangladeshPhone,
   validateRiderNidOrLicense,
@@ -113,6 +119,9 @@ export function RiderDashboard({
   const [rider, setRider] = useState<RiderRecord | null>(null);
   const [availableOrders, setAvailableOrders] = useState<OrderRecord[]>([]);
   const [assignedOrders, setAssignedOrders] = useState<OrderRecord[]>([]);
+  const [customerTrailsByOrder, setCustomerTrailsByOrder] = useState<
+    Record<number, CustomerTravelPoint[]>
+  >({});
   const [walletSummary, setWalletSummary] = useState<RiderWalletSummary>({
     totalCashCollected: 0,
     totalRiderEarnings: 0,
@@ -404,6 +413,31 @@ export function RiderDashboard({
       if (ev.type === 'customer:location') {
         const targetId = Number(ev.payload.orderId);
         if (!Number.isInteger(targetId) || targetId <= 0) return;
+        if (ev.payload.sharingActive === false) {
+          setCustomerTrailsByOrder((prev) => {
+            if (!(targetId in prev)) return prev;
+            const next = { ...prev };
+            delete next[targetId];
+            return next;
+          });
+        } else if (typeof ev.payload.lat === 'number' && typeof ev.payload.lng === 'number') {
+          const updatedAt = ev.payload.updatedAt || new Date().toISOString();
+          const accuracyMeters =
+            typeof ev.payload.accuracyMeters === 'number'
+              ? ev.payload.accuracyMeters
+              : null;
+          setCustomerTrailsByOrder((prev) => {
+            const existing = prev[targetId] || [];
+            const nextTrail = appendCustomerTravelPoint(existing, {
+              lat: ev.payload.lat as number,
+              lng: ev.payload.lng as number,
+              accuracyMeters,
+              timestampMs: Date.parse(updatedAt) || Date.now(),
+            });
+            if (nextTrail === existing) return prev;
+            return { ...prev, [targetId]: nextTrail };
+          });
+        }
         setAssignedOrders((prev) =>
           prev.map((o) => {
             if (o.id !== targetId) return o;
@@ -1838,6 +1872,13 @@ export function RiderDashboard({
             const customerCoords = customerDropoff
               ? { lat: customerDropoff.lat, lng: customerDropoff.lng }
               : riderCoords;
+            const customerTravelSummary =
+              displayOrder && sheetMode === 'active'
+                ? computeCustomerTravelSummary(customerTrailsByOrder[displayOrder.id] || [], {
+                    riderCoords,
+                    riderSpeedKmh: riderMotionInfo?.speedKmh ?? null,
+                  })
+                : null;
 
             const isDropoffStage =
               sheetMode === 'active' &&
@@ -2019,6 +2060,8 @@ export function RiderDashboard({
                       liveDistanceKm={activeLegDistanceKm}
                       liveEtaMinutes={activeLegEtaMin}
                       trackingStatus={displayOrder?.status}
+                      customerTrail={customerTravelSummary?.trail}
+                      customerHeadingDeg={customerTravelSummary?.headingDeg}
                       fitMode={
                         !displayOrder && assignedZoneOverlay
                           ? 'dhaka_zones'
@@ -2054,7 +2097,9 @@ export function RiderDashboard({
                             >
                               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                               {sheetBn ? 'কাস্টমার লাইভ GPS' : 'Customer Live GPS'}
-                              {typeof customerDropoff.accuracyMeters === 'number'
+                              {customerTravelSummary && customerTravelSummary.currentSpeedKmh >= 1.8
+                                ? ` · ${formatTravelSpeed(customerTravelSummary.currentSpeedKmh, lang)}`
+                                : typeof customerDropoff.accuracyMeters === 'number'
                                 ? ` ±${customerDropoff.accuracyMeters}m`
                                 : ''}
                             </span>

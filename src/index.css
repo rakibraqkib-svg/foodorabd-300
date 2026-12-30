@@ -990,6 +990,14 @@
   }
 }
 
+/* Instant theme switch to avoid transient white-on-white flashes across 600+ nodes */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+}
+
 /* ===== Night / Dark Mode (html.dark) ===== */
 html.dark {
   color-scheme: dark;
@@ -1004,12 +1012,14 @@ html.dark #root > div {
 
 /* Primary elevated surfaces */
 html.dark .bg-white,
+html.dark .bg-white\/98,
 html.dark .bg-white\/95,
 html.dark .bg-white\/92,
 html.dark .bg-white\/90,
 html.dark .bg-white\/88,
 html.dark .bg-white\/85,
-html.dark .bg-white\/80 {
+html.dark .bg-white\/80,
+html.dark .bg-white\/70 {
   background-color: #171c26 !important;
 }
 
@@ -1028,14 +1038,25 @@ html.dark footer.bg-white {
 
 /* Subtle secondary surfaces */
 html.dark .bg-neutral-50,
+html.dark .bg-neutral-50\/90,
 html.dark .bg-neutral-50\/80,
 html.dark .bg-neutral-50\/70,
+html.dark .bg-neutral-50\/60,
 html.dark .bg-\[\#F7F7F7\],
 html.dark .bg-\[\#F7F7F8\],
+html.dark .bg-\[\#FAFAFA\],
 html.dark .bg-\[\#FAFAFB\],
 html.dark .bg-\[\#F8F9FA\],
-html.dark .bg-gray-50 {
+html.dark .bg-\[\#EEF2F6\],
+html.dark .bg-\[\#F9FFFC\],
+html.dark .bg-gray-50,
+html.dark .bg-slate-50 {
   background-color: #1f2633 !important;
+}
+
+/* Nearby map band background (prevents invisible white-on-light-gray heading) */
+html.dark .bg-\[\#EDF2F5\] {
+  background-color: #141923 !important;
 }
 
 html.dark .focus\:bg-white:focus {
@@ -1043,49 +1064,156 @@ html.dark .focus\:bg-white:focus {
 }
 
 html.dark .bg-neutral-100,
+html.dark .bg-neutral-200,
 html.dark .bg-neutral-200\/50,
-html.dark .bg-gray-100 {
+html.dark .bg-gray-100,
+html.dark .bg-gray-200,
+html.dark .bg-slate-100 {
   background-color: #252d3c !important;
 }
 
 /* Soft rose/pink tints */
 html.dark .bg-\[\#FFF0F6\],
 html.dark .bg-\[\#FFF0F6\]\/75,
+html.dark .bg-\[\#FFF0F6\]\/70,
+html.dark .bg-\[\#FFF0F6\]\/65,
+html.dark .bg-\[\#FFF0F6\]\/60,
+html.dark .bg-\[\#FFF0F6\]\/50,
+html.dark .bg-\[\#FFF0F6\]\/40,
 html.dark .bg-\[\#FFF5F9\],
 html.dark .bg-\[\#FFF7FA\],
 html.dark .bg-\[\#FFF7FA\]\/90,
-html.dark .bg-\[\#FFF7FA\]\/85 {
+html.dark .bg-\[\#FFF7FA\]\/85,
+html.dark .bg-\[\#FFF8FB\],
+html.dark .bg-\[\#FFF9FB\],
+html.dark .bg-\[\#FFE4EF\],
+html.dark .bg-\[\#FFE3EF\],
+html.dark .bg-\[\#FFE3EE\],
+html.dark .bg-\[\#FFEAF2\],
+html.dark .bg-\[\#FFE8F1\],
+html.dark .bg-\[\#FCE4EE\],
+html.dark .bg-\[\#FCE6EE\],
+html.dark .bg-\[\#FAD8E6\],
+html.dark .bg-pink-50,
+html.dark .bg-pink-50\/70,
+html.dark .bg-pink-100 {
   background-color: #2a1826 !important;
 }
 
-/* Soft emerald/amber alert chips */
+/* Soft semantic tinted chips & panels */
 html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/30,
+html.dark .bg-emerald-50\/40,
+html.dark .bg-emerald-50\/50,
 html.dark .bg-emerald-50\/60,
 html.dark .bg-emerald-50\/70,
-html.dark .bg-emerald-100 {
+html.dark .bg-emerald-50\/80,
+html.dark .bg-emerald-100,
+html.dark .bg-\[\#ECFDF5\],
+html.dark .bg-\[\#DCFCE7\] {
   background-color: rgba(16, 185, 129, 0.16) !important;
 }
 
 html.dark .bg-amber-50,
+html.dark .bg-amber-50\/40,
+html.dark .bg-amber-50\/70,
+html.dark .bg-amber-50\/90,
 html.dark .bg-amber-100 {
   background-color: rgba(245, 158, 11, 0.16) !important;
 }
 
-html.dark .bg-rose-50 {
+html.dark .bg-rose-50,
+html.dark .bg-rose-50\/70,
+html.dark .bg-rose-100,
+html.dark .bg-red-50,
+html.dark .bg-red-50\/30,
+html.dark .bg-red-50\/40,
+html.dark .bg-red-100 {
   background-color: rgba(244, 63, 94, 0.16) !important;
 }
 
-/* Soft gradients on Hero / Promo Ticket / Banner Cards */
+html.dark .bg-blue-50,
+html.dark .bg-blue-50\/70,
+html.dark .bg-blue-100,
+html.dark .bg-sky-50,
+html.dark .bg-sky-100 {
+  background-color: rgba(59, 130, 246, 0.16) !important;
+}
+
+html.dark .bg-indigo-50,
+html.dark .bg-indigo-100,
+html.dark .bg-purple-50,
+html.dark .bg-purple-100 {
+  background-color: rgba(139, 92, 246, 0.16) !important;
+}
+
+html.dark .bg-teal-50\/70,
+html.dark .bg-teal-50,
+html.dark .bg-teal-100 {
+  background-color: rgba(20, 184, 166, 0.16) !important;
+}
+html.dark .border-teal-200,
+html.dark .border-teal-100,
+html.dark .border-teal-300 {
+  border-color: rgba(45, 212, 191, 0.35) !important;
+}
+html.dark .text-teal-900,
+html.dark .text-teal-800,
+html.dark .text-teal-700 {
+  color: #5eead4 !important;
+}
+
+/* Soft gradients on Hero / Promo Ticket / Location Bar / Banner Cards */
 html.dark .from-\[\#FFF0F6\],
-html.dark .from-\[\#FFF5F9\] {
-  --tw-gradient-from: #2a1625 var(--tw-gradient-from-position) !important;
+html.dark .from-\[\#FFF5F9\],
+html.dark .from-\[\#FCE4EE\] {
+  background-color: #171c26 !important;
+  background-image: linear-gradient(135deg, #2a1625 0%, #171c26 56%, #1f182a 100%) !important;
+}
+html.dark .from-\[\#ECFDF5\],
+html.dark .from-emerald-50 {
+  background-color: #171c26 !important;
+  background-image: linear-gradient(90deg, #122624 0%, #171c26 55%, #241724 100%) !important;
+}
+html.dark [data-testid="customer-location-offers-bar"] {
+  background: linear-gradient(90deg, #122624 0%, #171c26 54%, #241724 100%) !important;
+  border-color: #2a3242 !important;
+}
+/* Nearby Dhaka vector map banner: dark map theme + dark readable left scrim */
+html.dark #nearby-restaurants-map svg {
+  filter: invert(0.92) hue-rotate(180deg) saturate(0.85) brightness(0.82);
+}
+html.dark #nearby-restaurants-map > div.pointer-events-none {
+  background: linear-gradient(
+    to right,
+    rgba(20, 25, 35, 0.96) 0%,
+    rgba(20, 25, 35, 0.86) 52%,
+    rgba(20, 25, 35, 0.25) 100%
+  ) !important;
+}
+html.dark .from-\[\#F4F6F8\]\/95 {
+  background: linear-gradient(
+    to right,
+    rgba(20, 25, 35, 0.96) 0%,
+    rgba(20, 25, 35, 0.86) 52%,
+    rgba(20, 25, 35, 0.25) 100%
+  ) !important;
 }
 html.dark .via-\[\#FCE6EE\],
-html.dark .via-white {
+html.dark .via-\[\#FCE4EE\]\/55,
+html.dark .via-white,
+html.dark .via-white\/60 {
   --tw-gradient-via: #1d1828 var(--tw-gradient-via-position) !important;
 }
 html.dark .to-\[\#FAD8E6\],
-html.dark .to-\[\#FFEAF2\] {
+html.dark .to-\[\#FFEAF2\],
+html.dark .to-\[\#FFF7FA\],
+html.dark .to-\[\#ECFDF5\],
+html.dark .to-emerald-50,
+html.dark .to-emerald-50\/40,
+html.dark .to-emerald-50\/70,
+html.dark .to-neutral-100,
+html.dark .to-white {
   --tw-gradient-to: #171c26 var(--tw-gradient-to-position) !important;
 }
 
@@ -1110,18 +1238,35 @@ html.dark .samsung-edge-glitter-banner .text-\[\#C4135E\] {
   color: #ff6ba8 !important;
 }
 
-/* Custom Promo Banner inline light gradients & right-edge image fades */
+/* Custom Promo Banner inline light gradients, badges & right-edge image fades */
 html.dark [data-testid="custom-promo-banners-section"] article > div[style*="linear-gradient"] {
   background: linear-gradient(115deg, rgba(226, 27, 112, 0.16) 0%, #171c26 74%) !important;
 }
 html.dark [data-testid="custom-promo-banners-section"] article > div > div[style*="linear-gradient(to right"] {
   background: linear-gradient(to right, #171c26, transparent) !important;
 }
+html.dark [data-testid="custom-promo-banners-section"] article span[style*="color"] {
+  filter: none;
+}
 html.dark [data-testid="custom-promo-banners-section"] [data-testid^="banner-offer-time-left-"] {
   background-color: rgba(15, 18, 24, 0.86) !important;
 }
 html.dark [data-testid="custom-promo-banners-section"] [data-testid^="banner-offer-time-left-"] .text-\[\#2E3138\] {
   color: #e2e8f0 !important;
+}
+
+/* Offer countdown pill & animated gradient brightness on dark surfaces */
+html.dark .offer-time-color-effect {
+  border-color: color-mix(in srgb, var(--offer-time-c1) 48%, transparent) !important;
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--offer-time-c1) 20%, #171c26) 0%,
+    color-mix(in srgb, var(--offer-time-c2) 20%, #171c26) 100%
+  ) !important;
+  color: #e2e8f0 !important;
+}
+html.dark .offer-time-color-value {
+  filter: brightness(1.42) saturate(1.15) drop-shadow(0 0 6px color-mix(in srgb, var(--offer-time-c1) 30%, transparent));
 }
 
 /* Typography hierarchy */
@@ -1131,36 +1276,161 @@ html.dark .text-\[\#1F2937\],
 html.dark .text-neutral-900,
 html.dark .text-neutral-800,
 html.dark .text-gray-900,
-html.dark .text-gray-800 {
+html.dark .text-gray-800,
+html.dark .text-slate-900,
+html.dark .text-slate-800 {
   color: #f1f5f9 !important;
 }
 
 html.dark .text-neutral-700,
 html.dark .text-gray-700,
-html.dark .text-\[\#4A2535\] {
-  color: #cbd5e1 !important;
+html.dark .text-slate-700,
+html.dark .text-\[\#4A2535\],
+html.dark .text-\[\#4A2535\]\/80,
+html.dark .text-\[\#4A2535\]\/90,
+html.dark .text-\[\#4A2535\]\/70 {
+  color: #e2e8f0 !important;
+}
+
+html.dark footer button,
+html.dark footer a {
+  color: inherit;
 }
 
 html.dark .text-neutral-600,
 html.dark .text-neutral-500,
 html.dark .text-gray-600,
-html.dark .text-gray-500 {
+html.dark .text-gray-500,
+html.dark .text-slate-600,
+html.dark .text-slate-500 {
+  color: #a7b4c6 !important;
+}
+
+html.dark .text-neutral-400,
+html.dark .text-gray-400 {
   color: #94a3b8 !important;
 }
 
+/* Readable brand pink & inline accent colors on dark surfaces (without overriding solid buttons) */
+html.dark .text-\[\#E21B70\]:not(.bg-\[\#E21B70\]):not(.bg-\[\#C4135E\]),
+html.dark .text-\[\#E21B70\]\/60,
+html.dark .text-\[\#E21B70\]\/35,
+html.dark .text-\[\#C4135E\]:not(.bg-\[\#E21B70\]):not(.bg-\[\#C4135E\]),
+html.dark .text-\[\#B01053\],
+html.dark .text-\[\#9D174D\],
+html.dark [style^="color: rgb(226, 27, 112)"],
+html.dark [style*="; color: rgb(226, 27, 112)"],
+html.dark [style^="color: #e21b70" i],
+html.dark [style*="; color: #e21b70" i] {
+  color: #ff6fa9 !important;
+}
+html.dark [style^="color: rgb(15, 118, 110)"],
+html.dark [style*="; color: rgb(15, 118, 110)"],
+html.dark [style^="color: #0f766e" i],
+html.dark [style*="; color: #0f766e" i] {
+  color: #5eead4 !important;
+}
+html.dark .hover\:text-\[\#E21B70\]:hover,
+html.dark .hover\:text-\[\#C4135E\]:hover {
+  color: #ff8dbd !important;
+}
+html.dark .hover\:text-\[\#2E3138\]:hover,
+html.dark .hover\:text-neutral-900:hover,
+html.dark .hover\:text-neutral-800:hover {
+  color: #ffffff !important;
+}
+
+/* Keep high-contrast dark text on bright yellow/amber badges */
+html.dark .bg-yellow-300,
+html.dark .bg-yellow-400,
+html.dark .bg-amber-300,
+html.dark .bg-amber-400,
+html.dark .bg-\[\#FDE047\],
+html.dark .bg-\[\#FBBF24\] {
+  color: #111827 !important;
+}
+html.dark .bg-yellow-300 .text-\[\#2E3138\],
+html.dark .bg-yellow-400 .text-\[\#2E3138\],
+html.dark .bg-amber-300 .text-\[\#2E3138\],
+html.dark .bg-amber-400 .text-\[\#2E3138\],
+html.dark .bg-\[\#FDE047\] .text-\[\#2E3138\] {
+  color: #111827 !important;
+}
+
+/* Semantic accent colors on dark surfaces */
 html.dark .text-emerald-900,
 html.dark .text-emerald-800,
-html.dark .text-emerald-700 {
+html.dark .text-emerald-700,
+html.dark .text-\[\#16A34A\],
+html.dark .text-\[\#15803D\] {
   color: #6ee7b7 !important;
 }
 
+html.dark .text-amber-900,
 html.dark .text-amber-800,
 html.dark .text-amber-700 {
   color: #fcd34d !important;
 }
 
-html.dark .text-rose-700 {
+html.dark .text-rose-900,
+html.dark .text-rose-800,
+html.dark .text-rose-700,
+html.dark .text-red-900,
+html.dark .text-red-800,
+html.dark .text-red-700 {
   color: #fda4af !important;
+}
+
+html.dark .text-blue-900,
+html.dark .text-blue-800,
+html.dark .text-blue-700,
+html.dark .text-\[\#1A73E8\],
+html.dark .text-\[\#1a0dab\],
+html.dark .text-\[\#0084FF\] {
+  color: #93c5fd !important;
+}
+
+html.dark .text-sky-900,
+html.dark .text-sky-800,
+html.dark .text-sky-700 {
+  color: #7dd3fc !important;
+}
+
+html.dark .text-indigo-900,
+html.dark .text-indigo-800,
+html.dark .text-indigo-700 {
+  color: #a5b4fc !important;
+}
+
+html.dark .text-purple-900,
+html.dark .text-purple-800,
+html.dark .text-purple-700 {
+  color: #d8b4fe !important;
+}
+
+html.dark .text-pink-900,
+html.dark .text-pink-800,
+html.dark .text-pink-700 {
+  color: #f9a8d4 !important;
+}
+
+html.dark .text-orange-900,
+html.dark .text-orange-800,
+html.dark .text-orange-700 {
+  color: #fdba74 !important;
+}
+
+/* Keep solid dark-theme brand buttons crisp white & WCAG AA compliant */
+html.dark .bg-emerald-600 {
+  background-color: #047857 !important;
+}
+html.dark .bg-\[\#E21B70\] .text-white,
+html.dark .bg-\[\#C4135E\] .text-white,
+html.dark .bg-emerald-600 .text-white,
+html.dark .bg-rose-600 .text-white,
+html.dark .bg-blue-600 .text-white,
+html.dark .bg-teal-600 .text-white {
+  color: #ffffff !important;
 }
 
 /* Borders */
@@ -1173,13 +1443,36 @@ html.dark .border-neutral-200\/70,
 html.dark .border-neutral-300,
 html.dark .border-gray-100,
 html.dark .border-gray-200,
+html.dark .border-slate-200,
 html.dark .border-\[\#FBCFE8\],
 html.dark .border-\[\#F5C6D8\]\/70 {
   border-color: #2a3242 !important;
 }
+html.dark .border-blue-200,
+html.dark .border-blue-100,
+html.dark .border-sky-200 {
+  border-color: rgba(96, 165, 250, 0.35) !important;
+}
+html.dark .border-indigo-200,
+html.dark .border-purple-200 {
+  border-color: rgba(167, 139, 250, 0.35) !important;
+}
+html.dark .border-red-200,
+html.dark .border-rose-200 {
+  border-color: rgba(251, 113, 133, 0.35) !important;
+}
+html.dark .border-amber-200,
+html.dark .border-amber-300 {
+  border-color: rgba(251, 191, 36, 0.35) !important;
+}
+html.dark .border-emerald-200,
+html.dark .border-emerald-300 {
+  border-color: rgba(52, 211, 153, 0.35) !important;
+}
 
 html.dark .hover\:bg-neutral-50:hover,
-html.dark .hover\:bg-neutral-100:hover {
+html.dark .hover\:bg-neutral-100:hover,
+html.dark .hover\:bg-neutral-200\/60:hover {
   background-color: #242c3b !important;
 }
 
@@ -1199,7 +1492,7 @@ html.dark textarea {
 
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-  color: #64748b;
+  color: #94a3b8;
 }
 
 /* Subtle scrollbar in dark mode */

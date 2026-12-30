@@ -407,12 +407,26 @@ function MarketplaceApp() {
   });
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', nightMode);
+    const root = document.documentElement;
+    root.classList.add('theme-switching');
+    root.classList.toggle('dark', nightMode);
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        root.classList.remove('theme-switching');
+      });
+    });
     try {
       localStorage.setItem('foodron_theme', nightMode ? 'dark' : 'light');
     } catch {
       // ignore storage errors
     }
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      root.classList.remove('theme-switching');
+    };
   }, [nightMode]);
 
   // Cart state

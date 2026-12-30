@@ -294,6 +294,8 @@ interface DhakaMapPickerProps {
   liveDistanceKm?: number | null;
   liveEtaMinutes?: number | null;
   trackingStatus?: string;
+  customerTrail?: Array<{ lat: number; lng: number }>;
+  customerHeadingDeg?: number | null;
   telemetryBadgeClassName?: string;
   followControlsClassName?: string;
   extraRiders?: ExtraRiderMapPin[];
@@ -1774,6 +1776,86 @@ function GoogleMapPinButton({
   );
 }
 
+function CustomerTravelTrailOverlay({
+  trail,
+  headingDeg,
+  lang,
+}: {
+  trail?: Array<{ lat: number; lng: number }>;
+  headingDeg?: number | null;
+  lang: Lang;
+}) {
+  const map = useMap();
+  const mapsLib = useMapsLibrary('maps');
+  const linesRef = useRef<MapPolylineLike[]>([]);
+
+  useEffect(() => {
+    linesRef.current.forEach((p) => p.setMap(null));
+    linesRef.current = [];
+    if (!map || !trail || trail.length < 2) return;
+
+    const PolylineCtor = (
+      mapsLib as unknown as {
+        Polyline?: new (opts: Record<string, unknown>) => MapPolylineLike;
+      }
+    )?.Polyline;
+    if (!PolylineCtor) return;
+
+    const outer = new PolylineCtor({
+      path: trail,
+      geodesic: true,
+      strokeColor: '#FFFFFF',
+      strokeOpacity: 0.9,
+      strokeWeight: 7,
+      zIndex: 7,
+      map,
+    });
+    const inner = new PolylineCtor({
+      path: trail,
+      geodesic: true,
+      strokeColor: '#0D9488',
+      strokeOpacity: 0.96,
+      strokeWeight: 4,
+      zIndex: 8,
+      map,
+    });
+    linesRef.current = [outer, inner];
+
+    return () => {
+      linesRef.current.forEach((p) => p.setMap(null));
+      linesRef.current = [];
+    };
+  }, [map, mapsLib, trail]);
+
+  if (!trail || trail.length < 2) return null;
+  const startPt = trail[0];
+  const tipPt = trail[trail.length - 1];
+
+  return (
+    <>
+      <AdvancedMarker position={startPt} title={lang === 'bn' ? 'যাত্রা শুরুর স্থান' : 'Travel Start'}>
+        <div
+          data-testid="customer-travel-start-pin"
+          className="w-3.5 h-3.5 rounded-full bg-teal-600 border-2 border-white shadow-md"
+        />
+      </AdvancedMarker>
+      {typeof headingDeg === 'number' && Number.isFinite(headingDeg) && (
+        <AdvancedMarker position={tipPt} zIndex={96}>
+          <div
+            data-testid="customer-travel-heading-arrow"
+            className="pointer-events-none w-7 h-7 rounded-full bg-teal-600/20 flex items-center justify-center"
+            style={{ transform: `rotate(${Math.round(headingDeg)}deg)` }}
+          >
+            <svg viewBox="0 0 16 16" className="w-4 h-4 text-teal-700 drop-shadow" aria-hidden="true">
+              <path d="M8 1L13.5 13L8 10L2.5 13Z" fill="currentColor" stroke="#FFFFFF" strokeWidth="1" />
+            </svg>
+          </div>
+        </AdvancedMarker>
+      )}
+    </>
+  );
+}
+
 function GoogleMapInner({
   lang,
   center,
@@ -1792,6 +1874,8 @@ function GoogleMapInner({
   liveDistanceKm,
   liveEtaMinutes,
   trackingStatus,
+  customerTrail,
+  customerHeadingDeg,
   telemetryBadgeClassName,
   followControlsClassName,
   extraRiders,
@@ -1962,6 +2046,8 @@ function GoogleMapInner({
         liveDistanceKm={liveDistanceKm}
         liveEtaMinutes={liveEtaMinutes}
         trackingStatus={trackingStatus}
+        customerTrail={customerTrail}
+        customerHeadingDeg={customerHeadingDeg}
         telemetryBadgeClassName={telemetryBadgeClassName}
         extraRiders={extraRiders}
         onSelectRiderPin={onSelectRiderPin}
@@ -2345,6 +2431,13 @@ function GoogleMapInner({
             hideFallbackLine={Boolean(routeSummary)}
           />
         )}
+        {isGoogleMapsReady && customerTrail && customerTrail.length >= 2 && (
+          <CustomerTravelTrailOverlay
+            trail={customerTrail}
+            headingDeg={customerHeadingDeg}
+            lang={lang}
+          />
+        )}
       </GoogleMap>
       {animateRiderVehicle && riderPoint && (
         <div
@@ -2622,6 +2715,8 @@ function FallbackDhakaMap({
   liveDistanceKm,
   liveEtaMinutes,
   trackingStatus,
+  customerTrail,
+  customerHeadingDeg,
   telemetryBadgeClassName,
   followControlsClassName,
   extraRiders,
@@ -2997,6 +3092,48 @@ function FallbackDhakaMap({
       ).addTo(group);
     }
 
+    if (customerTrail && customerTrail.length >= 2) {
+      const trailLatLngs: [number, number][] = customerTrail.map((pt) => [pt.lat, pt.lng]);
+      L.polyline(trailLatLngs, {
+        color: '#FFFFFF',
+        weight: 7,
+        opacity: 0.9,
+      }).addTo(group);
+      L.polyline(trailLatLngs, {
+        color: '#0D9488',
+        weight: 4,
+        opacity: 0.96,
+      }).addTo(group);
+
+      const startPt = customerTrail[0];
+      const startIcon = L.divIcon({
+        className: 'foodora-customer-travel-start !bg-transparent !border-0',
+        html: `<div data-testid="customer-travel-start-pin" style="width:14px;height:14px;border-radius:9999px;background:#0D9488;border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,0.3);transform:translate(-50%,-50%);"></div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      });
+      L.marker([startPt.lat, startPt.lng], {
+        icon: startIcon,
+        interactive: false,
+        title: lang === 'bn' ? 'যাত্রা শুরুর স্থান' : 'Travel Start',
+      }).addTo(group);
+
+      if (typeof customerHeadingDeg === 'number' && Number.isFinite(customerHeadingDeg)) {
+        const tipPt = customerTrail[customerTrail.length - 1];
+        const headingIcon = L.divIcon({
+          className: 'foodora-customer-travel-heading !bg-transparent !border-0',
+          html: `<div data-testid="customer-travel-heading-arrow" style="width:28px;height:28px;border-radius:9999px;background:rgba(13,148,136,0.18);display:flex;align-items:center;justify-content:center;transform:translate(-50%,-50%) rotate(${Math.round(customerHeadingDeg)}deg);"><svg viewBox="0 0 16 16" style="width:16px;height:16px;color:#0F766E;" aria-hidden="true"><path d="M8 1L13.5 13L8 10L2.5 13Z" fill="currentColor" stroke="#FFFFFF" stroke-width="1"/></svg></div>`,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        });
+        L.marker([tipPt.lat, tipPt.lng], {
+          icon: headingIcon,
+          interactive: false,
+          zIndexOffset: 560,
+        }).addTo(group);
+      }
+    }
+
     if (showRiderZones && riderZones && riderZones.length > 0) {
       riderZones.forEach((z) => {
         const isEditable = editableZoneCode === z.zoneCode;
@@ -3258,6 +3395,8 @@ function FallbackDhakaMap({
     lang,
     interactive,
     animateRiderVehicle,
+    customerTrail,
+    customerHeadingDeg,
   ]);
 
   // Dedicated 60fps animated vehicle marker for OpenStreetMap / Leaflet (avoids layer rebuild flicker)
@@ -3934,6 +4073,8 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
         liveDistanceKm={props.liveDistanceKm}
         liveEtaMinutes={props.liveEtaMinutes}
         trackingStatus={props.trackingStatus}
+        customerTrail={props.customerTrail}
+        customerHeadingDeg={props.customerHeadingDeg}
         telemetryBadgeClassName={props.telemetryBadgeClassName}
         followControlsClassName={props.followControlsClassName}
         extraRiders={props.extraRiders}
@@ -3988,6 +4129,8 @@ export function DhakaMapPicker(props: DhakaMapPickerProps) {
             liveDistanceKm={props.liveDistanceKm}
             liveEtaMinutes={props.liveEtaMinutes}
             trackingStatus={props.trackingStatus}
+            customerTrail={props.customerTrail}
+            customerHeadingDeg={props.customerHeadingDeg}
             telemetryBadgeClassName={props.telemetryBadgeClassName}
             followControlsClassName={props.followControlsClassName}
             extraRiders={props.extraRiders}
