@@ -2,10 +2,16 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Bike,
+  Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Copy,
   CreditCard,
   Heart,
   Mail,
+  Minus,
+  Plus,
   ShieldCheck,
   ShoppingBag,
   StickyNote,
@@ -13,6 +19,7 @@ import {
   Tag,
   Trash2,
   Truck,
+  Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
@@ -40,6 +47,10 @@ import {
   parseCustomRiderTipInput,
   RIDER_TIP_PRESETS,
 } from '../lib/rider-tip';
+import {
+  calculateBillSplit,
+  formatBillSplitShareText,
+} from '../lib/storefront-enhancements';
 import {
   formatScheduledDeliveryLabel,
   getAvailableDeliverySlots,
@@ -191,6 +202,9 @@ export function CartCheckoutDrawer({
     restaurant ||
     allRestaurants?.find((r) => r.id === cartItems[0]?.restaurantId) ||
     null;
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [splitPeople, setSplitPeople] = useState(2);
+  const [splitCopied, setSplitCopied] = useState(false);
   const selectableGateways = React.useMemo(() => {
     const source =
       paymentGateways && paymentGateways.length > 0
@@ -1064,6 +1078,138 @@ export function CartCheckoutDrawer({
                     </span>
                   </div>
                 </div>
+
+                {/* Group Order Bill Splitter */}
+                {(() => {
+                  const split = calculateBillSplit(financials.customerTotalCost, splitPeople);
+                  const totalItemCount = cartItems.reduce((acc, i) => acc + (i.quantity || 1), 0);
+                  return (
+                    <div
+                      data-testid="bill-splitter-panel"
+                      className="mt-2 rounded-xl border border-neutral-200 bg-neutral-50 overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        data-testid="bill-splitter-toggle"
+                        aria-expanded={splitOpen}
+                        onClick={() => setSplitOpen((v) => !v)}
+                        className="w-full flex items-center justify-between px-3 py-2 text-xs font-bold text-[#2E3138] hover:bg-neutral-100 transition-colors cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-[#E21B70]" />
+                          {lang === 'bn'
+                            ? 'বন্ধুদের সাথে বিল ভাগ করুন'
+                            : 'Split Bill with Friends'}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#E21B70] tabular-nums">
+                          <span>
+                            {formatBdt(split.perPersonRoundedUp, lang)}/
+                            {lang === 'bn' ? 'জন' : 'person'}
+                          </span>
+                          {splitOpen ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                        </span>
+                      </button>
+                      {splitOpen && (
+                        <div className="px-3 pb-3 pt-1.5 border-t border-neutral-200 space-y-2.5 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="text-neutral-600 font-medium">
+                              {lang === 'bn' ? 'মোট সদস্য সংখ্যা' : 'Number of people'}
+                            </span>
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                data-testid="bill-split-dec"
+                                aria-label={lang === 'bn' ? 'সদস্য কমান' : 'Decrease people'}
+                                disabled={splitPeople <= 2}
+                                onClick={() => setSplitPeople((n) => Math.max(2, n - 1))}
+                                className="w-7 h-7 rounded-lg bg-white border border-neutral-200 hover:border-[#E21B70] disabled:opacity-40 inline-flex items-center justify-center text-[#2E3138] cursor-pointer"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span
+                                data-testid="bill-split-count"
+                                className="w-6 text-center font-extrabold tabular-nums text-[#2E3138]"
+                              >
+                                {split.peopleCount}
+                              </span>
+                              <button
+                                type="button"
+                                data-testid="bill-split-inc"
+                                aria-label={lang === 'bn' ? 'সদস্য বাড়ান' : 'Increase people'}
+                                disabled={splitPeople >= 20}
+                                onClick={() => setSplitPeople((n) => Math.min(20, n + 1))}
+                                className="w-7 h-7 rounded-lg bg-white border border-neutral-200 hover:border-[#E21B70] disabled:opacity-40 inline-flex items-center justify-center text-[#2E3138] cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between rounded-lg bg-white border border-neutral-200 px-2.5 py-2">
+                            <div>
+                              <p className="text-[10px] font-bold uppercase tracking-wide text-neutral-500">
+                                {lang === 'bn' ? 'প্রতি জনের অংশ' : 'Each person pays'}
+                              </p>
+                              {split.remainder > 0 && (
+                                <p className="text-[10px] text-neutral-500">
+                                  {lang === 'bn'
+                                    ? `রাউন্ডিং: +৳${split.remainder}`
+                                    : `Includes rounding (+৳${split.remainder})`}
+                                </p>
+                              )}
+                            </div>
+                            <span
+                              data-testid="bill-split-share"
+                              className="text-base font-extrabold text-[#E21B70] tabular-nums"
+                            >
+                              {formatBdt(split.perPersonRoundedUp, lang)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            data-testid="bill-split-copy"
+                            onClick={() => {
+                              const text = formatBillSplitShareText({
+                                restaurantName:
+                                  (lang === 'bn'
+                                    ? primaryRestaurant?.nameBn || primaryRestaurant?.name
+                                    : primaryRestaurant?.name) || 'Foodron BD',
+                                itemCount: totalItemCount,
+                                split,
+                                lang,
+                              });
+                              navigator.clipboard?.writeText(text)?.catch(() => {});
+                              setSplitCopied(true);
+                              window.setTimeout(() => setSplitCopied(false), 2000);
+                            }}
+                            className={`w-full py-1.5 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                              splitCopied
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                : 'bg-white border-neutral-200 hover:border-[#E21B70] text-[#2E3138]'
+                            }`}
+                          >
+                            {splitCopied ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                {lang === 'bn' ? 'কপি হয়েছে!' : 'Copied for Sharing!'}
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                {lang === 'bn'
+                                  ? 'বিল হিসাব কপি করুন'
+                                  : 'Copy Split Summary'}
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {primaryRestaurant && (() => {

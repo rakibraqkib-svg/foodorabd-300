@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getDualGlowStyle } from './lib/dual-glow';
 import { buildRestaurantCuisinePills } from './lib/restaurant-cuisine-pills';
 import {
+  loadRecentlyViewedSlugs,
+  pushRecentlyViewedSlug,
+  saveRecentlyViewedSlugs,
+} from './lib/storefront-enhancements';
+import {
   AlertCircle,
   ArrowUp,
   Bell,
@@ -17,6 +22,7 @@ import {
   ExternalLink,
   Filter,
   Heart,
+  History,
   KeyRound,
   LayoutGrid,
   Loader2,
@@ -52,6 +58,7 @@ import {
 import { AddressSearchInput, saveRecentAddress } from './components/AddressSearchInput';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AiHelpWidget } from './components/AiHelpWidget';
+import { ScrollToTopButton } from './components/ScrollToTopButton';
 import { BrandLogo } from './components/BrandLogo';
 import { RestaurantLogoBadge } from './components/RestaurantLogoBadge';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
@@ -454,6 +461,9 @@ function MarketplaceApp() {
 
   // Favorites, Notifications, Auth Modal, Toast
   const [favoriteIds, setFavoriteIds] = useState<number[]>([]);
+  const [recentlyViewedSlugs, setRecentlyViewedSlugs] = useState<string[]>(() =>
+    loadRecentlyViewedSlugs()
+  );
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const knownNotifIdsRef = useRef<Set<number>>(new Set());
   const hasHydratedNotifsRef = useRef<boolean>(false);
@@ -751,7 +761,7 @@ function MarketplaceApp() {
   const loadStorefront = useCallback(async () => {
     setLoadingStore(true);
     try {
-      const [cfgRes, restRes, prodRes, coupRes, saRes] = await Promise.all([
+      const [cfgRes, restRes, prodRes, coupRes, saRes] = await Promise.allSettled([
         apiFetch<{
           mapsApiKey: string;
           settings?: PlatformSettings | null;
@@ -761,26 +771,44 @@ function MarketplaceApp() {
           featuredActiveOrder?: TrackedOrderShortcut | null;
         }>('/api/public-config'),
         apiFetch<{ restaurants: Restaurant[] }>('/api/restaurants'),
-        apiFetch<{ products: StorefrontProduct[] }>('/api/products').catch(() => ({ products: [] })),
+        apiFetch<{ products: StorefrontProduct[] }>('/api/products'),
         apiFetch<{ coupons: Coupon[] }>('/api/coupons'),
-        apiFetch<{ serviceAreas?: FoodronServiceAreaItem[] }>('/api/service-areas').catch(() => ({
-          serviceAreas: [],
-        })),
+        apiFetch<{ serviceAreas?: FoodronServiceAreaItem[] }>('/api/service-areas'),
       ]);
-      setMapsApiKey(
-        cfgRes.mapsApiKey || (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || ''
-      );
-      setPublicSettings(cfgRes.settings || null);
-      setPublicGateways(cfgRes.paymentGateways || []);
-      setDeliveryFinancialConfig(
-        cfgRes.deliveryFinancialConfig || cfgRes.settings?.deliveryFinancialConfig || null
-      );
-      setDhakaZoneCoverage(cfgRes.dhakaZoneCoverage || []);
-      setServiceAreas(Array.isArray(saRes.serviceAreas) ? saRes.serviceAreas : []);
-      setFeaturedActiveOrder(cfgRes.featuredActiveOrder || null);
-      setRestaurants(restRes.restaurants);
-      setStorefrontProducts(prodRes.products || []);
-      setCoupons(coupRes.coupons);
+      if (cfgRes.status === 'fulfilled') {
+        const cfg = cfgRes.value;
+        setMapsApiKey(
+          cfg.mapsApiKey || (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || ''
+        );
+        setPublicSettings(cfg.settings || null);
+        setPublicGateways(cfg.paymentGateways || []);
+        setDeliveryFinancialConfig(
+          cfg.deliveryFinancialConfig || cfg.settings?.deliveryFinancialConfig || null
+        );
+        setDhakaZoneCoverage(cfg.dhakaZoneCoverage || []);
+        setFeaturedActiveOrder(cfg.featuredActiveOrder || null);
+      } else {
+        setMapsApiKey((import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '');
+      }
+      if (saRes.status === 'fulfilled') {
+        setServiceAreas(Array.isArray(saRes.value.serviceAreas) ? saRes.value.serviceAreas : []);
+      }
+      if (restRes.status === 'fulfilled') {
+        setRestaurants(restRes.value.restaurants);
+      }
+      if (prodRes.status === 'fulfilled') {
+        setStorefrontProducts(prodRes.value.products || []);
+      }
+      if (coupRes.status === 'fulfilled') {
+        setCoupons(coupRes.value.coupons);
+      }
+      if (
+        cfgRes.status === 'rejected' &&
+        restRes.status === 'rejected' &&
+        coupRes.status === 'rejected'
+      ) {
+        console.error('Failed to load storefront data:', cfgRes.reason || restRes.reason);
+      }
     } catch (err) {
       console.error('Failed to load storefront data:', err);
     } finally {
@@ -1202,6 +1230,95 @@ function MarketplaceApp() {
     }
   }, [storefrontProducts, restaurants, sc, lang, view, detailData]);
 
+  // Real-time storefront analytics beacon (anonymous session ID, non-blocking)
+  const sendRealtimeAnalyticsEvent = useCallback(
+    (
+      eventType:
+        | 'page_view'
+        | 'heartbeat'
+        | 'restaurant_view'
+        | 'search'
+        | 'add_to_cart'
+        | 'order_placed',
+      path: string,
+      label?: string
+    ) => {
+      try {
+        const key = 'foodron_analytics_sid_v1';
+        let sid = window.sessionStorage.getItem(key) || '';
+        if (!sid || sid.length < 6) {
+          sid = `sid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+          window.sessionStorage.setItem(key, sid);
+        }
+        const isMobile =
+          window.innerWidth < 768 ||
+          /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+        const payload = JSON.stringify({
+          sessionId: sid,
+          eventType,
+          path,
+          label: label || '',
+          device: isMobile ? 'mobile' : 'desktop',
+          referrer: document.referrer || '',
+        });
+        fetch('/api/analytics/track', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          keepalive: true,
+        }).catch(() => {
+          // silent non-blocking telemetry
+        });
+      } catch {
+        // ignore storage/network failures
+      }
+    },
+    []
+  );
+
+  const lastTrackedPathRef = useRef<string>('');
+  useEffect(() => {
+    const viewPath =
+      view.type === 'home'
+        ? '/'
+        : view.type === 'restaurant'
+        ? `/restaurant/${view.slug}`
+        : `/${view.type}`;
+    const viewLabel =
+      view.type === 'home'
+        ? 'Home Storefront'
+        : view.type === 'restaurant'
+        ? detailData?.restaurant?.slug === view.slug
+          ? detailData.restaurant.name
+          : view.slug
+        : view.type === 'tracking'
+        ? 'Order Tracking'
+        : view.type === 'customer'
+        ? 'Customer Account'
+        : view.type === 'vendor'
+        ? 'Partner Dashboard'
+        : view.type === 'rider'
+        ? 'Rider Hub'
+        : 'Admin Console';
+
+    if (lastTrackedPathRef.current !== viewPath) {
+      lastTrackedPathRef.current = viewPath;
+      sendRealtimeAnalyticsEvent(
+        view.type === 'restaurant' ? 'restaurant_view' : 'page_view',
+        viewPath,
+        viewLabel
+      );
+    }
+
+    const heartbeatTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        sendRealtimeAnalyticsEvent('heartbeat', viewPath, viewLabel);
+      }
+    }, 30_000);
+
+    return () => window.clearInterval(heartbeatTimer);
+  }, [view, detailData?.restaurant?.name, detailData?.restaurant?.slug, sendRealtimeAnalyticsEvent]);
+
   // Load favorites, notifications & latest active order when user session is active
   const prevUserUidRef = useRef<string | null>(null);
 
@@ -1582,6 +1699,11 @@ function MarketplaceApp() {
   };
 
   const openRestaurant = useCallback(async (slug: string) => {
+    setRecentlyViewedSlugs((prev) => {
+      const next = pushRecentlyViewedSlug(prev, slug, 6);
+      saveRecentlyViewedSlugs(next);
+      return next;
+    });
     setView({ type: 'restaurant', slug });
     setLoadingDetail(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1621,6 +1743,7 @@ function MarketplaceApp() {
     }
     setCartRestaurant(restaurant);
     setCartItems((prev) => [...prev, item]);
+    sendRealtimeAnalyticsEvent('add_to_cart', `/restaurant/${restaurant.slug}`, item.name);
     showToast(
       lang === 'bn' ? `${item.nameBn} কার্টে যোগ হয়েছে` : `${item.name} added to cart`
     );
@@ -3916,7 +4039,7 @@ function MarketplaceApp() {
               {sc.showPromoTicket && (
                 <div
                   data-quad-stagger="1"
-                  className="rounded-2xl live-offer-dual-glow quad-glow-color-cycle transition-transform duration-200 hover:-translate-y-0.5"
+                  className="rounded-2xl live-offer-dual-glow quad-glow-color-cycle card-hover-effect"
                 >
                   <div className="relative z-[1] rounded-[15px] bg-gradient-to-br from-[#FFF5F9] via-white to-[#FFEAF2] text-[#2E3138] p-3.5 xl:p-4 space-y-2.5 xl:space-y-3">
                     <div className="bg-white/95 text-[#2E3138] rounded-xl p-3 border border-[#FBCFE8] hover:border-[#E21B70]/45 flex items-center justify-between gap-2 shadow-2xs transition-colors">
@@ -5144,7 +5267,7 @@ function MarketplaceApp() {
                           type="button"
                           data-testid={`location-offer-chip-${item.restaurant.id}`}
                           onClick={() => openRestaurant(item.restaurant.slug)}
-                          className="shrink-0 rounded-xl live-offer-dual-glow-sm text-left transition-transform duration-200 hover:-translate-y-0.5 cursor-pointer"
+                          className="shrink-0 rounded-xl live-offer-dual-glow-sm text-left card-hover-effect cursor-pointer"
                         >
                           <div className="relative z-[1] flex items-center gap-2.5 px-3 py-2 rounded-[11px] bg-white">
                             <img
@@ -5293,7 +5416,7 @@ function MarketplaceApp() {
                       return (
                         <article
                           key={product.id}
-                          className="w-[72vw] max-w-[265px] shrink-0 snap-start sm:w-auto sm:max-w-none group bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70]/45 hover:shadow-md transition-all overflow-hidden flex flex-col"
+                          className="w-[72vw] max-w-[265px] shrink-0 snap-start sm:w-auto sm:max-w-none group bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70]/45 card-hover-effect overflow-hidden flex flex-col"
                         >
                           <div className="p-2.5 pb-0">
                             <div
@@ -5613,7 +5736,7 @@ function MarketplaceApp() {
                           <div
                             key={c.id}
                             data-quad-stagger={String((idx % 3) + 1)}
-                            className="w-[82vw] max-w-[310px] shrink-0 snap-start sm:w-auto sm:max-w-none rounded-2xl live-offer-dual-glow quad-glow-color-cycle group transition-transform duration-200 hover:-translate-y-1"
+                            className="w-[82vw] max-w-[310px] shrink-0 snap-start sm:w-auto sm:max-w-none rounded-2xl live-offer-dual-glow quad-glow-color-cycle group card-hover-effect"
                           >
                             <div
                               style={{
@@ -5697,6 +5820,80 @@ function MarketplaceApp() {
               )}
                 </>
               )}
+
+              {/* Recently Viewed Restaurants Strip (persisted in localStorage) */}
+              {!searchQuery.trim() && (() => {
+                const recentRestaurants = recentlyViewedSlugs
+                  .map((s) => restaurants.find((r) => r.slug === s))
+                  .filter((r): r is Restaurant => Boolean(r));
+                if (recentRestaurants.length === 0) return null;
+                return (
+                  <section
+                    data-testid="recently-viewed-section"
+                    className="space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-base sm:text-lg font-extrabold text-[#2E3138] inline-flex items-center gap-2 tracking-tight">
+                        <History className="w-4 h-4 text-[#E21B70]" />
+                        {lang === 'bn' ? 'সম্প্রতি দেখেছেন' : 'Recently Viewed'}
+                      </h2>
+                      <button
+                        type="button"
+                        data-testid="clear-recently-viewed-btn"
+                        onClick={() => {
+                          setRecentlyViewedSlugs([]);
+                          saveRecentlyViewedSlugs([]);
+                        }}
+                        className="text-xs font-semibold text-neutral-500 hover:text-[#E21B70] transition-colors cursor-pointer"
+                      >
+                        {lang === 'bn' ? 'মুছুন' : 'Clear'}
+                      </button>
+                    </div>
+                    <div className="flex gap-3 overflow-x-auto pb-1.5 no-scrollbar">
+                      {recentRestaurants.map((rest) => {
+                        const live = computeRestaurantLiveStatus(rest);
+                        return (
+                          <button
+                            key={rest.slug}
+                            type="button"
+                            data-testid={`recently-viewed-card-${rest.slug}`}
+                            onClick={() => openRestaurant(rest.slug)}
+                            className="w-[215px] shrink-0 text-left rounded-xl bg-white border border-neutral-200 hover:border-[#E21B70]/45 p-2 flex items-center gap-2.5 card-hover-effect cursor-pointer"
+                          >
+                            <img
+                              src={rest.coverUrl}
+                              alt={rest.name}
+                              referrerPolicy="no-referrer"
+                              className="w-12 h-12 rounded-lg object-cover shrink-0 bg-neutral-100"
+                            />
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <p className="text-xs font-extrabold text-[#2E3138] truncate">
+                                {lang === 'bn' ? rest.nameBn || rest.name : rest.name}
+                              </p>
+                              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-neutral-500">
+                                <span className="inline-flex items-center gap-0.5 text-amber-600 tabular-nums">
+                                  <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                                  {Number(rest.rating || 4.5).toFixed(1)}
+                                </span>
+                                <span>·</span>
+                                <span
+                                  className={
+                                    live.code === 'open_now'
+                                      ? 'text-emerald-700'
+                                      : 'text-neutral-500'
+                                  }
+                                >
+                                  {lang === 'bn' ? live.labelBn : live.labelEn}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })()}
 
               {/* All Restaurants / Shops Grid */}
               <section className="space-y-4">
@@ -5893,10 +6090,10 @@ function MarketplaceApp() {
                           key={rest.id}
                           data-testid={`restaurant-card-${rest.slug}`}
                           onClick={() => openRestaurant(rest.slug)}
-                          className={`w-[70vw] max-w-[260px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col rounded-2xl transition-all hover:-translate-y-0.5 ${
+                          className={`w-[70vw] max-w-[260px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col rounded-2xl card-hover-effect ${
                             variant === 'open'
                               ? 'live-offer-dual-glow'
-                              : 'p-2 bg-white border border-neutral-200 hover:border-[#E21B70]/45 hover:shadow-md'
+                              : 'p-2 bg-white border border-neutral-200 hover:border-[#E21B70]/45'
                           }`}
                         >
                           <div
@@ -6019,10 +6216,10 @@ function MarketplaceApp() {
                           key={rest.id}
                           data-testid={`restaurant-card-${rest.slug}`}
                           onClick={() => openRestaurant(rest.slug)}
-                          className={`w-[76vw] max-w-[295px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col rounded-2xl transition-all hover:-translate-y-0.5 ${
+                          className={`w-[76vw] max-w-[295px] shrink-0 snap-start sm:w-auto sm:max-w-none group cursor-pointer flex flex-col rounded-2xl card-hover-effect ${
                             variant === 'open'
                               ? 'live-offer-dual-glow'
-                              : 'p-2.5 bg-white border border-neutral-200 hover:border-[#E21B70]/45 hover:shadow-md'
+                              : 'p-2.5 bg-white border border-neutral-200 hover:border-[#E21B70]/45'
                           }`}
                         >
                           <div
@@ -6831,6 +7028,11 @@ function MarketplaceApp() {
             restaurantName: meta?.restaurantName,
             customerUid: user?.uid || '',
           });
+          sendRealtimeAnalyticsEvent(
+            'order_placed',
+            '/tracking',
+            meta?.restaurantName || meta?.orderNumber || 'Order'
+          );
           setView({ type: 'tracking', orderId, token: trackingToken });
           void loadUserSignals();
           void refreshPublicBanner();
@@ -8588,6 +8790,15 @@ function MarketplaceApp() {
           supportEmail={sc.supportEmail}
         />
       )}
+
+      {/* Floating Scroll-to-Top Button with progress ring across storefront & dashboards */}
+      <ScrollToTopButton
+        lang={lang}
+        accentColor={sc.accentColor}
+        hasLiveChatDock={view.type !== 'vendor' && view.type !== 'admin' && view.type !== 'rider'}
+        hasMobileCartBar={totalCartItems > 0 && !cartOpen && view.type !== 'tracking'}
+        isRestaurantView={view.type === 'restaurant'}
+      />
 
       {/* Audio Autoplay Unlock Prompt (only appears if browser blocked alert sound before click) */}
       {audioNeedsUnlock && orderSoundEnabled && (

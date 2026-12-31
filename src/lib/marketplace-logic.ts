@@ -7933,7 +7933,7 @@ export function resolveAbsoluteSeoUrl(
   urlOrPath?: string | null,
   fallbackPath = '/og-banner.jpg'
 ): string {
-  const cleanOrigin = String(origin || 'https://foodron.vercel.app').replace(/\/+$/, '');
+  const cleanOrigin = String(origin || 'https://foodronbd.vercel.app').replace(/\/+$/, '');
   const safeFallback = fallbackPath.startsWith('/') ? fallbackPath : `/${fallbackPath}`;
   const raw = String(urlOrPath || '').trim();
   if (!raw || raw.startsWith('/src/assets/') || raw.startsWith('data:')) {
@@ -7989,7 +7989,7 @@ export function buildDefaultSeoJsonLdGraph(params: {
     reviewCount?: number | null;
   }>;
 }): Record<string, unknown>[] {
-  const cleanOrigin = String(params.origin || 'https://foodron.vercel.app').replace(/\/+$/, '');
+  const cleanOrigin = String(params.origin || 'https://foodronbd.vercel.app').replace(/\/+$/, '');
   const brand = String(params.brandName || 'Foodron BD').trim() || 'Foodron BD';
   const restaurantNodes = (params.restaurants || []).slice(0, 14).map((r) => ({
     '@type': r.storeType === 'shop' ? 'GroceryStore' : 'Restaurant',
@@ -8127,7 +8127,7 @@ export function buildProductRichJsonLdNode(params: {
   rating?: number | string | null;
   reviewCount?: number | null;
 }): Record<string, unknown> {
-  const cleanOrigin = String(params.origin || 'https://foodron.vercel.app').replace(/\/+$/, '');
+  const cleanOrigin = String(params.origin || 'https://foodronbd.vercel.app').replace(/\/+$/, '');
   const itemUrl = `${cleanOrigin}/?restaurant=${encodeURIComponent(params.restaurantSlug)}`;
   const effectivePrice =
     params.discountPrice && params.discountPrice > 0 && params.discountPrice < params.price

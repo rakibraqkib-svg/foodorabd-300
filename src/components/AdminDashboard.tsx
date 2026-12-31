@@ -52,6 +52,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, getAuthToken } from '../lib/api';
+import { AdminSeoSection } from './AdminSeoSection';
 import { BANGLADESH_AREAS, DHAKA_DELIVERY_ZONES, getBangladeshAreaSelectPresets } from '../lib/i18n';
 import {
   emitLocalRealtimeSignal,
@@ -406,6 +407,7 @@ export function AdminDashboard({
   const [tab, setTab] = useState<
     | 'overview'
     | 'frontend'
+    | 'seo'
     | 'backend'
     | 'products'
     | 'restaurants'
@@ -3510,21 +3512,35 @@ export function AdminDashboard({
 
       {/* Platform KPI Strip */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 tabular-nums">
-        <div className="bg-white rounded-2xl border border-neutral-200 p-4">
-          <p className="text-xs text-neutral-500">{lang === 'bn' ? 'মোট GMV' : 'Gross Merchandise Value'}</p>
+        <button
+          type="button"
+          onClick={() => setTab('finance')}
+          className="text-left bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70] p-4 transition-colors cursor-pointer card-hover-effect"
+        >
+          <p className="text-xs text-neutral-500 flex items-center justify-between gap-1">
+            <span>{lang === 'bn' ? 'মোট GMV' : 'Gross Merchandise Value'}</span>
+            <span className="text-[10px] font-bold text-[#E21B70]">→</span>
+          </p>
           <p className="text-2xl font-bold text-[#2E3138] mt-1">{formatBdt(gmv, lang)}</p>
-        </div>
-        <div className="bg-white rounded-2xl border border-neutral-200 p-4">
-          <p className="text-xs text-neutral-500">{lang === 'bn' ? 'প্ল্যাটফর্ম কমিশন' : 'Net Commission'}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('finance')}
+          className="text-left bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70] p-4 transition-colors cursor-pointer card-hover-effect"
+        >
+          <p className="text-xs text-neutral-500 flex items-center justify-between gap-1">
+            <span>{lang === 'bn' ? 'প্ল্যাটফর্ম কমিশন' : 'Net Commission'}</span>
+            <span className="text-[10px] font-bold text-[#E21B70]">→</span>
+          </p>
           <p className="text-2xl font-bold text-[#E21B70] mt-1">{formatBdt(netCommission, lang)}</p>
-        </div>
+        </button>
         <button
           type="button"
           onClick={() => {
             setTab('orders');
             setOrderFilter('active');
           }}
-          className="text-left bg-gradient-to-br from-[#FFF0F6] to-white rounded-2xl border border-[#E21B70]/30 hover:border-[#E21B70] p-4 transition-colors"
+          className="text-left bg-gradient-to-br from-[#FFF0F6] to-white rounded-2xl border border-[#E21B70]/30 hover:border-[#E21B70] p-4 transition-colors cursor-pointer card-hover-effect"
         >
           <p className="text-xs text-[#E21B70] font-semibold flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -3532,18 +3548,32 @@ export function AdminDashboard({
           </p>
           <p className="text-2xl font-bold text-[#2E3138] mt-1">{activeDeliveryOrders.length}</p>
         </button>
-        <div className="bg-white rounded-2xl border border-neutral-200 p-4">
-          <p className="text-xs text-neutral-500">{lang === 'bn' ? 'মোট পণ্য (মেনু)' : 'Total Menu Products'}</p>
+        <button
+          type="button"
+          onClick={() => setTab('products')}
+          className="text-left bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70] p-4 transition-colors cursor-pointer card-hover-effect"
+        >
+          <p className="text-xs text-neutral-500 flex items-center justify-between gap-1">
+            <span>{lang === 'bn' ? 'মোট পণ্য (মেনু)' : 'Total Menu Products'}</span>
+            <span className="text-[10px] font-bold text-[#E21B70]">→</span>
+          </p>
           <p className="text-2xl font-bold text-[#2E3138] mt-1">{products.length}</p>
-        </div>
-        <div className="bg-white rounded-2xl border border-neutral-200 p-4">
-          <p className="text-xs text-neutral-500">{lang === 'bn' ? 'অনুমোদনের অপেক্ষায়' : 'Pending Approvals'}</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('restaurants')}
+          className="text-left bg-white rounded-2xl border border-neutral-200 hover:border-amber-500 p-4 transition-colors cursor-pointer card-hover-effect"
+        >
+          <p className="text-xs text-neutral-500 flex items-center justify-between gap-1">
+            <span>{lang === 'bn' ? 'অনুমোদনের অপেক্ষায়' : 'Pending Approvals'}</span>
+            <span className="text-[10px] font-bold text-amber-600">→</span>
+          </p>
           <p className="text-2xl font-bold text-amber-600 mt-1">{pendingCount}</p>
-        </div>
+        </button>
         <button
           type="button"
           onClick={() => setTab('riders')}
-          className="text-left bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70] p-4 transition-colors"
+          className="text-left bg-white rounded-2xl border border-neutral-200 hover:border-[#E21B70] p-4 transition-colors cursor-pointer card-hover-effect"
         >
           <p className="text-xs text-neutral-500 flex items-center justify-between">
             <span>{lang === 'bn' ? 'সক্রিয় রাইডার' : 'Active Riders'}</span>
@@ -3560,6 +3590,7 @@ export function AdminDashboard({
         {[
           { id: 'overview' as const, labelBn: 'সিস্টেম কন্ট্রোল ও এক্সপোর্ট', labelEn: 'System Control & Export', icon: Sliders },
           { id: 'frontend' as const, labelBn: 'ফ্রন্টএন্ড কন্ট্রোল', labelEn: 'Frontend Control', icon: LayoutTemplate },
+          { id: 'seo' as const, labelBn: 'SEO ও অ্যানালিটিক্স', labelEn: 'SEO & Analytics', icon: Globe },
           { id: 'backend' as const, labelBn: 'ব্যাকএন্ড কন্ট্রোল', labelEn: 'Backend Control', icon: Server },
           { id: 'products' as const, labelBn: 'প্রোডাক্ট আপলোড ও এডিট', labelEn: 'Products & Catalog', icon: Package },
           {
@@ -5436,6 +5467,22 @@ export function AdminDashboard({
             </div>
           </div>
         </div>
+      ) : tab === 'seo' ? (
+        <AdminSeoSection
+          lang={lang}
+          storefrontForm={storefrontForm}
+          setStorefrontForm={setStorefrontForm}
+          onSave={handleSaveFrontendConfig}
+          saving={savingFrontend}
+          seoCheckResult={seoCheckResult}
+          setSeoCheckResult={setSeoCheckResult}
+          checkingSeo={checkingSeo}
+          setCheckingSeo={setCheckingSeo}
+          setErrorMsg={setErrorMsg}
+          restaurantsCount={restaurantStores.length}
+          shopsCount={shopStores.length}
+          productsCount={products.length}
+        />
       ) : tab === 'frontend' ? (
         <form onSubmit={handleSaveFrontendConfig} className="space-y-6">
           <div className="bg-white rounded-2xl border border-neutral-200 p-5 flex flex-wrap items-center justify-between gap-4">
@@ -6257,6 +6304,14 @@ export function AdminDashboard({
                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
                     <button
                       type="button"
+                      onClick={() => setTab('seo')}
+                      className="px-2.5 py-1 rounded-lg bg-[#E21B70] text-white font-bold inline-flex items-center gap-1 hover:bg-[#C4135E] cursor-pointer"
+                    >
+                      <Globe className="w-3 h-3" />
+                      <span>{lang === 'bn' ? 'পূর্ণ SEO ও অ্যানালিটিক্স ট্যাব খুলুন →' : 'Open Full SEO & Analytics Tab →'}</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         setStorefrontForm({
                           ...storefrontForm,
@@ -6549,7 +6604,7 @@ export function AdminDashboard({
                           const sitemapUrl = `${
                             typeof window !== 'undefined'
                               ? window.location.origin
-                              : 'https://foodron.vercel.app'
+                              : 'https://foodronbd.vercel.app'
                           }/sitemap.xml`;
                           navigator.clipboard?.writeText(sitemapUrl);
                           setCopiedSitemap(true);
@@ -6574,7 +6629,7 @@ export function AdminDashboard({
                   <p className="text-[11px] text-emerald-700 truncate">
                     {typeof window !== 'undefined'
                       ? window.location.origin
-                      : 'https://foodron.vercel.app'}
+                      : 'https://foodronbd.vercel.app'}
                     /
                   </p>
                   <p className="text-sm font-semibold text-[#1a0dab] truncate">

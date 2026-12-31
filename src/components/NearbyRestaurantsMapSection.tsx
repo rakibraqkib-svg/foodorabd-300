@@ -866,10 +866,10 @@ export function NearbyRestaurantsMapSection({
                         key={restaurant.id}
                         data-testid={`nearby-restaurant-card-${restaurant.id}`}
                         onClick={() => setSelectedRestaurantId(restaurant.id)}
-                        className={`rounded-2xl border p-2.5 transition-all cursor-pointer space-y-2 ${
+                        className={`rounded-2xl border p-2.5 card-hover-effect cursor-pointer space-y-2 ${
                           isSelected
                             ? 'border-2 border-[#E21B70] bg-[#FFF8FB] shadow-xs'
-                            : 'border-neutral-200 bg-white hover:border-neutral-300'
+                            : 'border-neutral-200 bg-white hover:border-[#E21B70]/40'
                         }`}
                       >
                         <div className="relative h-28 sm:h-32 rounded-xl overflow-hidden bg-neutral-100">

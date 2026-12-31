@@ -142,5 +142,5 @@ test('buildTimeMarqueeItems returns localized fallback notice when empty', () =>
   });
   assert.equal(bnItems.length, 1);
   assert.equal(bnItems[0].kind, 'notice');
-  assert.ok(bnItems[0].text.includes('গুলশান'));
+  assert.ok(bnItems[0].text.includes('ঢাকা সিটির ১৩টি এলাকায়'));
 });

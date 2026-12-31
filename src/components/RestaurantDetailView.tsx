@@ -15,6 +15,7 @@ import {
   Phone,
   Plus,
   Search,
+  Share2,
   ShoppingBag,
   Star,
   Ticket,
@@ -158,6 +159,37 @@ export function RestaurantDetailView({
   const [activeFood, setActiveFood] = useState<FoodItem | null>(null);
   const [shopInfoOpen, setShopInfoOpen] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+
+  const handleShareRestaurant = useCallback(async () => {
+    const shareUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/?restaurant=${encodeURIComponent(restaurant.slug)}`
+        : `/?restaurant=${encodeURIComponent(restaurant.slug)}`;
+    const shareTitle = lang === 'bn' ? restaurant.nameBn || restaurant.name : restaurant.name;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: shareTitle,
+          text:
+            lang === 'bn'
+              ? `${shareTitle} — Foodron BD-তে মেনু দেখুন ও অর্ডার করুন`
+              : `Order from ${shareTitle} on Foodron BD`,
+          url: shareUrl,
+        });
+        return;
+      }
+    } catch {
+      // User dismissed native share or unsupported — fall through to clipboard copy
+    }
+    try {
+      await navigator.clipboard?.writeText(shareUrl);
+    } catch {
+      // ignore clipboard errors
+    }
+    setShareCopied(true);
+    window.setTimeout(() => setShareCopied(false), 2200);
+  }, [lang, restaurant.name, restaurant.nameBn, restaurant.slug]);
   const [copiedVoucher, setCopiedVoucher] = useState<string | null>(null);
   const [routeSwapped, setRouteSwapped] = useState(false);
 
@@ -386,16 +418,32 @@ export function RestaurantDetailView({
               {restaurant.area}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => onToggleFavorite(restaurant.id)}
-            aria-label={isFavorited ? 'Remove from favorites' : 'Save shop'}
-            className={`absolute top-3 right-3 p-2.5 rounded-full bg-white/95 shadow-md transition-colors ${
-              isFavorited ? 'text-[#E21B70]' : 'text-neutral-600 hover:text-[#E21B70]'
-            }`}
-          >
-            <Heart className={`w-5 h-5 ${isFavorited ? 'fill-[#E21B70]' : ''}`} />
-          </button>
+          <div className="absolute top-3 right-3 flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="share-restaurant-btn"
+              onClick={() => void handleShareRestaurant()}
+              aria-label={lang === 'bn' ? 'লিংক শেয়ার করুন' : 'Share link'}
+              title={lang === 'bn' ? 'লিংক শেয়ার করুন' : 'Share link'}
+              className={`p-2.5 rounded-full bg-white/95 shadow-md transition-colors cursor-pointer ${
+                shareCopied
+                  ? 'text-emerald-600'
+                  : 'text-neutral-600 hover:text-[#E21B70]'
+              }`}
+            >
+              {shareCopied ? <Check className="w-5 h-5" /> : <Share2 className="w-5 h-5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleFavorite(restaurant.id)}
+              aria-label={isFavorited ? 'Remove from favorites' : 'Save shop'}
+              className={`p-2.5 rounded-full bg-white/95 shadow-md transition-colors cursor-pointer ${
+                isFavorited ? 'text-[#E21B70]' : 'text-neutral-600 hover:text-[#E21B70]'
+              }`}
+            >
+              <Heart className={`w-5 h-5 ${isFavorited ? 'fill-[#E21B70]' : ''}`} />
+            </button>
+          </div>
         </div>
       ) : (
         <div className="bg-white rounded-2xl border border-neutral-200 shadow-[0_1px_4px_rgba(0,0,0,0.05)] overflow-hidden mb-6">
@@ -428,16 +476,32 @@ export function RestaurantDetailView({
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onToggleFavorite(restaurant.id)}
-              aria-label={isFavorited ? 'Remove from favorites' : 'Save restaurant'}
-              className={`absolute top-3 right-3 p-2.5 rounded-full bg-white/95 shadow-md transition-colors ${
-                isFavorited ? 'text-[#E21B70]' : 'text-neutral-600 hover:text-[#E21B70]'
-              }`}
-            >
-              <Heart className={`w-5 h-5 ${isFavorited ? 'fill-[#E21B70]' : ''}`} />
-            </button>
+            <div className="absolute top-3 right-3 flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="share-restaurant-btn"
+                onClick={() => void handleShareRestaurant()}
+                aria-label={lang === 'bn' ? 'রেস্টুরেন্ট শেয়ার করুন' : 'Share restaurant'}
+                title={lang === 'bn' ? 'রেস্টুরেন্ট শেয়ার করুন' : 'Share restaurant'}
+                className={`p-2.5 rounded-full bg-white/95 shadow-md transition-colors cursor-pointer ${
+                  shareCopied
+                    ? 'text-emerald-600'
+                    : 'text-neutral-600 hover:text-[#E21B70]'
+                }`}
+              >
+                {shareCopied ? <Check className="w-5 h-5" /> : <Share2 className="w-5 h-5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(restaurant.id)}
+                aria-label={isFavorited ? 'Remove from favorites' : 'Save restaurant'}
+                className={`p-2.5 rounded-full bg-white/95 shadow-md transition-colors cursor-pointer ${
+                  isFavorited ? 'text-[#E21B70]' : 'text-neutral-600 hover:text-[#E21B70]'
+                }`}
+              >
+                <Heart className={`w-5 h-5 ${isFavorited ? 'fill-[#E21B70]' : ''}`} />
+              </button>
+            </div>
           </div>
 
           <div className="p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">

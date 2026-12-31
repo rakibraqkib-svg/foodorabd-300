@@ -389,6 +389,7 @@ export function RiderDashboard({
     setProfileNidNumber(rider.nidNumber || '');
     setProfileIsAvailable(Boolean(rider.isAvailable));
     setProfileAvatarUrl(rider.avatarUrl || '');
+    setAvatarLoadError(false);
   }, [
     rider?.id,
     rider?.fullName,
@@ -783,7 +784,10 @@ export function RiderDashboard({
     }
   };
 
-  const compressImageFileToDataUrl = async (file: File): Promise<string> => {
+  const compressImageFileToDataUrl = async (
+    file: File,
+    options?: { maxDim?: number; quality?: number }
+  ): Promise<string> => {
     const rawDataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ''));
@@ -795,15 +799,18 @@ export function RiderDashboard({
       return rawDataUrl;
     }
 
+    const maxDim = options?.maxDim ?? 1280;
+    const quality = options?.quality ?? 0.82;
+    const maxUncompressedLen = options?.maxDim ? 120_000 : 450_000;
+
     try {
       return await new Promise<string>((resolve) => {
         const img = new Image();
         img.onload = () => {
-          const maxDim = 1280;
           const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
           if (
             scale >= 1 &&
-            rawDataUrl.length <= 450_000 &&
+            rawDataUrl.length <= maxUncompressedLen &&
             /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(rawDataUrl)
           ) {
             resolve(rawDataUrl);
@@ -820,7 +827,7 @@ export function RiderDashboard({
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const compressed = canvas.toDataURL('image/jpeg', 0.82);
+          const compressed = canvas.toDataURL('image/jpeg', quality);
           resolve(compressed.startsWith('data:image/') ? compressed : rawDataUrl);
         };
         img.onerror = () => resolve(rawDataUrl);
@@ -836,15 +843,12 @@ export function RiderDashboard({
     setProfileSaveError(null);
     setProfileSaveSuccess(null);
     try {
-      const uploadDataUrl = await compressImageFileToDataUrl(file);
-      const uploaded = await apiFetch<{ imageUrl: string }>('/api/upload-image', {
-        method: 'POST',
-        body: JSON.stringify({
-          dataUrl: uploadDataUrl,
-          filename: file.name || 'rider-avatar.jpg',
-        }),
+      const uploadDataUrl = await compressImageFileToDataUrl(file, {
+        maxDim: 360,
+        quality: 0.82,
       });
-      setProfileAvatarUrl(uploaded.imageUrl);
+      setProfileAvatarUrl(uploadDataUrl);
+      setAvatarLoadError(false);
 
       if (rider) {
         const check = sanitizeRiderProfileUpdate({
@@ -854,7 +858,7 @@ export function RiderDashboard({
           zone: profileZone || rider.zone,
           nidNumber: profileNidNumber,
           isAvailable: profileIsAvailable,
-          avatarUrl: uploaded.imageUrl,
+          avatarUrl: uploadDataUrl,
         });
         if (check.valid) {
           const saved = await apiFetch<{ rider: RiderRecord }>('/api/rider/profile', {

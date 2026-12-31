@@ -54,11 +54,40 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     headers.set('Authorization', `Bearer ${activeToken}`);
   }
 
-  const res = await fetch(url, {
-    ...safeOptions,
-    headers,
-  });
+  const method = String(safeOptions.method || 'GET').toUpperCase();
+  const isIdempotent = method === 'GET' || method === 'HEAD';
+  const maxRetries = isIdempotent && !safeOptions.signal ? 2 : 0;
 
-  const rawText = await res.text().catch(() => '');
-  return parseApiJsonResponse(rawText, res.ok, res.status) as T;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        ...safeOptions,
+        headers,
+      });
+
+      // Retry transient gateway/restart errors for idempotent reads
+      if (
+        isIdempotent &&
+        (res.status === 502 || res.status === 503 || res.status === 504) &&
+        attempt < maxRetries
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+        continue;
+      }
+
+      const rawText = await res.text().catch(() => '');
+      return parseApiJsonResponse(rawText, res.ok, res.status) as T;
+    } catch (err) {
+      lastErr = err;
+      const isNetworkTypeError =
+        err instanceof TypeError ||
+        (err instanceof Error && /failed to fetch|networkerror|load failed/i.test(err.message));
+      if (!isNetworkTypeError || attempt >= maxRetries) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
 }

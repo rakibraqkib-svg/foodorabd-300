@@ -854,8 +854,21 @@ export async function getAdminWorkspace() {
         restaurantNameById.set(rest.id, rest.name);
       }
 
+      const userAvatarByUid = new Map<string, string>();
+      const userAvatarByEmail = new Map<string, string>();
+      for (const u of allUsers) {
+        const pic = typeof u.avatarUrl === 'string' ? u.avatarUrl.trim() : '';
+        if (!pic) continue;
+        if (u.uid) userAvatarByUid.set(u.uid, pic);
+        if (u.email) userAvatarByEmail.set(u.email.trim().toLowerCase(), pic);
+      }
+
       const enrichedRiders = allRiders.map((r) => ({
         ...r,
+        avatarUrl:
+          userAvatarByUid.get(r.uid) ||
+          userAvatarByEmail.get((r.email || '').trim().toLowerCase()) ||
+          '',
         restaurantName:
           typeof r.restaurantId === 'number' ? restaurantNameById.get(r.restaurantId) || null : null,
         walletSummary: summarizeRiderWalletLedger(ledgerByRider.get(r.uid) || []),

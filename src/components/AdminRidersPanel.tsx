@@ -1,16 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
   Bike,
+  Camera,
   Check,
   Clock,
   Copy,
   ExternalLink,
   Eye,
+  LayoutGrid,
+  List,
   LocateFixed,
   Mail,
   MapPin,
   MessageCircle,
   MessageSquare,
+  Navigation,
   Pencil,
   Phone,
   Plus,
@@ -23,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { compressImageFileToDataUrl } from '../lib/image-upload';
 import { BANGLADESH_AREAS, DHAKA_DELIVERY_ZONES } from '../lib/i18n';
 import {
   buildAdminRiderDirectoryRows,
@@ -46,6 +51,11 @@ import {
 } from '../lib/rider-motion';
 import { resolveCustomerDropoffTarget } from '../lib/customer-location';
 import { DhakaMapPicker, type RiderZoneMapOverlay } from './DhakaMapPicker';
+import {
+  formatRelativeGpsPing,
+  getRiderActiveStatusMeta,
+  RiderAvatarBadge,
+} from './RiderAvatarBadge';
 import { SelectWithCustom } from './SelectWithCustom';
 import type {
   DhakaZoneCoverageItem,
@@ -104,6 +114,7 @@ export function AdminRidersPanel({
   const [statusFilter, setStatusFilter] = useState<AdminRiderStatusFilter>('all');
   const [availabilityFilter, setAvailabilityFilter] =
     useState<AdminRiderAvailabilityFilter>('all');
+  const [viewMode, setViewMode] = useState<'cards' | 'list'>('cards');
 
   const [riderMapTool, setRiderMapTool] = useState<'track' | 'area' | 'gps'>('track');
   const [pendingZoneDrafts, setPendingZoneDrafts] = useState<Record<number, string>>({});
@@ -135,6 +146,7 @@ export function AdminRidersPanel({
   const [contactTitle, setContactTitle] = useState('');
   const [contactMessage, setContactMessage] = useState('');
   const [sendingContactMsg, setSendingContactMsg] = useState(false);
+  const [uploadingRiderPhoto, setUploadingRiderPhoto] = useState(false);
 
   const directoryRows = useMemo(
     () => buildAdminRiderDirectoryRows(riders, orders, restaurants),
@@ -372,14 +384,23 @@ export function AdminRidersPanel({
                   className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 space-y-2.5 text-xs"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="font-bold text-[#2E3138]">{pr.fullName}</p>
-                      <p className="text-neutral-600">
-                        {pr.phone} · {pr.email}
-                      </p>
-                      <p className="text-[11px] text-neutral-500">
-                        {pr.vehicleType} · NID: {pr.nidNumber || 'N/A'}
-                      </p>
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <RiderAvatarBadge
+                        name={pr.fullName}
+                        avatarUrl={pr.avatarUrl}
+                        status={pr.status}
+                        isAvailable={pr.isAvailable}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#2E3138] truncate">{pr.fullName}</p>
+                        <p className="text-neutral-600 truncate">
+                          {pr.phone} · {pr.email}
+                        </p>
+                        <p className="text-[11px] text-neutral-500 truncate">
+                          {pr.vehicleType} · NID: {pr.nidNumber || 'N/A'}
+                        </p>
+                      </div>
                     </div>
                     <div className="flex items-center gap-1.5">
                       {contactLinks.telHref && (
@@ -582,23 +603,24 @@ export function AdminRidersPanel({
                     key={row.rider.id}
                     type="button"
                     onClick={() => focusRiderOnMap(row, riderMapTool)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors inline-flex items-center gap-1.5 text-left max-w-full ${
+                    className={`pl-1 pr-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors inline-flex items-center gap-1.5 text-left max-w-full ${
                       row.rider.id === selectedRider.id
                         ? 'bg-[#E21B70] text-white border-[#E21B70]'
                         : 'bg-white text-neutral-700 border-neutral-200 hover:border-[#E21B70]'
                     }`}
                   >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        row.activeOrder
-                          ? 'bg-amber-300'
-                          : row.rider.isAvailable
-                          ? 'bg-emerald-400'
-                          : 'bg-neutral-400'
-                      }`}
+                    <RiderAvatarBadge
+                      name={row.rider.fullName}
+                      avatarUrl={row.rider.avatarUrl}
+                      status={row.rider.status}
+                      isAvailable={row.rider.isAvailable}
+                      hasActiveOrder={Boolean(row.activeOrder)}
+                      size="xs"
                     />
                     <span className="truncate">{row.rider.fullName}</span>
-                    <span className="opacity-75 font-normal truncate">({row.rider.zone})</span>
+                    <span className="opacity-75 font-normal truncate hidden sm:inline">
+                      ({row.rider.zone})
+                    </span>
                   </button>
                 ))}
               </div>
@@ -608,20 +630,40 @@ export function AdminRidersPanel({
                 data-testid="admin-selected-rider-live-bar"
                 className="p-3.5 rounded-xl bg-gradient-to-r from-[#FFF0F6] via-white to-emerald-50/70 border border-[#E21B70]/25 flex flex-wrap items-center justify-between gap-3 text-xs"
               >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-extrabold text-sm text-[#2E3138]">
-                      {selectedRider.fullName}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-white border border-neutral-200 text-[11px] font-semibold text-neutral-700">
-                      {selectedRider.vehicleType} · {selectedRider.zone}
-                    </span>
-                    {selectedActiveOrder ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                        {selectedActiveOrder.orderNumber} · {dirMeta.arrow}{' '}
-                        {lang === 'bn' ? dirMeta.labelBn : dirMeta.labelEn}
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setDetailRiderId(selectedRider.id)}
+                    title={lang === 'bn' ? 'সম্পূর্ণ তথ্য দেখুন' : 'View full rider profile'}
+                    className="shrink-0 cursor-pointer"
+                  >
+                    <RiderAvatarBadge
+                      name={selectedRider.fullName}
+                      avatarUrl={selectedRider.avatarUrl}
+                      status={selectedRider.status}
+                      isAvailable={selectedRider.isAvailable}
+                      hasActiveOrder={Boolean(selectedActiveOrder)}
+                      size="md"
+                    />
+                  </button>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDetailRiderId(selectedRider.id)}
+                        className="font-extrabold text-sm text-[#2E3138] hover:text-[#E21B70] truncate cursor-pointer"
+                      >
+                        {selectedRider.fullName}
+                      </button>
+                      <span className="px-2 py-0.5 rounded bg-white border border-neutral-200 text-[11px] font-semibold text-neutral-700">
+                        {selectedRider.vehicleType} · {selectedRider.zone}
                       </span>
+                      {selectedActiveOrder ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                          {selectedActiveOrder.orderNumber} · {dirMeta.arrow}{' '}
+                          {lang === 'bn' ? dirMeta.labelBn : dirMeta.labelEn}
+                        </span>
                     ) : (
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${
@@ -640,11 +682,13 @@ export function AdminRidersPanel({
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-neutral-600 font-mono-nums">
+                  <p className="text-[11px] text-neutral-600 font-mono-nums truncate">
                     GPS: {Number(selectedRider.currentLat).toFixed(5)},{' '}
                     {Number(selectedRider.currentLng).toFixed(5)} ·{' '}
-                    {selectedRider.phone} · {selectedRider.email}
+                    {formatRelativeGpsPing(selectedRider.locationUpdatedAt, lang)} ·{' '}
+                    {selectedRider.phone}
                   </p>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1084,18 +1128,48 @@ export function AdminRidersPanel({
             </h2>
             <p className="text-[11px] text-neutral-500 mt-0.5">
               {lang === 'bn'
-                ? 'নাম, ফোন, ইমেইল, জোন, NID বা অর্ডার নম্বর দিয়ে খুঁজুন এবং সরাসরি কল, হোয়াটসঅ্যাপ, ইমেইল বা লাইভ ট্র্যাক করুন।'
-                : 'Search by name, phone, email, zone, NID, vehicle, or active order — call, WhatsApp, SMS, email, alert, or live-track any rider.'}
+                ? 'যেকোনো রাইডারের কার্ডে ক্লিক করলেই তার ছবি, অ্যাক্টিভ স্ট্যাটাস, লাইভ লোকেশন, যোগাযোগ ও সম্পূর্ণ তথ্য দেখা যাবে।'
+                : 'Click any rider card to inspect full profile, photo, active status, live GPS position, deliveries, wallet & contact actions.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenCreateRider}
-            className="px-3.5 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{lang === 'bn' ? 'নতুন রাইডার যুক্ত করুন' : 'Add New Rider'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl border border-neutral-200 bg-neutral-50 p-0.5 text-xs font-bold">
+              <button
+                type="button"
+                data-testid="admin-riders-view-cards"
+                onClick={() => setViewMode('cards')}
+                className={`px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  viewMode === 'cards'
+                    ? 'bg-white text-[#E21B70] shadow-xs'
+                    : 'text-neutral-600 hover:text-[#2E3138]'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'ড্যাশবোর্ড কার্ড' : 'Cards'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="admin-riders-view-list"
+                onClick={() => setViewMode('list')}
+                className={`px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  viewMode === 'list'
+                    ? 'bg-white text-[#E21B70] shadow-xs'
+                    : 'text-neutral-600 hover:text-[#2E3138]'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'ফুল কন্ট্রোল' : 'Full Controls'}</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenCreateRider}
+              className="px-3.5 py-2 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'নতুন রাইডার যুক্ত করুন' : 'Add New Rider'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Search & Filter Controls */}
@@ -1169,6 +1243,217 @@ export function AdminRidersPanel({
               ? 'এই ফিল্টার অনুযায়ী কোনো রাইডার পাওয়া যায়নি।'
               : 'No riders match your current search or filters.'}
           </div>
+        ) : viewMode === 'cards' ? (
+          <div
+            data-testid="admin-riders-dashboard-grid"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+          >
+            {filteredRows.map((row) => {
+              const r = row.rider;
+              const isSelected = selectedRider?.id === r.id;
+              const statusMeta = getRiderActiveStatusMeta(r, Boolean(row.activeOrder), lang);
+              const mapsHref = `https://www.google.com/maps?q=${Number(r.currentLat).toFixed(
+                6
+              )},${Number(r.currentLng).toFixed(6)}`;
+              const pingLabel = formatRelativeGpsPing(r.locationUpdatedAt, lang);
+              const outstanding = r.walletSummary?.outstandingCommission || 0;
+
+              return (
+                <div
+                  key={r.id}
+                  role="button"
+                  tabIndex={0}
+                  data-testid={`admin-rider-dashboard-card-${r.id}`}
+                  onClick={() => setDetailRiderId(r.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDetailRiderId(r.id);
+                    }
+                  }}
+                  className={`card-hover-effect text-left rounded-2xl border p-4 space-y-3.5 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#E21B70]/40 ${
+                    isSelected
+                      ? 'border-[#E21B70] bg-[#FFF9FB]'
+                      : 'border-neutral-200 bg-white'
+                  }`}
+                >
+                  {/* Card Header: Rider Photo + Active Status + Name */}
+                  <div className="flex items-start gap-3">
+                    <RiderAvatarBadge
+                      name={r.fullName}
+                      avatarUrl={r.avatarUrl}
+                      status={r.status}
+                      isAvailable={r.isAvailable}
+                      hasActiveOrder={Boolean(row.activeOrder)}
+                      size="lg"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-extrabold text-sm text-[#2E3138] truncate">
+                          {r.fullName}
+                        </h3>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${statusMeta.badgeCls}`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotCls} ${
+                              statusMeta.pulse ? 'animate-pulse' : ''
+                            }`}
+                          />
+                          {statusMeta.label}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-semibold text-neutral-600 truncate">
+                        {r.vehicleType} · {r.zone}
+                      </p>
+                      <p className="text-[11px] text-neutral-500 font-mono-nums truncate">
+                        {r.phone || r.email || '—'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Active Delivery Strip (when on delivery) */}
+                  {row.activeOrder && (
+                    <div className="rounded-xl bg-[#FFF0F6] border border-[#FBCFE8] px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-[#E21B70] inline-flex items-center gap-1.5 truncate">
+                        <span className="w-2 h-2 rounded-full bg-[#E21B70] animate-pulse shrink-0" />
+                        {row.activeOrder.orderNumber} ·{' '}
+                        {row.activeOrder.status.replace(/_/g, ' ')}
+                      </span>
+                      <span className="font-semibold text-[#2E3138] shrink-0">
+                        {formatBdt(row.activeOrder.totalAmount, lang)}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Live Position / GPS Block */}
+                  <div className="rounded-xl bg-neutral-50 border border-neutral-200 px-3 py-2.5 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5 font-bold text-[#2E3138]">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            row.gpsFreshness === 'live'
+                              ? 'bg-emerald-500 animate-pulse'
+                              : row.gpsFreshness === 'recent'
+                              ? 'bg-blue-500'
+                              : 'bg-neutral-400'
+                          }`}
+                        />
+                        <span>
+                          {row.gpsFreshness === 'live'
+                            ? lang === 'bn'
+                              ? 'লাইভ GPS পজিশন'
+                              : 'Live GPS'
+                            : row.gpsFreshness === 'recent'
+                            ? lang === 'bn'
+                              ? 'সাম্প্রতিক GPS'
+                              : 'Recent GPS'
+                            : lang === 'bn'
+                            ? 'GPS আইডল'
+                            : 'GPS Idle'}
+                        </span>
+                        <span className="font-normal text-neutral-500">· {pingLabel}</span>
+                      </div>
+                      <p className="font-mono-nums text-emerald-700 font-semibold truncate">
+                        {Number(r.currentLat).toFixed(5)}, {Number(r.currentLng).toFixed(5)}
+                      </p>
+                    </div>
+                    <a
+                      href={mapsHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      title={lang === 'bn' ? 'Google Maps-এ দেখুন' : 'Open in Google Maps'}
+                      className="p-2 rounded-lg bg-white border border-neutral-200 text-[#E21B70] hover:border-[#E21B70] shrink-0"
+                    >
+                      <Navigation className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+
+                  {/* Quick Performance Metrics */}
+                  <div className="grid grid-cols-3 gap-2 text-center text-[11px] tabular-nums">
+                    <div className="rounded-lg bg-neutral-50 border border-neutral-200 py-1.5 px-2">
+                      <p className="text-[10px] text-neutral-500 font-semibold">
+                        {lang === 'bn' ? 'ডেলিভারি' : 'Trips'}
+                      </p>
+                      <p className="font-extrabold text-[#2E3138]">{r.totalDeliveries}</p>
+                    </div>
+                    <div className="rounded-lg bg-emerald-50 border border-emerald-200 py-1.5 px-2">
+                      <p className="text-[10px] text-emerald-700 font-semibold">
+                        {lang === 'bn' ? 'আয়' : 'Earned'}
+                      </p>
+                      <p className="font-extrabold text-emerald-700 truncate">
+                        {formatBdt(r.totalEarnings, lang)}
+                      </p>
+                    </div>
+                    <div
+                      className={`rounded-lg border py-1.5 px-2 ${
+                        outstanding > 0
+                          ? 'bg-[#FFF0F6] border-[#FBCFE8]'
+                          : 'bg-neutral-50 border-neutral-200'
+                      }`}
+                    >
+                      <p className="text-[10px] text-neutral-500 font-semibold">
+                        {lang === 'bn' ? 'বকেয়া' : 'Due'}
+                      </p>
+                      <p
+                        className={`font-extrabold truncate ${
+                          outstanding > 0 ? 'text-[#E21B70]' : 'text-[#2E3138]'
+                        }`}
+                      >
+                        {formatBdt(outstanding, lang)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Quick Action Strip (stopPropagation so click opens action directly) */}
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex flex-wrap items-center justify-between gap-1.5 pt-2.5 border-t border-neutral-100 text-[11px]"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      {row.contactLinks.telHref && (
+                        <a
+                          href={row.contactLinks.telHref}
+                          className="p-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100"
+                          title={lang === 'bn' ? 'কল করুন' : 'Call Rider'}
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                      {row.contactLinks.whatsappHref && (
+                        <a
+                          href={row.contactLinks.whatsappHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-1.5 rounded-lg bg-[#ECFDF5] border border-[#25D366]/40 text-[#15803D] hover:bg-[#DCFCE7]"
+                          title="WhatsApp"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => focusRiderOnMap(row, 'track')}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <LocateFixed className="w-3 h-3" />
+                        <span>{lang === 'bn' ? 'ম্যাপ' : 'Track'}</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDetailRiderId(r.id)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#FFF0F6] border border-[#FBCFE8] text-[#E21B70] hover:bg-[#E21B70] hover:text-white font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <Eye className="w-3 h-3" />
+                      <span>{lang === 'bn' ? 'সব তথ্য' : 'All Info'}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <div className="space-y-3">
             {filteredRows.map((row) => {
@@ -1194,14 +1479,29 @@ export function AdminRidersPanel({
                 >
                   {/* Top Row: Identity, Live Badges & Primary Track/Info/Status Controls */}
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => setDetailRiderId(r.id)}
+                        title={lang === 'bn' ? 'সব তথ্য দেখুন' : 'View all rider info'}
+                        className="shrink-0 cursor-pointer"
+                      >
+                        <RiderAvatarBadge
+                          name={r.fullName}
+                          avatarUrl={r.avatarUrl}
+                          status={r.status}
+                          isAvailable={r.isAvailable}
+                          hasActiveOrder={Boolean(row.activeOrder)}
+                          size="md"
+                        />
+                      </button>
+                      <div className="space-y-1 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => focusRiderOnMap(row, 'track')}
-                          className="font-extrabold text-sm text-[#2E3138] hover:text-[#E21B70] inline-flex items-center gap-1.5 text-left"
+                          onClick={() => setDetailRiderId(r.id)}
+                          className="font-extrabold text-sm text-[#2E3138] hover:text-[#E21B70] inline-flex items-center gap-1.5 text-left cursor-pointer"
                         >
-                          <Bike className="w-4 h-4 text-[#E21B70] shrink-0" />
                           <span>{r.fullName}</span>
                         </button>
                         <span className="px-2 py-0.5 rounded bg-neutral-100 text-neutral-700 font-semibold text-[11px]">
@@ -1307,6 +1607,7 @@ export function AdminRidersPanel({
                             {formatBdt(r.totalEarnings, lang)}
                           </strong>
                         </p>
+                      </div>
                       </div>
                     </div>
 
@@ -1630,47 +1931,146 @@ export function AdminRidersPanel({
       </div>
 
       {/* Complete Rider Information & Contact Modal */}
-      {detailRow && (
+      {detailRow && (() => {
+        const detailStatusMeta = getRiderActiveStatusMeta(
+          detailRow.rider,
+          Boolean(detailRow.activeOrder),
+          lang
+        );
+        const detailMapsHref = `https://www.google.com/maps?q=${Number(
+          detailRow.rider.currentLat
+        ).toFixed(6)},${Number(detailRow.rider.currentLng).toFixed(6)}`;
+
+        return (
         <div
           data-testid="admin-rider-detail-modal"
+          onClick={() => setDetailRiderId(null)}
           className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
         >
-          <div className="bg-white rounded-2xl border border-neutral-200 max-w-2xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto shadow-xl">
-            <div className="flex items-start justify-between gap-3 border-b border-neutral-100 pb-3">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                  <Bike className="w-6 h-6" />
-                </div>
-                <div>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-neutral-200 max-w-2xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-neutral-100 pb-4">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <RiderAvatarBadge
+                  name={detailRow.rider.fullName}
+                  avatarUrl={detailRow.rider.avatarUrl}
+                  status={detailRow.rider.status}
+                  isAvailable={detailRow.rider.isAvailable}
+                  hasActiveOrder={Boolean(detailRow.activeOrder)}
+                  size="xl"
+                />
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="font-extrabold text-lg text-[#2E3138]">
                       {detailRow.rider.fullName}
                     </h3>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${detailStatusMeta.badgeCls}`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${detailStatusMeta.dotCls} ${
+                          detailStatusMeta.pulse ? 'animate-pulse' : ''
+                        }`}
+                      />
+                      {detailStatusMeta.label}
+                    </span>
                     <span className="px-2 py-0.5 rounded bg-neutral-100 text-neutral-700 text-[11px] font-bold">
                       {detailRow.rider.vehicleType}
                     </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                        detailRow.rider.status === 'approved'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : detailRow.rider.status === 'pending'
-                          ? 'bg-amber-100 text-amber-900'
-                          : 'bg-red-100 text-red-700'
+                  </div>
+                  <p className="text-xs text-neutral-500 font-mono-nums mt-0.5 truncate">
+                    {detailRow.rider.zone} · UID: {detailRow.rider.uid} · ID #{detailRow.rider.id}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateRider(detailRow.rider, {
+                          isAvailable: !detailRow.rider.isAvailable,
+                        })
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                        detailRow.rider.isAvailable
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-neutral-100 text-neutral-700 border-neutral-200 hover:bg-neutral-200'
                       }`}
                     >
-                      {detailRow.rider.status}
-                    </span>
+                      {detailRow.rider.isAvailable
+                        ? lang === 'bn'
+                          ? 'অনলাইন আছেন (অফলাইন করুন)'
+                          : 'Online (Switch Offline)'
+                        : lang === 'bn'
+                        ? 'অফলাইন আছেন (অনলাইন করুন)'
+                        : 'Offline (Switch Online)'}
+                    </button>
+                    <select
+                      value={detailRow.rider.status}
+                      aria-label={`Change account status for ${detailRow.rider.fullName}`}
+                      onChange={(e) =>
+                        onUpdateRider(detailRow.rider, { status: e.target.value })
+                      }
+                      className="px-2 py-1 rounded-lg border border-neutral-200 bg-white text-[11px] font-bold"
+                    >
+                      <option value="approved">Approved</option>
+                      <option value="pending">Pending</option>
+                      <option value="suspended">Suspended</option>
+                    </select>
+                    <label
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#FBCFE8] bg-[#FFF0F6] text-[#E21B70] hover:bg-[#E21B70] hover:text-white text-[11px] font-bold transition-colors cursor-pointer ${
+                        uploadingRiderPhoto ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                    >
+                      <Camera className="w-3 h-3" />
+                      <span>
+                        {uploadingRiderPhoto
+                          ? lang === 'bn'
+                            ? 'আপলোড হচ্ছে...'
+                            : 'Uploading...'
+                          : lang === 'bn'
+                          ? 'ছবি আপলোড / পরিবর্তন'
+                          : 'Upload Photo'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        disabled={uploadingRiderPhoto}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setUploadingRiderPhoto(true);
+                          try {
+                            const dataUrl = await compressImageFileToDataUrl(file, {
+                              maxDim: 360,
+                              quality: 0.82,
+                            });
+                            await onUpdateRider(detailRow.rider, { avatarUrl: dataUrl });
+                            onFeedback(
+                              lang === 'bn'
+                                ? `${detailRow.rider.fullName}-এর ছবি আপডেট করা হয়েছে!`
+                                : `Updated profile photo for ${detailRow.rider.fullName}!`
+                            );
+                          } catch (err) {
+                            onError(
+                              err instanceof Error ? err.message : 'Failed to upload rider photo'
+                            );
+                          } finally {
+                            setUploadingRiderPhoto(false);
+                          }
+                        }}
+                      />
+                    </label>
                   </div>
-                  <p className="text-xs text-neutral-500 font-mono-nums mt-0.5">
-                    UID: {detailRow.rider.uid} · ID #{detailRow.rider.id}
-                  </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setDetailRiderId(null)}
                 aria-label="Close rider full profile"
-                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100"
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1791,18 +2191,29 @@ export function AdminRidersPanel({
                     {lang === 'bn' ? 'GPS ও ওয়ালেট হিসাব' : 'Live GPS & Wallet Ledger'}
                   </span>
                 </p>
-                <p className="font-mono-nums">
+                <p className="font-mono-nums flex flex-wrap items-center gap-2">
                   <span className="text-neutral-500">Coordinates:</span>{' '}
                   <strong className="text-emerald-700">
                     {Number(detailRow.rider.currentLat).toFixed(5)},{' '}
                     {Number(detailRow.rider.currentLng).toFixed(5)}
                   </strong>
+                  <a
+                    href={detailMapsHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-[10px] hover:bg-emerald-100"
+                  >
+                    <Navigation className="w-2.5 h-2.5" />
+                    <span>{lang === 'bn' ? 'Google Maps' : 'Google Maps'}</span>
+                  </a>
                 </p>
                 <p>
                   <span className="text-neutral-500">Last GPS Ping:</span>{' '}
                   <strong>
                     {detailRow.rider.locationUpdatedAt
-                      ? new Date(detailRow.rider.locationUpdatedAt).toLocaleString()
+                      ? `${formatRelativeGpsPing(detailRow.rider.locationUpdatedAt, lang)} · ${new Date(
+                          detailRow.rider.locationUpdatedAt
+                        ).toLocaleString()}`
                       : 'N/A'}
                   </strong>
                 </p>
@@ -1886,30 +2297,58 @@ export function AdminRidersPanel({
               )}
             </div>
 
-            <div className="flex flex-wrap justify-between gap-2 pt-2 border-t border-neutral-100">
-              <button
-                type="button"
-                onClick={() => {
-                  const target = detailRow;
-                  setDetailRiderId(null);
-                  focusRiderOnMap(target, 'track');
-                }}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <LocateFixed className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'ম্যাপে লাইভ ট্র্যাক করুন' : 'Live Track on Map'}</span>
-              </button>
+            <div className="flex flex-wrap justify-between gap-2 pt-3 border-t border-neutral-100">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = detailRow;
+                    setDetailRiderId(null);
+                    focusRiderOnMap(target, 'track');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LocateFixed className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'ম্যাপে লাইভ ট্র্যাক করুন' : 'Live Track on Map'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = detailRow.rider;
+                    setDetailRiderId(null);
+                    onOpenEditRider(target);
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-neutral-200 bg-white hover:border-[#E21B70] text-xs font-bold text-[#2E3138] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-[#E21B70]" />
+                  <span>{lang === 'bn' ? 'তথ্য এডিট' : 'Edit Profile'}</span>
+                </button>
+                {detailRow.rider.walletSummary && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailRow.rider;
+                      setDetailRiderId(null);
+                      onOpenSettleModal(target);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 hover:bg-purple-100 text-xs font-bold cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'কমিশন সেটেল' : 'Settle Commission'}
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setDetailRiderId(null)}
-                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700"
+                className="px-4 py-2 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-700 cursor-pointer"
               >
                 {lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
               </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Direct In-App Alert / Message Modal */}
       {contactModalRider && (

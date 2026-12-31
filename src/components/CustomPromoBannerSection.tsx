@@ -518,7 +518,7 @@ export function CustomPromoBannerSection({
                     <article
                       key={slide.id}
                       data-testid={`custom-banner-offer-${offer.id}`}
-                      className="w-full shrink-0 relative min-h-[144px] sm:h-[154px] text-white overflow-hidden"
+                      className="w-full shrink-0 relative min-h-[168px] sm:h-[154px] text-white overflow-hidden"
                     >
                       <img
                         src={getCouponBackgroundImage(offer.couponCode, idx)}
@@ -534,7 +534,7 @@ export function CustomPromoBannerSection({
                             'linear-gradient(110deg, #E21B70EE 0%, #2B1320CC 55%, #1E0D16E8 100%)',
                         }}
                       />
-                      <div className="relative z-10 h-full px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="relative z-10 h-full px-11 pt-3 pb-8 sm:px-12 sm:pt-3.5 sm:pb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <div className="space-y-1.5 min-w-0 max-w-xl">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/20 backdrop-blur-xs text-[10px] font-extrabold uppercase tracking-wider">

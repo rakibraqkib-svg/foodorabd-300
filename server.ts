@@ -228,6 +228,12 @@ import {
   sanitizeCustomerLiveLocationInput,
 } from './src/lib/customer-location.ts';
 import {
+  createRealtimeAnalyticsStore,
+  getRealtimeAnalyticsSnapshot,
+  recordAnalyticsEvent,
+  sanitizeAnalyticsInput,
+} from './src/lib/realtime-analytics.ts';
+import {
   getGatewayAvailability,
   initiatePaymentSession,
   isEnvConfiguredForGateway,
@@ -8976,15 +8982,16 @@ app.post(
         .replace(/[^a-z0-9-_]+/g, '-')
         .slice(0, 32) || 'food';
       const outName = `${safeStem}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
-      if (process.env.VERCEL) {
-        if (buffer.byteLength > 450 * 1024) {
-          return res.status(400).json({
-            error:
-              'Compressed image is still over 450 KB. Please choose a smaller photo to save database bandwidth.',
-          });
-        }
+      const isAvatarUpload = /avatar/i.test(safeStem);
+      if ((process.env.VERCEL || isAvatarUpload) && buffer.byteLength <= 450 * 1024) {
         return res.status(201).json({
           imageUrl: `data:${parsedImg.mimeType};base64,${parsedImg.base64Data}`,
+        });
+      }
+      if (process.env.VERCEL && buffer.byteLength > 450 * 1024) {
+        return res.status(400).json({
+          error:
+            'Compressed image is still over 450 KB. Please choose a smaller photo to save database bandwidth.',
         });
       }
       const outPath = path.join(UPLOADS_DIR, outName);
@@ -11263,6 +11270,7 @@ app.patch(
       phone: z.string().trim().min(4).max(40).optional(),
       email: z.string().trim().email().optional(),
       nidNumber: z.string().trim().max(60).optional(),
+      avatarUrl: z.string().trim().max(600_000).optional(),
       restaurantId: z.number().int().positive().nullable().optional(),
       status: z.enum(['pending', 'approved', 'suspended']).optional(),
       isAvailable: z.boolean().optional(),
@@ -11398,6 +11406,33 @@ app.patch(
         .where(eq(riders.id, id))
         .returning();
 
+      let savedAvatarUrl: string | undefined;
+      if (parsed.data.avatarUrl !== undefined) {
+        const cleanAvatar = parsed.data.avatarUrl.trim();
+        const isSafeAvatar =
+          cleanAvatar === '' ||
+          cleanAvatar.startsWith('/uploads/') ||
+          cleanAvatar.startsWith('https://') ||
+          cleanAvatar.startsWith('http://') ||
+          /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(cleanAvatar);
+        if (!isSafeAvatar) {
+          return res.status(400).json({ error: 'Invalid rider photo format' });
+        }
+        const targetEmail = (updated[0].email || cur.email || '').trim().toLowerCase();
+        const matchedUsers = await db
+          .update(users)
+          .set({ avatarUrl: cleanAvatar })
+          .where(eq(users.uid, updated[0].uid))
+          .returning({ uid: users.uid });
+        if (matchedUsers.length === 0 && targetEmail) {
+          await db
+            .update(users)
+            .set({ avatarUrl: cleanAvatar })
+            .where(eq(users.email, targetEmail));
+        }
+        savedAvatarUrl = cleanAvatar;
+      }
+
       if (savedAssignedArea) {
         broadcastNotificationEvent({
           recipientUid: updated[0].uid,
@@ -11447,11 +11482,23 @@ app.patch(
           : 'rider_updated',
         targetType: 'rider',
         targetId: String(id),
-        details: JSON.stringify(parsed.data),
+        details: JSON.stringify({
+          ...parsed.data,
+          ...(parsed.data.avatarUrl !== undefined
+            ? {
+                avatarUrl: parsed.data.avatarUrl.startsWith('data:image/')
+                  ? '[uploaded-photo]'
+                  : parsed.data.avatarUrl,
+              }
+            : {}),
+        }),
       });
 
       res.json({
-        rider: updated[0],
+        rider: {
+          ...updated[0],
+          ...(savedAvatarUrl !== undefined ? { avatarUrl: savedAvatarUrl } : {}),
+        },
         ...(savedAssignedArea ? { assignedArea: savedAssignedArea } : {}),
         ...(nextFinancialConfig ? { deliveryFinancialConfig: nextFinancialConfig } : {}),
       });
@@ -12200,6 +12247,84 @@ app.get(
   }
 );
 
+const realtimeAnalyticsStore = createRealtimeAnalyticsStore();
+
+app.post('/api/analytics/track', (req, res) => {
+  try {
+    const clean = sanitizeAnalyticsInput(req.body);
+    if (!clean) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    recordAnalyticsEvent(realtimeAnalyticsStore, clean);
+    res.json({ ok: true });
+  } catch {
+    res.status(200).json({ ok: false });
+  }
+});
+
+app.get(
+  '/api/admin/analytics/realtime',
+  requireAuth,
+  requireRole(['admin', 'super_admin']),
+  async (_req, res) => {
+    try {
+      const now = new Date();
+      // Compute start of today in Asia/Dhaka (UTC+6)
+      const dhakaOffsetMs = 6 * 60 * 60 * 1000;
+      const dhakaNow = new Date(now.getTime() + dhakaOffsetMs);
+      const startOfDhakaDayUtc = new Date(
+        Date.UTC(dhakaNow.getUTCFullYear(), dhakaNow.getUTCMonth(), dhakaNow.getUTCDate()) -
+          dhakaOffsetMs
+      );
+
+      const [todayAgg, activeDelivAgg, approvedRestaurantsList, usersCount] = await Promise.all([
+        db
+          .select({
+            count: sql<number>`count(*)::int`,
+            revenue: sql<number>`coalesce(sum(${orders.totalAmount}), 0)::int`,
+          })
+          .from(orders)
+          .where(
+            and(
+              sql`${orders.createdAt} >= ${startOfDhakaDayUtc}`,
+              ne(orders.status, 'cancelled')
+            )
+          )
+          .catch(() => [{ count: 0, revenue: 0 }]),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(orders)
+          .where(
+            notInArray(orders.status, ['delivered', 'cancelled'])
+          )
+          .catch(() => [{ count: 0 }]),
+        getApprovedRestaurants().catch(() => []),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(users)
+          .catch(() => [{ count: 0 }]),
+      ]);
+
+      const totalShops = approvedRestaurantsList.filter((r) => r.storeType === 'shop').length;
+      const totalRestaurants = approvedRestaurantsList.length - totalShops;
+
+      const snapshot = getRealtimeAnalyticsSnapshot(realtimeAnalyticsStore, {
+        todayOrders: Number(todayAgg[0]?.count ?? 0),
+        todayRevenue: Number(todayAgg[0]?.revenue ?? 0),
+        activeDeliveries: Number(activeDelivAgg[0]?.count ?? 0),
+        totalRestaurants,
+        totalShops,
+        totalUsers: Number(usersCount[0]?.count ?? 0),
+      });
+
+      res.json({ ok: true, ...snapshot });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to load real-time analytics' });
+    }
+  }
+);
+
 app.get(
   '/api/admin/email-settings',
   requireAuth,
@@ -12826,7 +12951,7 @@ async function runSingleOpenRouterRequest(options: {
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${options.apiKey}`,
-        'HTTP-Referer': options.refererOrigin || 'https://foodron.vercel.app',
+        'HTTP-Referer': options.refererOrigin || 'https://foodronbd.vercel.app',
         'X-Title': 'Foodron BD',
       },
       body: JSON.stringify(options.payload),
@@ -13720,7 +13845,7 @@ async function injectDynamicSeoIntoHtml(
     const origin =
       reqOrigin && !/localhost|127\.0\.0\.1/i.test(reqOrigin)
         ? reqOrigin
-        : (process.env.APP_URL || reqOrigin || 'https://foodron.vercel.app').replace(/\/+$/, '');
+        : (process.env.APP_URL || reqOrigin || 'https://foodronbd.vercel.app').replace(/\/+$/, '');
 
     const settings = hasDatabaseConfig()
       ? await withQuickSeoTimeout(getPlatformSettingsRow(), null)
