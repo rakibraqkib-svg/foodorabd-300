@@ -2042,7 +2042,13 @@ export function OrderTrackingView({
                   {h.note}
                 </span>
                 <span className="font-mono-nums text-neutral-400 shrink-0 ml-2">
-                  {new Date(h.createdAt).toLocaleTimeString()}
+                  {new Date(h.createdAt).toLocaleTimeString('en-US', {
+                    timeZone: 'Asia/Dhaka',
+                    hour: 'numeric',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hour12: true,
+                  })}
                 </span>
               </div>
             ))}
@@ -2373,7 +2379,14 @@ export function OrderTrackingView({
                         <div className="min-w-0">
                           <p className="font-semibold text-[#2E3138] truncate">{log.subject}</p>
                           <p className="text-[11px] text-neutral-500 truncate">
-                            To: {log.recipientEmail} · {new Date(log.sentAt).toLocaleTimeString()} ·{' '}
+                            To: {log.recipientEmail} ·{' '}
+                            {new Date(log.sentAt).toLocaleTimeString('en-US', {
+                              timeZone: 'Asia/Dhaka',
+                              hour: 'numeric',
+                              minute: '2-digit',
+                              hour12: true,
+                            })}{' '}
+                            ·{' '}
                             <span
                               className={
                                 log.providerStatus === 'sent'

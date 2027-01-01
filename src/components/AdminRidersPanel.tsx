@@ -1462,7 +1462,14 @@ export function AdminRidersPanel({
               const draftZone = riderEditZones[r.id] ?? r.zone;
               const draftVehicle = riderEditVehicles[r.id] ?? r.vehicleType;
               const gpsAgeLabel = r.locationUpdatedAt
-                ? new Date(r.locationUpdatedAt).toLocaleString()
+                ? new Date(r.locationUpdatedAt).toLocaleString('en-GB', {
+                    timeZone: 'Asia/Dhaka',
+                    day: '2-digit',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: true,
+                  })
                 : lang === 'bn'
                 ? 'তথ্য নেই'
                 : 'No ping yet';
@@ -2213,7 +2220,14 @@ export function AdminRidersPanel({
                     {detailRow.rider.locationUpdatedAt
                       ? `${formatRelativeGpsPing(detailRow.rider.locationUpdatedAt, lang)} · ${new Date(
                           detailRow.rider.locationUpdatedAt
-                        ).toLocaleString()}`
+                        ).toLocaleString('en-GB', {
+                          timeZone: 'Asia/Dhaka',
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: true,
+                        })}`
                       : 'N/A'}
                   </strong>
                 </p>
