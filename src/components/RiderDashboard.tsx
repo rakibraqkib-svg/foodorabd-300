@@ -79,6 +79,7 @@ import { SelectWithCustom } from './SelectWithCustom';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
 import { OnboardingGuidePanel } from './OnboardingGuidePanel';
 import { PartnerVideoGuideCard } from './PartnerVideoGuideCard';
+import { SelfieCameraModal } from './SelfieCameraModal';
 import { FieldGuideNote, StepGuideSidebar } from './FieldGuideTooltip';
 import {
   evaluateDynamicFieldGuide,
@@ -242,6 +243,7 @@ export function RiderDashboard({
   const [applyAvatarUrl, setApplyAvatarUrl] = useState('');
   const [applyAvatarError, setApplyAvatarError] = useState<string | null>(null);
   const [uploadingApplyAvatar, setUploadingApplyAvatar] = useState(false);
+  const [selfieModalOpen, setSelfieModalOpen] = useState(false);
   const applyCameraInputRef = useRef<HTMLInputElement | null>(null);
   const applyGalleryInputRef = useRef<HTMLInputElement | null>(null);
   const [applyLocStatus, setApplyLocStatus] = useState<'idle' | 'detecting' | 'detected' | 'error'>('idle');
@@ -1509,8 +1511,9 @@ export function RiderDashboard({
                       />
                       <button
                         type="button"
+                        data-testid="rider-apply-selfie-btn"
                         disabled={uploadingApplyAvatar}
-                        onClick={() => applyCameraInputRef.current?.click()}
+                        onClick={() => setSelfieModalOpen(true)}
                         className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-[11px] font-semibold transition-colors disabled:opacity-60"
                       >
                         <Camera className="w-3.5 h-3.5" />
@@ -1570,6 +1573,19 @@ export function RiderDashboard({
                 </div>
               </div>
             </FieldGuideNote>
+            <SelfieCameraModal
+              open={selfieModalOpen}
+              lang={lang}
+              onCapture={(dataUrl) => {
+                if (isValidMediaOrProofUrl(dataUrl)) {
+                  setApplyAvatarUrl(dataUrl);
+                  setApplyAvatarError(null);
+                  setRegisterError(null);
+                }
+              }}
+              onClose={() => setSelfieModalOpen(false)}
+              onFallbackUpload={() => applyGalleryInputRef.current?.click()}
+            />
 
             <FieldGuideNote
               step={2}
