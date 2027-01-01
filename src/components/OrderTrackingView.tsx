@@ -2416,9 +2416,11 @@ export function OrderTrackingView({
                         </button>
                       </div>
                       {previewLogId === log.id && log.htmlPreview && (
-                        <div
-                          className="p-3 rounded-lg bg-white border border-neutral-200 text-xs overflow-auto max-h-52"
-                          dangerouslySetInnerHTML={{ __html: log.htmlPreview }}
+                        <iframe
+                          title={`Email preview for ${log.subject || 'order update'}`}
+                          sandbox=""
+                          srcDoc={log.htmlPreview}
+                          className="w-full h-52 rounded-lg bg-white border border-neutral-200"
                         />
                       )}
                     </div>

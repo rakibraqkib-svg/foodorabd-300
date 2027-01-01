@@ -305,6 +305,19 @@ try {
 }
 
 const app = express();
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('X-XSS-Protection', '0');
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  if (req.secure || proto === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
 app.use(express.json({ limit: '8mb' }));
 app.use('/uploads', express.static(UPLOADS_DIR));
 
@@ -7945,8 +7958,12 @@ app.post(
 
 // ---------- Delivery Rider Routes ----------
 
-// Open public Rider Job Application & instant activation anywhere in Bangladesh
-app.post('/api/riders/apply', async (req, res) => {
+// Open public Rider Job Application & activation anywhere in Bangladesh
+app.post(
+  '/api/riders/apply',
+  createRateLimitMiddleware('rider_apply', 10, 10 * 60 * 1000),
+  optionalAuth,
+  async (req: AuthRequest, res) => {
   const schema = z.object({
     fullName: z.string().trim().min(2).max(100),
     phone: z.string().trim().min(6).max(30),
@@ -7955,12 +7972,19 @@ app.post('/api/riders/apply', async (req, res) => {
     vehicleType: z.string().trim().min(2).max(40).default('Motorbike'),
     zone: z.string().trim().min(2).max(120),
     nidNumber: z.string().trim().max(50).optional().default(''),
+    avatarUrl: z.string().trim().max(600_000).optional().default(''),
     lat: z.number().min(-90).max(90).optional(),
     lng: z.number().min(-180).max(180).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Please complete all rider job application fields.' });
+  }
+  const cleanAvatarUrl = String(parsed.data.avatarUrl || '').trim();
+  if (!cleanAvatarUrl || !isValidMediaOrProofUrl(cleanAvatarUrl)) {
+    return res.status(400).json({
+      error: 'A clear profile picture (JPG, PNG, or WebP) is required first for rider security verification.',
+    });
   }
   const riderPhoneCheck = validateBangladeshPhone(parsed.data.phone);
   if (riderPhoneCheck.valid === false) {
@@ -7995,15 +8019,27 @@ app.post('/api/riders/apply', async (req, res) => {
           error: 'This email belongs to an Admin account. Please use a separate rider email.',
         });
       }
+      const isSameAuthenticatedUser =
+        Boolean(req.user) && !req.user!.isSandbox && req.user!.uid === existingUsers[0].uid;
       const credRows = await db
         .select()
         .from(localCredentials)
         .where(eq(localCredentials.email, emailLower))
         .limit(1);
-      if (credRows.length > 0 && parsed.data.password) {
-        if (!verifyPasswordScrypt(parsed.data.password, credRows[0].passwordHash)) {
+      if (!isSameAuthenticatedUser) {
+        if (credRows.length === 0) {
+          return res.status(409).json({
+            error:
+              'An account with this email already exists. Please sign in first to submit a rider application.',
+          });
+        }
+        if (
+          !parsed.data.password ||
+          !verifyPasswordScrypt(parsed.data.password, credRows[0].passwordHash)
+        ) {
           return res.status(401).json({
-            error: 'An account with this email already exists. Enter your matching password or leave password blank if applying with Google/existing session.',
+            error:
+              'An account with this email already exists. Please sign in or enter your matching account password.',
           });
         }
       }
@@ -8012,7 +8048,8 @@ app.post('/api/riders/apply', async (req, res) => {
         .set({
           fullName: parsed.data.fullName,
           phone: riderPhoneCheck.normalized,
-          role: existingUsers[0].role === 'restaurant_owner' ? 'rider' : 'rider',
+          avatarUrl: cleanAvatarUrl,
+          role: 'rider',
           updatedAt: new Date(),
         })
         .where(eq(users.uid, uid));
@@ -8023,6 +8060,7 @@ app.post('/api/riders/apply', async (req, res) => {
         email: emailLower,
         fullName: parsed.data.fullName,
         phone: riderPhoneCheck.normalized,
+        avatarUrl: cleanAvatarUrl,
         role: 'rider',
       });
       if (parsed.data.password && parsed.data.password.length >= 6) {
@@ -8107,6 +8145,7 @@ app.post('/api/riders/apply', async (req, res) => {
       email: emailLower,
       fullName: parsed.data.fullName,
       role: 'rider' as UserRole,
+      avatarUrl: cleanAvatarUrl,
       isSandbox: false,
     };
     const token = signSandboxToken(userPayload);
@@ -8114,7 +8153,7 @@ app.post('/api/riders/apply', async (req, res) => {
     return res.status(201).json({
       token,
       user: userPayload,
-      rider: inserted[0],
+      rider: { ...inserted[0], avatarUrl: cleanAvatarUrl },
     });
   } catch (error: any) {
     console.error('Rider application failed:', error);
@@ -8122,7 +8161,11 @@ app.post('/api/riders/apply', async (req, res) => {
   }
 });
 
-app.post('/api/riders/register', requireAuth, async (req: AuthRequest, res) => {
+app.post(
+  '/api/riders/register',
+  createRateLimitMiddleware('rider_register', 10, 10 * 60 * 1000),
+  requireAuth,
+  async (req: AuthRequest, res) => {
   const schema = z.object({
     fullName: z.string().trim().min(2).max(100),
     phone: z.string().trim().min(6).max(30),
@@ -8130,6 +8173,7 @@ app.post('/api/riders/register', requireAuth, async (req: AuthRequest, res) => {
     vehicleType: z.string().trim().min(2).max(40),
     zone: z.string().trim().min(2).max(120),
     nidNumber: z.string().trim().max(50).optional().default(''),
+    avatarUrl: z.string().trim().max(600_000).optional().default(''),
     lat: z.number().min(-90).max(90).optional(),
     lng: z.number().min(-180).max(180).optional(),
   });
@@ -8145,6 +8189,27 @@ app.post('/api/riders/register', requireAuth, async (req: AuthRequest, res) => {
   }
 
   try {
+    const existingUserRows = await db
+      .select({ avatarUrl: users.avatarUrl })
+      .from(users)
+      .where(eq(users.uid, req.user!.uid))
+      .limit(1);
+    const bodyAvatar = String(parsed.data.avatarUrl || '').trim();
+    if (bodyAvatar && !isValidMediaOrProofUrl(bodyAvatar)) {
+      return res.status(400).json({
+        error: 'Invalid profile picture format. Please upload a JPG, PNG, or WebP photo.',
+      });
+    }
+    const resolvedAvatarUrl =
+      bodyAvatar ||
+      (existingUserRows[0]?.avatarUrl && isValidMediaOrProofUrl(existingUserRows[0].avatarUrl)
+        ? existingUserRows[0].avatarUrl
+        : '');
+    if (!resolvedAvatarUrl) {
+      return res.status(400).json({
+        error: 'A clear profile picture (JPG, PNG, or WebP) is required first for rider security verification.',
+      });
+    }
     const startLat = Number.isFinite(parsed.data.lat) ? Math.round((parsed.data.lat as number) * 1e6) / 1e6 : 23.7949;
     const startLng = Number.isFinite(parsed.data.lng) ? Math.round((parsed.data.lng as number) * 1e6) / 1e6 : 90.4144;
 
@@ -8207,8 +8272,16 @@ app.post('/api/riders/register', requireAuth, async (req: AuthRequest, res) => {
 
     let nextUser = req.user!;
     if (req.user!.role === 'customer') {
-      await db.update(users).set({ role: 'rider', fullName: parsed.data.fullName }).where(eq(users.uid, req.user!.uid));
+      await db
+        .update(users)
+        .set({ role: 'rider', fullName: parsed.data.fullName, avatarUrl: resolvedAvatarUrl, updatedAt: new Date() })
+        .where(eq(users.uid, req.user!.uid));
       nextUser = { ...req.user!, role: 'rider', fullName: parsed.data.fullName };
+    } else if (bodyAvatar) {
+      await db
+        .update(users)
+        .set({ avatarUrl: resolvedAvatarUrl, updatedAt: new Date() })
+        .where(eq(users.uid, req.user!.uid));
     }
     const freshToken = signSandboxToken({
       uid: nextUser.uid,
@@ -8217,7 +8290,11 @@ app.post('/api/riders/register', requireAuth, async (req: AuthRequest, res) => {
       role: nextUser.role,
       isSandbox: nextUser.isSandbox,
     });
-    res.status(201).json({ rider: inserted[0], token: freshToken, user: nextUser });
+    res.status(201).json({
+      rider: { ...inserted[0], avatarUrl: resolvedAvatarUrl },
+      token: freshToken,
+      user: { ...nextUser, avatarUrl: resolvedAvatarUrl },
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }

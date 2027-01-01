@@ -59,6 +59,7 @@ import { AddressSearchInput, saveRecentAddress } from './components/AddressSearc
 import { AdminDashboard } from './components/AdminDashboard';
 import { AiHelpWidget } from './components/AiHelpWidget';
 import { ScrollToTopButton } from './components/ScrollToTopButton';
+import { GlobalFieldGuideOverlay } from './components/FieldGuideTooltip';
 import { BrandLogo } from './components/BrandLogo';
 import { RestaurantLogoBadge } from './components/RestaurantLogoBadge';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
@@ -8799,6 +8800,9 @@ function MarketplaceApp() {
         hasMobileCartBar={totalCartItems > 0 && !cartOpen && view.type !== 'tracking'}
         isRestaurantView={view.type === 'restaurant'}
       />
+
+      {/* App-wide dynamic step-by-step & validation hover guide tooltips above every form field */}
+      <GlobalFieldGuideOverlay lang={lang} />
 
       {/* Audio Autoplay Unlock Prompt (only appears if browser blocked alert sound before click) */}
       {audioNeedsUnlock && orderSoundEnabled && (

@@ -20,9 +20,16 @@ export interface AuthRequest extends Request {
   user?: AuthenticatedUser;
 }
 
+const VALID_USER_ROLES = new Set<UserRole>([
+  'customer',
+  'restaurant_owner',
+  'rider',
+  'admin',
+  'super_admin',
+]);
+
 const SANDBOX_SECRET =
-  process.env.SANDBOX_SESSION_SECRET ||
-  `foodora-bd-sandbox-${process.env.SQL_DB_NAME || 'dev'}-${process.env.APPLET_ID || 'local'}`;
+  process.env.SANDBOX_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
 export function signSandboxToken(payload: {
   uid: string;
@@ -48,16 +55,33 @@ export function verifySandboxToken(token: string): AuthenticatedUser | null {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [, data, sig] = parts;
+  if (!data || !sig) return null;
   const expectedSig = crypto.createHmac('sha256', SANDBOX_SECRET).update(data).digest('base64url');
-  if (sig !== expectedSig) return null;
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
   try {
     const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
-    if (!parsed.exp || parsed.exp < Date.now()) return null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (typeof parsed.exp !== 'number' || !Number.isFinite(parsed.exp) || parsed.exp < Date.now()) {
+      return null;
+    }
+    if (
+      typeof parsed.uid !== 'string' ||
+      !parsed.uid.trim() ||
+      typeof parsed.email !== 'string' ||
+      !parsed.email.trim() ||
+      !VALID_USER_ROLES.has(parsed.role)
+    ) {
+      return null;
+    }
     const isSandbox = token.startsWith('sbx.') && Boolean(parsed.isSandbox ?? true);
     return {
       uid: parsed.uid,
       email: parsed.email,
-      fullName: parsed.fullName,
+      fullName: typeof parsed.fullName === 'string' ? parsed.fullName : '',
       role: parsed.role,
       isSandbox,
     };

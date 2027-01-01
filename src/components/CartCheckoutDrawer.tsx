@@ -25,6 +25,13 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { LottieIcon } from './LottieIcon';
+import { FieldGuideNote, StepGuideSidebar } from './FieldGuideTooltip';
+import {
+  evaluateDynamicFieldGuide,
+  evaluateEmailGuide,
+  evaluatePhoneGuide,
+  type StepGuideItem,
+} from '../lib/field-guide';
 import foodBagAnimation from '../assets/lottie/foodBag.json';
 import emptyCartImage from '../assets/images/foodron_empty_cart_1797925040165.jpg';
 import {
@@ -1263,10 +1270,72 @@ export function CartCheckoutDrawer({
               <button
                 type="button"
                 onClick={() => setStep('cart')}
-                className="text-xs font-semibold text-[#E21B70] hover:underline"
+                className="cursor-pointer text-xs font-semibold text-[#E21B70] hover:underline"
               >
                 ← {lang === 'bn' ? 'কার্টে ফিরুন' : 'Back to Cart'}
               </button>
+
+              {(() => {
+                const nameOk = name.trim().length >= 2 && !/^\d+$/.test(name.trim());
+                const phoneCheck = validateContactPhone(phone);
+                const emailCheck = email.trim() ? evaluateEmailGuide(email, lang, false) : null;
+                const addressOk = addressLine.trim().length >= 6;
+                const checkoutSteps: StepGuideItem[] = [
+                  {
+                    id: 'co-contact',
+                    stepNumber: 1,
+                    title: lang === 'bn' ? 'নাম ও ফোন নম্বর' : 'Name & Phone',
+                    hint: lang === 'bn' ? 'ডেলিভারি কলের জন্য সচল নম্বর দিন।' : 'Active BD phone for delivery calls.',
+                    status:
+                      phone.trim() && phoneCheck.valid === false
+                        ? 'error'
+                        : nameOk && phone.trim() && phoneCheck.valid
+                        ? 'done'
+                        : 'active',
+                    errorMessage:
+                      phone.trim() && phoneCheck.valid === false ? phoneCheck.reason : undefined,
+                    targetId: 'checkout-field-phone',
+                  },
+                  {
+                    id: 'co-email',
+                    stepNumber: 2,
+                    title: lang === 'bn' ? 'ইমেইল (ঐচ্ছিক)' : 'Email (Optional)',
+                    hint: lang === 'bn' ? 'রসিদ ও ট্র্যাকিং লিংক পেতে।' : 'Receive order receipt & tracking.',
+                    status:
+                      emailCheck && (emailCheck.tone === 'error' || emailCheck.tone === 'warning')
+                        ? 'error'
+                        : 'done',
+                    errorMessage:
+                      emailCheck && emailCheck.tone !== 'valid' && emailCheck.tone !== 'guide'
+                        ? (emailCheck.fixHint || emailCheck.message)
+                        : undefined,
+                    targetId: 'checkout-field-email',
+                  },
+                  {
+                    id: 'co-area',
+                    stepNumber: 3,
+                    title: lang === 'bn' ? 'এলাকা ও ঠিকানা' : 'Area & Address',
+                    hint: lang === 'bn' ? 'বাড়ি, রোড ও ফ্ল্যাট নম্বর লিখুন।' : 'Pick Dhaka zone & add full address.',
+                    status: addressOk ? 'done' : 'pending',
+                    targetId: 'checkout-delivery-area-select',
+                  },
+                  {
+                    id: 'co-pay',
+                    stepNumber: 4,
+                    title: lang === 'bn' ? 'পেমেন্ট ও অর্ডার' : 'Pay & Confirm',
+                    hint: lang === 'bn' ? 'পেমেন্ট মেথড দেখে Place Order চাপুন।' : 'Choose payment method & submit.',
+                    status: nameOk && phone.trim() && phoneCheck.valid && addressOk ? 'active' : 'pending',
+                  },
+                ];
+                return (
+                  <StepGuideSidebar
+                    compact
+                    title={lang === 'bn' ? 'চেকআউট গাইড' : 'Quick Checkout Guide'}
+                    steps={checkoutSteps}
+                    lang={lang}
+                  />
+                );
+              })()}
 
               {/* Ordered Products Summary with Thumbnails */}
               <div
@@ -1371,6 +1440,16 @@ export function CartCheckoutDrawer({
               })()}
 
               <div className="grid grid-cols-2 gap-3">
+                <FieldGuideNote
+                  step={1}
+                  lang={lang}
+                  feedback={evaluateDynamicFieldGuide({
+                    kind: 'name',
+                    value: name,
+                    lang,
+                    required: true,
+                  })}
+                >
                 <div>
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
                     {lang === 'bn' ? 'নাম' : 'Full Name'}
@@ -1383,7 +1462,13 @@ export function CartCheckoutDrawer({
                     className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                   />
                 </div>
-                <div>
+                </FieldGuideNote>
+                <FieldGuideNote
+                  step={1}
+                  lang={lang}
+                  feedback={evaluatePhoneGuide(phone, lang, true)}
+                >
+                <div id="checkout-field-phone">
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
                     {lang === 'bn' ? 'ফোন নম্বর' : 'Phone'}
                   </label>
@@ -1405,9 +1490,15 @@ export function CartCheckoutDrawer({
                     ) : null;
                   })()}
                 </div>
+                </FieldGuideNote>
               </div>
 
-              <div>
+              <FieldGuideNote
+                step={2}
+                lang={lang}
+                feedback={evaluateEmailGuide(email, lang, false)}
+              >
+              <div id="checkout-field-email">
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
                   <span className="inline-flex items-center gap-1">
                     <Mail className="w-3.5 h-3.5 text-[#E21B70]" />
@@ -1424,6 +1515,7 @@ export function CartCheckoutDrawer({
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                 />
               </div>
+              </FieldGuideNote>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">

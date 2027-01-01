@@ -51,6 +51,7 @@ import {
   formatDurationEstimate,
   formatRiderShortOrderCode,
   isBicycleVehicleType,
+  resolveNearestAreaFromList,
   resolveRiderAssignedZoneOverlay,
   resolveRiderCashCollectAmount,
   haversineDistanceKm,
@@ -78,6 +79,15 @@ import { SelectWithCustom } from './SelectWithCustom';
 import { BarcodeModal, type BarcodeCodeOption } from './BarcodeModal';
 import { OnboardingGuidePanel } from './OnboardingGuidePanel';
 import { PartnerVideoGuideCard } from './PartnerVideoGuideCard';
+import { FieldGuideNote, StepGuideSidebar } from './FieldGuideTooltip';
+import {
+  evaluateDynamicFieldGuide,
+  evaluateEmailGuide,
+  evaluateNidGuide,
+  evaluatePasswordGuide,
+  evaluatePhoneGuide,
+  type StepGuideItem,
+} from '../lib/field-guide';
 import { buildOrderBarcodeEntries } from '../lib/barcode';
 import {
   getGuideStorageKey,
@@ -229,6 +239,15 @@ export function RiderDashboard({
   });
   const [registering, setRegistering] = useState(false);
   const [registerError, setRegisterError] = useState<string | null>(null);
+  const [applyAvatarUrl, setApplyAvatarUrl] = useState('');
+  const [applyAvatarError, setApplyAvatarError] = useState<string | null>(null);
+  const [uploadingApplyAvatar, setUploadingApplyAvatar] = useState(false);
+  const applyCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const applyGalleryInputRef = useRef<HTMLInputElement | null>(null);
+  const [applyLocStatus, setApplyLocStatus] = useState<'idle' | 'detecting' | 'detected' | 'error'>('idle');
+  const [applyLocMessage, setApplyLocMessage] = useState<string | null>(null);
+  const autoDetectAttemptedRef = useRef(false);
+  const manualApplyLocRef = useRef(false);
 
   // Open Restaurant Rider Jobs Board
   const [riderJobs, setRiderJobs] = useState<RiderJob[]>([]);
@@ -264,6 +283,103 @@ export function RiderDashboard({
   const canAccessRiderApi =
     Boolean(user) &&
     (user!.role === 'rider' || user!.role === 'admin' || user!.role === 'super_admin');
+
+  const isOnboardingActive = showJobForm || (!rider && !canAccessRiderApi);
+
+  const detectNewRiderLocation = useCallback(
+    (isManual = false) => {
+      if (isManual) {
+        manualApplyLocRef.current = false;
+      }
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setApplyLocStatus('error');
+        setApplyLocMessage(
+          lang === 'bn'
+            ? 'এই ব্রাউজারে GPS সাপোর্ট নেই। নিচের জোন বা ম্যাপ থেকে ম্যানুয়ালি অবস্থান সিলেক্ট করুন।'
+            : 'GPS is not supported in this browser. Please select your zone or pin on the map below.'
+        );
+        return;
+      }
+      setApplyLocStatus('detecting');
+      setApplyLocMessage(
+        lang === 'bn'
+          ? 'আপনার বর্তমান GPS লোকেশন শনাক্ত করা হচ্ছে...'
+          : 'Detecting your current GPS location...'
+      );
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (!isManual && manualApplyLocRef.current) return;
+          const lat = Number(pos.coords.latitude);
+          const lng = Number(pos.coords.longitude);
+          if (
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lng) ||
+            lat < -90 ||
+            lat > 90 ||
+            lng < -180 ||
+            lng > 180
+          ) {
+            setApplyLocStatus('error');
+            setApplyLocMessage(
+              lang === 'bn'
+                ? 'সঠিক GPS লোকেশন পাওয়া যায়নি। ম্যাপে পিন করুন বা জোন বেছে নিন।'
+                : 'Could not read valid GPS coordinates. Please pick a zone or pin on the map.'
+            );
+            return;
+          }
+          const roundedLat = Number(lat.toFixed(6));
+          const roundedLng = Number(lng.toFixed(6));
+          const nearest = resolveNearestAreaFromList(roundedLat, roundedLng, BANGLADESH_AREAS);
+          setApplyCoords({ lat: roundedLat, lng: roundedLng });
+          if (nearest.area && nearest.distanceKm <= 18) {
+            setZone(nearest.area.name);
+            setCustomZone('');
+          } else {
+            setZone('__custom__');
+            setCustomZone(nearest.label);
+          }
+          const areaDisplay =
+            nearest.area && nearest.distanceKm <= 18
+              ? lang === 'bn'
+                ? nearest.area.nameBn || nearest.area.name
+                : nearest.area.name
+              : nearest.label;
+          setApplyLocStatus('detected');
+          setApplyLocMessage(
+            lang === 'bn'
+              ? `লোকেশন সেট হয়েছে: ${areaDisplay} (${roundedLat.toFixed(4)}, ${roundedLng.toFixed(4)})`
+              : `Auto-detected: ${areaDisplay} (${roundedLat.toFixed(4)}, ${roundedLng.toFixed(4)})`
+          );
+        },
+        (err) => {
+          if (!isManual && manualApplyLocRef.current) return;
+          setApplyLocStatus('error');
+          if (err && err.code === 1) {
+            setApplyLocMessage(
+              lang === 'bn'
+                ? 'লোকেশন পারমিশন বন্ধ আছে। ব্রাউজার সেটিংস থেকে Allow করুন অথবা জোন/ম্যাপ থেকে পিন করুন।'
+                : 'Location permission denied. Allow location access to auto-detect, or pick your zone/pin manually.'
+            );
+          } else {
+            setApplyLocMessage(
+              lang === 'bn'
+                ? 'অটো-ডিটেক্ট করা যায়নি। আবার চেষ্টা করুন অথবা ম্যাপে পিন করুন।'
+                : 'Could not auto-detect location. Tap Auto-Detect GPS to retry or pin on the map.'
+            );
+          }
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: isManual ? 0 : 15000 }
+      );
+    },
+    [lang]
+  );
+
+  useEffect(() => {
+    if (!loading && isOnboardingActive && !autoDetectAttemptedRef.current) {
+      autoDetectAttemptedRef.current = true;
+      detectNewRiderLocation(false);
+    }
+  }, [loading, isOnboardingActive, detectNewRiderLocation]);
 
   const [liveDeliveryAlert, setLiveDeliveryAlert] = useState<string | null>(null);
   const availableSnapshotRef = useRef<Map<number, { status: string; paymentStatus?: string }> | null>(
@@ -541,9 +657,66 @@ export function RiderDashboard({
 
   const resolvedApplyZone = zone === '__custom__' ? customZone.trim() : zone;
 
+  const handleApplyAvatarFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    setApplyAvatarError(null);
+    setRegisterError(null);
+    if (!/^image\/(jpeg|jpg|png|webp)$/i.test(file.type)) {
+      setApplyAvatarError(
+        lang === 'bn'
+          ? 'শুধু JPG, PNG অথবা WebP ছবি আপলোড করা যাবে।'
+          : 'Only JPG, PNG, or WebP photos are allowed.'
+      );
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setApplyAvatarError(
+        lang === 'bn'
+          ? 'ছবির সাইজ সর্বোচ্চ ৫ MB হতে পারবে।'
+          : 'Photo must be 5 MB or smaller.'
+      );
+      return;
+    }
+    setUploadingApplyAvatar(true);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, {
+        maxDim: 400,
+        quality: 0.84,
+      });
+      if (!isValidMediaOrProofUrl(dataUrl)) {
+        throw new Error(
+          lang === 'bn'
+            ? 'ছবিটি প্রসেস করা যায়নি। অন্য একটি পরিষ্কার ছবি দিন।'
+            : 'Could not process this image. Please try another clear photo.'
+        );
+      }
+      setApplyAvatarUrl(dataUrl);
+    } catch (err: unknown) {
+      setApplyAvatarError(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+          ? 'ছবি আপলোড করতে সমস্যা হয়েছে।'
+          : 'Failed to upload profile photo.'
+      );
+    } finally {
+      setUploadingApplyAvatar(false);
+    }
+  };
+
   const handleRegisterRider = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegisterError(null);
+    if (!applyAvatarUrl || !isValidMediaOrProofUrl(applyAvatarUrl)) {
+      const msg =
+        lang === 'bn'
+          ? 'নিরাপত্তার জন্য প্রথমে আপনার একটি পরিষ্কার প্রোফাইল ছবি (সেলফি বা ফটো) আপলোড করুন।'
+          : 'For security verification, please upload a clear profile picture (selfie or face photo) first.';
+      setApplyAvatarError(msg);
+      setRegisterError(msg);
+      document.getElementById('rider-field-avatar')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     const phoneCheck = validateBangladeshPhone(phone);
     if (phoneCheck.valid === false) {
       setRegisterError(phoneCheck.reason);
@@ -567,6 +740,7 @@ export function RiderDashboard({
             vehicleType,
             zone: targetZone,
             nidNumber: nidCheck.normalized,
+            avatarUrl: applyAvatarUrl,
             lat: applyCoords.lat,
             lng: applyCoords.lng,
           }),
@@ -584,6 +758,7 @@ export function RiderDashboard({
             vehicleType,
             zone: targetZone,
             nidNumber: nidCheck.normalized,
+            avatarUrl: applyAvatarUrl,
             lat: applyCoords.lat,
             lng: applyCoords.lng,
           }),
@@ -1063,7 +1238,7 @@ export function RiderDashboard({
       {showOnboardingView ? (
         <div className="space-y-6">
           {RIDER_ONBOARDING_GUIDE.guideVideo && (
-            <div className="max-w-2xl mx-auto">
+            <div className="max-w-5xl mx-auto">
               <PartnerVideoGuideCard
                 video={RIDER_ONBOARDING_GUIDE.guideVideo}
                 appLang={lang}
@@ -1072,10 +1247,148 @@ export function RiderDashboard({
               />
             </div>
           )}
-          <form
-            onSubmit={handleRegisterRider}
-            className="bg-white rounded-2xl border border-neutral-200 p-6 max-w-2xl mx-auto space-y-4"
-          >
+          {(() => {
+            const nameGuide = evaluateDynamicFieldGuide({ kind: 'name', value: fullName, lang, required: true });
+            const phoneGuide = evaluatePhoneGuide(phone, lang, true);
+            const emailGuide = evaluateEmailGuide(email, lang, true);
+            const passGuide = evaluatePasswordGuide(password, lang, false);
+            const vehicleGuide = evaluateDynamicFieldGuide({ kind: 'vehicle', value: vehicleType, lang, required: true });
+            const zoneGuide = evaluateDynamicFieldGuide({ kind: 'zone', value: resolvedApplyZone, lang, required: true });
+            const nidGuide = evaluateNidGuide(nidNumber, lang, true);
+            const gpsGuide =
+              applyLocStatus === 'detected'
+                ? {
+                    tone: 'valid' as const,
+                    badge: lang === 'bn' ? 'GPS সেট' : 'GPS Ready',
+                    message: applyLocMessage || (lang === 'bn' ? '✓ লোকেশন সেট হয়েছে।' : '✓ Location is pinned.'),
+                  }
+                : applyLocStatus === 'error'
+                ? {
+                    tone: 'warning' as const,
+                    badge: lang === 'bn' ? 'ম্যানুয়ালি পিন করুন' : 'Manual Pin',
+                    message:
+                      lang === 'bn'
+                        ? 'Auto-Detect কাজ না করলে ম্যাপে ক্লিক করে নিজের লোকেশন পিন করুন।'
+                        : 'Click anywhere on the map or tap Auto-Detect GPS to pin your start spot.',
+                  }
+                : {
+                    tone: 'guide' as const,
+                    badge: lang === 'bn' ? 'GPS গাইড' : 'GPS Guide',
+                    message:
+                      lang === 'bn'
+                        ? 'অটো-ডিটেক্টেড পিন চেক করুন অথবা ম্যাপে ট্যাপ করে অবস্থান পরিবর্তন করুন।'
+                        : 'Verify your auto-detected GPS pin or click the map to adjust it.',
+                  };
+            const avatarGuide = applyAvatarError
+              ? {
+                  tone: 'error' as const,
+                  badge: lang === 'bn' ? 'ছবি আবশ্যক' : 'Photo Required',
+                  message: applyAvatarError,
+                }
+              : applyAvatarUrl
+              ? {
+                  tone: 'valid' as const,
+                  badge: lang === 'bn' ? 'ভেরিফাইড ছবি' : 'Photo Ready',
+                  message:
+                    lang === 'bn'
+                      ? '✓ নিরাপত্তার জন্য প্রোফাইল ছবি যুক্ত হয়েছে।'
+                      : '✓ Profile photo attached for security verification.',
+                }
+              : {
+                  tone: 'guide' as const,
+                  badge: lang === 'bn' ? 'নিরাপত্তা যাচাই' : 'Security Step',
+                  message:
+                    lang === 'bn'
+                      ? 'আগে আপনার স্পষ্ট মুখের ছবি (সেলফি/JPG/PNG/WebP) আপলোড করুন।'
+                      : 'Upload a clear face photo (selfie, JPG/PNG/WebP) first before continuing.',
+                };
+            const riderSteps: StepGuideItem[] = [
+              {
+                id: 'r-avatar',
+                stepNumber: 1,
+                title: lang === 'bn' ? 'প্রোফাইল ছবি দিন *' : 'Upload Profile Photo *',
+                hint: lang === 'bn' ? 'নিরাপত্তার জন্য প্রথমে স্পষ্ট মুখের ছবি আপলোড করুন।' : 'Clear face photo required for safety & verification.',
+                status: applyAvatarError ? 'error' : applyAvatarUrl ? 'done' : 'active',
+                errorMessage: applyAvatarError || undefined,
+                targetId: 'rider-field-avatar',
+              },
+              {
+                id: 'r-zone',
+                stepNumber: 2,
+                title: lang === 'bn' ? 'ঢাকা জোন বেছে নিন' : 'Choose Dhaka Zone',
+                hint: lang === 'bn' ? 'উপরের ZONE 01–12 থেকে আপনার এলাকা সিলেক্ট করুন।' : 'Pick your working area from ZONE 01–12 or dropdown.',
+                status: resolvedApplyZone ? 'done' : 'pending',
+                targetId: 'rider-field-zone',
+              },
+              {
+                id: 'r-name',
+                stepNumber: 3,
+                title: lang === 'bn' ? 'পুরো নাম লিখুন' : 'Enter Full Name',
+                hint: lang === 'bn' ? 'NID কার্ডের সাথে মিল রেখে আসল নাম দিন।' : 'Enter your real name matching your NID card.',
+                status: !fullName.trim() ? 'pending' : nameGuide.tone === 'error' ? 'error' : 'done',
+                errorMessage: nameGuide.tone === 'error' ? nameGuide.message : undefined,
+                targetId: 'rider-field-name',
+              },
+              {
+                id: 'r-phone',
+                stepNumber: 4,
+                title: lang === 'bn' ? 'সচল মোবাইল নম্বর' : 'Add Mobile Phone',
+                hint: lang === 'bn' ? '১১ সংখ্যার বাংলাদেশি নম্বর (017XXXXXXXX)।' : '11-digit BD number (017XXXXXXXX).',
+                status: !phone.trim() ? 'pending' : phoneGuide.tone === 'error' ? 'error' : 'done',
+                errorMessage: phoneGuide.tone === 'error' ? (phoneGuide.fixHint || phoneGuide.message) : undefined,
+                targetId: 'rider-field-phone',
+              },
+              {
+                id: 'r-email',
+                stepNumber: 5,
+                title: lang === 'bn' ? 'ইমেইল ও পাসওয়ার্ড' : 'Login Email & Password',
+                hint: lang === 'bn' ? 'লগইনের জন্য সচল ইমেইল দিন।' : 'Provide a valid email for rider login.',
+                status: !email.trim()
+                  ? 'pending'
+                  : emailGuide.tone === 'error' || passGuide.tone === 'error'
+                  ? 'error'
+                  : 'done',
+                errorMessage:
+                  emailGuide.tone === 'error'
+                    ? (emailGuide.fixHint || emailGuide.message)
+                    : passGuide.tone === 'error'
+                    ? passGuide.message
+                    : undefined,
+                targetId: 'rider-field-email',
+              },
+              {
+                id: 'r-nid',
+                stepNumber: 6,
+                title: lang === 'bn' ? 'বৈধ NID নম্বর' : 'Verify NID Number',
+                hint: lang === 'bn' ? '১০, ১৩ বা ১৭ সংখ্যার NID নম্বর লিখুন।' : 'Enter a valid 10, 13, or 17-digit NID.',
+                status: !nidNumber.trim() ? 'pending' : nidGuide.tone === 'error' ? 'error' : 'done',
+                errorMessage: nidGuide.tone === 'error' ? (nidGuide.fixHint || nidGuide.message) : undefined,
+                targetId: 'rider-field-nid',
+              },
+              {
+                id: 'r-gps',
+                stepNumber: 7,
+                title: lang === 'bn' ? 'GPS পিন ও জমা দিন' : 'Check GPS & Submit',
+                hint: lang === 'bn' ? 'ম্যাপে অবস্থান মিলিয়ে আবেদন জমা দিন।' : 'Confirm your start pin and submit application.',
+                status:
+                  applyAvatarUrl &&
+                  applyLocStatus === 'detected' &&
+                  nameGuide.tone === 'valid' &&
+                  phoneGuide.tone === 'valid' &&
+                  emailGuide.tone === 'valid' &&
+                  nidGuide.tone === 'valid'
+                    ? 'done'
+                    : 'pending',
+                targetId: 'rider-field-gps',
+              },
+            ];
+
+            return (
+              <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px] gap-5 items-start">
+                <form
+                  onSubmit={handleRegisterRider}
+                  className="bg-white rounded-2xl border border-neutral-200 p-6 space-y-4 order-2 lg:order-1"
+                >
             <div>
               <p className="text-xs font-semibold text-[#E21B70]">
                 {lang === 'bn'
@@ -1089,8 +1402,8 @@ export function RiderDashboard({
               </h1>
               <p className="text-xs text-neutral-500 mt-1">
                 {lang === 'bn'
-                  ? 'আপনার ঢাকার এলাকা বা বাংলাদেশের যেকোনো জোন নির্বাচন করে আবেদন করুন। অ্যাডমিন অনুমোদনের পর সরাসরি ডেলিভারি ও ক্যাশ আয় শুরু হবে।'
-                  : 'Select your Dhaka zone or operating area and apply. Once Admin approves your zone application, start accepting orders and earning per delivery.'}
+                  ? 'নিরাপত্তার জন্য প্রথমে আপনার স্পষ্ট প্রোফাইল ছবি দিন, তারপর জোন ও তথ্য পূরণ করে আবেদন জমা দিন।'
+                  : 'Start with a clear face photo for safety verification, then select your Dhaka zone and submit your application.'}
               </p>
               <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
                 <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 font-semibold text-emerald-900">
@@ -1108,7 +1421,162 @@ export function RiderDashboard({
               </div>
             </div>
 
-            <div>
+            {/* STEP 1 — Mandatory Security Profile Picture */}
+            <FieldGuideNote step={1} lang={lang} feedback={avatarGuide}>
+              <div
+                id="rider-field-avatar"
+                data-testid="rider-apply-avatar-section"
+                className={`rounded-2xl border-2 p-4 transition-colors ${
+                  applyAvatarError
+                    ? 'border-red-400 bg-red-50/50'
+                    : applyAvatarUrl
+                    ? 'border-emerald-300 bg-emerald-50/40'
+                    : 'border-dashed border-[#E21B70]/50 bg-[#FFF0F6]/50'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  <div className="relative w-20 h-20 rounded-full shrink-0 mx-auto sm:mx-0">
+                    {applyAvatarUrl ? (
+                      <img
+                        src={applyAvatarUrl}
+                        alt={lang === 'bn' ? 'রাইডার প্রোফাইল ছবি প্রিভিউ' : 'Rider profile photo preview'}
+                        data-testid="rider-apply-avatar-preview"
+                        className="w-20 h-20 rounded-full object-cover border-2 border-emerald-500 shadow-sm bg-white"
+                      />
+                    ) : (
+                      <div className="w-20 h-20 rounded-full border-2 border-dashed border-[#E21B70]/60 bg-white flex flex-col items-center justify-center text-[#E21B70]">
+                        <Camera className="w-6 h-6" />
+                        <span className="text-[9px] font-bold mt-0.5 uppercase">
+                          {lang === 'bn' ? 'ছবি দিন' : 'Photo'}
+                        </span>
+                      </div>
+                    )}
+                    <span
+                      className={`absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full flex items-center justify-center ring-2 ring-white ${
+                        applyAvatarUrl ? 'bg-emerald-500 text-white' : 'bg-[#E21B70] text-white'
+                      }`}
+                    >
+                      {applyAvatarUrl ? (
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                      ) : (
+                        <Camera className="w-3 h-3" />
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-2 text-center sm:text-left">
+                    <div>
+                      <p className="text-[11px] font-bold text-[#E21B70] flex items-center justify-center sm:justify-start gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'ধাপ ১ · নিরাপত্তার জন্য প্রোফাইল ছবি আবশ্যক *'
+                            : 'Step 1 · Profile Picture Required for Security *'}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-neutral-600 mt-0.5">
+                        {lang === 'bn'
+                          ? 'কাস্টমার ও রাইডারের নিরাপত্তার জন্য পরিষ্কার মুখের সেলফি বা পাসপোর্ট সাইজের ছবি দিন (JPG, PNG বা WebP, সর্বোচ্চ ৫ MB)।'
+                          : 'Upload a clear face photo or live selfie so customers and Admin can verify your identity (JPG, PNG, or WebP, max 5 MB).'}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                      <input
+                        ref={applyCameraInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        capture="user"
+                        className="sr-only"
+                        data-testid="rider-apply-camera-input"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          void handleApplyAvatarFile(f);
+                        }}
+                      />
+                      <input
+                        ref={applyGalleryInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="sr-only"
+                        data-testid="rider-apply-avatar-input"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          void handleApplyAvatarFile(f);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingApplyAvatar}
+                        onClick={() => applyCameraInputRef.current?.click()}
+                        className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E21B70] hover:bg-[#C4135E] text-white text-[11px] font-semibold transition-colors disabled:opacity-60"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>
+                          {uploadingApplyAvatar
+                            ? lang === 'bn'
+                              ? 'প্রসেস হচ্ছে...'
+                              : 'Processing...'
+                            : lang === 'bn'
+                            ? 'সেলফি তুলুন'
+                            : 'Take Selfie'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={uploadingApplyAvatar}
+                        onClick={() => applyGalleryInputRef.current?.click()}
+                        className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-50 text-neutral-800 text-[11px] font-semibold transition-colors disabled:opacity-60"
+                      >
+                        <User className="w-3.5 h-3.5" />
+                        <span>{lang === 'bn' ? 'গ্যালারি থেকে আপলোড' : 'Upload Photo'}</span>
+                      </button>
+                      {applyAvatarUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setApplyAvatarUrl('');
+                            setApplyAvatarError(null);
+                          }}
+                          className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 text-[11px] font-semibold transition-colors"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>{lang === 'bn' ? 'বদলান' : 'Remove'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {applyAvatarError && (
+                      <p
+                        data-testid="rider-apply-avatar-error"
+                        className="text-[11px] font-semibold text-red-600"
+                      >
+                        {applyAvatarError}
+                      </p>
+                    )}
+                    {applyAvatarUrl && !applyAvatarError && (
+                      <p className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'নিরাপত্তা ছবি সংযুক্ত হয়েছে — পরের ধাপে এগিয়ে যান।'
+                            : 'Security photo ready — continue to the next step.'}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </FieldGuideNote>
+
+            <FieldGuideNote
+              step={2}
+              lang={lang}
+              feedback={zoneGuide}
+            >
+            <div id="rider-field-zone">
               <label className="block text-xs font-semibold text-neutral-700 mb-1.5">
                 {lang === 'bn'
                   ? 'ঢাকা জোন দ্রুত নির্বাচন করুন (ZONE 01 – ZONE 12)'
@@ -1128,13 +1596,16 @@ export function RiderDashboard({
                       key={z.code}
                       type="button"
                       onClick={() => {
+                        manualApplyLocRef.current = true;
                         setZone(zoneValue);
                         setCustomZone('');
                         if (matchedArea) {
                           setApplyCoords({ lat: matchedArea.lat, lng: matchedArea.lng });
                         }
+                        setApplyLocStatus('idle');
+                        setApplyLocMessage(null);
                       }}
-                      className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] font-semibold transition-colors ${
+                      className={`cursor-pointer px-2.5 py-1.5 rounded-lg border text-left text-[11px] font-semibold transition-colors ${
                         active
                           ? 'border-[#E21B70] bg-[#FFF0F6] text-[#E21B70]'
                           : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-neutral-300'
@@ -1149,9 +1620,11 @@ export function RiderDashboard({
                 })}
               </div>
             </div>
+            </FieldGuideNote>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
+              <FieldGuideNote step={3} lang={lang} feedback={nameGuide}>
+              <div id="rider-field-name">
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
                   {lang === 'bn' ? 'পুরো নাম' : 'Full Name'}
                 </label>
@@ -1163,7 +1636,9 @@ export function RiderDashboard({
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                 />
               </div>
-              <div>
+              </FieldGuideNote>
+              <FieldGuideNote step={4} lang={lang} feedback={phoneGuide}>
+              <div id="rider-field-phone">
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
                   {lang === 'bn' ? 'মোবাইল নম্বর' : 'Phone'}
                 </label>
@@ -1185,7 +1660,9 @@ export function RiderDashboard({
                   ) : null;
                 })()}
               </div>
-              <div>
+              </FieldGuideNote>
+              <FieldGuideNote step={5} lang={lang} feedback={emailGuide}>
+              <div id="rider-field-email">
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
                   {lang === 'bn' ? 'ইমেইল (রাইডার লগইন)' : 'Email Address (Rider Login)'}
                 </label>
@@ -1198,6 +1675,8 @@ export function RiderDashboard({
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                 />
               </div>
+              </FieldGuideNote>
+              <FieldGuideNote step={5} lang={lang} feedback={passGuide}>
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
                   {lang === 'bn' ? 'পাসওয়ার্ড (ঐচ্ছিক)' : 'Account Password (Optional)'}
@@ -1211,6 +1690,8 @@ export function RiderDashboard({
                   className="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg"
                 />
               </div>
+              </FieldGuideNote>
+              <FieldGuideNote step={5} lang={lang} feedback={vehicleGuide}>
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
                   {lang === 'bn' ? 'যানবাহনের ধরন' : 'Vehicle Type'}
@@ -1233,6 +1714,8 @@ export function RiderDashboard({
                   presets={VEHICLE_TYPE_PRESET_OPTIONS.map((v) => ({ value: v, label: v }))}
                 />
               </div>
+              </FieldGuideNote>
+              <FieldGuideNote step={2} lang={lang} feedback={zoneGuide}>
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 mb-1">
                   {lang === 'bn' ? 'কাজের শহর / এলাকা' : 'Working City / Zone'}
@@ -1242,6 +1725,7 @@ export function RiderDashboard({
                   lang={lang}
                   value={zone === '__custom__' ? customZone : zone}
                   onChange={(val) => {
+                    manualApplyLocRef.current = true;
                     const found = BANGLADESH_AREAS.find((a) => a.name === val);
                     if (found) {
                       setZone(found.name);
@@ -1250,6 +1734,8 @@ export function RiderDashboard({
                       setZone('__custom__');
                       setCustomZone(val);
                     }
+                    setApplyLocStatus('idle');
+                    setApplyLocMessage(null);
                   }}
                   storageKey="bd_areas"
                   ariaLabel="Working city or zone in Bangladesh"
@@ -1265,14 +1751,19 @@ export function RiderDashboard({
                   }
                   presets={getBangladeshAreaSelectPresets(lang)}
                   onSelectPreset={(val) => {
+                    manualApplyLocRef.current = true;
                     const found = BANGLADESH_AREAS.find((a) => a.name === val);
                     if (found) setApplyCoords({ lat: found.lat, lng: found.lng });
+                    setApplyLocStatus('idle');
+                    setApplyLocMessage(null);
                   }}
                 />
               </div>
+              </FieldGuideNote>
             </div>
 
-            <div>
+            <FieldGuideNote step={6} lang={lang} feedback={nidGuide}>
+            <div id="rider-field-nid">
               <label className="block text-xs font-semibold text-neutral-700 mb-1">
                 {lang === 'bn'
                   ? 'বৈধ জাতীয় পরিচয়পত্র (NID) নম্বর *'
@@ -1318,13 +1809,59 @@ export function RiderDashboard({
                 </p>
               )}
             </div>
+            </FieldGuideNote>
 
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                {lang === 'bn'
-                  ? 'আপনার শুরুর GPS লোকেশন ম্যাপে পিন করুন'
-                  : 'Pin Your Starting GPS Location Anywhere in Bangladesh'}
-              </label>
+            <FieldGuideNote step={7} lang={lang} feedback={gpsGuide}>
+            <div id="rider-field-gps" className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-neutral-700">
+                  {lang === 'bn'
+                    ? 'আপনার শুরুর GPS লোকেশন (অটো-ডিটেক্টেড বা ম্যাপে পিন করুন)'
+                    : 'Your Starting GPS Location (Auto-Detected or Pin on Map)'}
+                </label>
+                <button
+                  type="button"
+                  data-testid="rider-apply-autodetect-btn"
+                  disabled={applyLocStatus === 'detecting'}
+                  onClick={() => detectNewRiderLocation(true)}
+                  className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#E21B70]/30 bg-[#FFF0F6] hover:bg-[#FCE2EE] text-[#E21B70] text-[11px] font-semibold transition-colors disabled:opacity-60"
+                >
+                  <LocateFixed
+                    className={`w-3.5 h-3.5 ${applyLocStatus === 'detecting' ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {applyLocStatus === 'detecting'
+                      ? lang === 'bn'
+                        ? 'শনাক্ত হচ্ছে...'
+                        : 'Detecting...'
+                      : lang === 'bn'
+                      ? 'GPS অটো-ডিটেক্ট'
+                      : 'Auto-Detect GPS'}
+                  </span>
+                </button>
+              </div>
+              {applyLocMessage && (
+                <div
+                  data-testid="rider-apply-loc-status"
+                  role="status"
+                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                    applyLocStatus === 'detected'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : applyLocStatus === 'detecting'
+                      ? 'bg-sky-50 border-sky-200 text-sky-800'
+                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}
+                >
+                  {applyLocStatus === 'detected' ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                  ) : applyLocStatus === 'detecting' ? (
+                    <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin text-sky-600" />
+                  ) : (
+                    <MapPin className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                  )}
+                  <span>{applyLocMessage}</span>
+                </div>
+              )}
               <DhakaMapPicker
                 mapsApiKey={mapsApiKey}
                 lang={lang}
@@ -1336,19 +1873,28 @@ export function RiderDashboard({
                 interactive
                 heightClass="h-[200px]"
                 onSelectLocation={(loc) => {
+                  manualApplyLocRef.current = true;
                   setApplyCoords({ lat: loc.lat, lng: loc.lng });
                   if (loc.areaName && loc.areaName !== 'Current GPS') {
                     const preset = BANGLADESH_AREAS.find((a) => a.name === loc.areaName);
                     if (preset) {
                       setZone(preset.name);
+                      setCustomZone('');
                     } else {
                       setZone('__custom__');
                       setCustomZone(loc.areaName);
                     }
                   }
+                  setApplyLocStatus('detected');
+                  setApplyLocMessage(
+                    lang === 'bn'
+                      ? `ম্যাপে পিন করা হয়েছে: ${loc.areaName || `${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}`} (${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)})`
+                      : `Pinned on map: ${loc.areaName || `${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}`} (${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)})`
+                  );
                 }}
               />
             </div>
+            </FieldGuideNote>
 
             {registerError && (
               <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
@@ -1359,7 +1905,7 @@ export function RiderDashboard({
             <button
               type="submit"
               disabled={registering}
-              className="w-full py-2.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold disabled:opacity-50"
+              className="cursor-pointer w-full py-2.5 rounded-xl bg-[#E21B70] hover:bg-[#C4135E] text-white text-xs font-semibold disabled:opacity-50"
             >
               {registering
                 ? lang === 'bn'
@@ -1370,6 +1916,20 @@ export function RiderDashboard({
                 : 'Submit Rider Application (Admin Review)'}
             </button>
           </form>
+                <StepGuideSidebar
+                  className="order-1 lg:order-2 lg:sticky lg:top-20"
+                  title={lang === 'bn' ? 'রাইডার আবেদন গাইড' : 'Rider Signup Guide'}
+                  subtitle={
+                    lang === 'bn'
+                      ? 'ধাপ ১–৭ শেষ করে আবেদন জমা দিন'
+                      : 'Follow steps 1–7 to apply safely'
+                  }
+                  steps={riderSteps}
+                  lang={lang}
+                />
+              </div>
+            );
+          })()}
         </div>
       ) : (
         <div className="space-y-5">

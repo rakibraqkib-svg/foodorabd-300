@@ -78,6 +78,8 @@ import {
   validateBangladeshTradeLicense,
   validateRiderNidOrLicense,
 } from '../lib/order-security';
+import { StepGuideSidebar } from './FieldGuideTooltip';
+import { evaluateEmailGuide, type StepGuideItem } from '../lib/field-guide';
 import {
   buildDhakaZoneMapOverlays,
   buildMessengerUrl,
@@ -3135,6 +3137,92 @@ export function VendorDashboard({
               </button>
             ))}
           </div>
+
+          {(() => {
+            const pCheck = validateBangladeshPhone(phone);
+            const eCheck = evaluateEmailGuide(email, lang, true);
+            const nCheck = validateBangladeshNid(nidNumber, { required: true });
+            const tlCheck = validateBangladeshTradeLicense(tradeLicense);
+            const step1Error =
+              restName.trim() && restName.trim().length < 2
+                ? lang === 'bn'
+                  ? 'স্টোরের নাম কমপক্ষে ২ অক্ষর লিখুন।'
+                  : 'Store name must be at least 2 characters.'
+                : ownerName.trim() && ownerName.trim().length < 2
+                ? lang === 'bn'
+                  ? 'মালিকের নাম কমপক্ষে ২ অক্ষর লিখুন।'
+                  : 'Owner name must be at least 2 characters.'
+                : undefined;
+            const step2Error =
+              phone.trim() && pCheck.valid === false
+                ? pCheck.reason
+                : eCheck.tone === 'error' || eCheck.tone === 'warning'
+                ? eCheck.fixHint || eCheck.message
+                : undefined;
+            const step3Error =
+              tradeLicense.trim() && tlCheck.valid === false
+                ? tlCheck.reason
+                : nidNumber.trim() && nCheck.valid === false
+                ? nCheck.reason
+                : undefined;
+            const vendorSteps: StepGuideItem[] = [
+              {
+                id: 'v-step-1',
+                stepNumber: 1,
+                title: lang === 'bn' ? 'ব্যবসার ও মালিকের তথ্য' : 'Business & Owner Info',
+                hint: lang === 'bn' ? 'স্টোরের ধরন, নাম, ধরন ও লোগো দিন।' : 'Pick store type, enter name, cuisine & owner.',
+                status: step1Error
+                  ? 'error'
+                  : restName.trim().length >= 2 && ownerName.trim().length >= 2
+                  ? 'done'
+                  : step === 1
+                  ? 'active'
+                  : 'pending',
+                errorMessage: step1Error,
+              },
+              {
+                id: 'v-step-2',
+                stepNumber: 2,
+                title: lang === 'bn' ? 'ঠিকানা, ম্যাপ ও ফোন' : 'Location, Pin & Contact',
+                hint: lang === 'bn' ? 'সঠিক এলাকা, ম্যাপ পিন, ফোন ও ইমেইল দিন।' : 'Set area, map pin, valid phone & email.',
+                status: step2Error
+                  ? 'error'
+                  : address.trim().length >= 5 && pCheck.valid && eCheck.tone === 'valid'
+                  ? 'done'
+                  : step === 2
+                  ? 'active'
+                  : 'pending',
+                errorMessage: step2Error,
+              },
+              {
+                id: 'v-step-3',
+                stepNumber: 3,
+                title: lang === 'bn' ? 'লাইসেন্স, NID ও পেআউট' : 'KYC, NID & Payout',
+                hint: lang === 'bn' ? 'ট্রেড লাইসেন্স, NID ও bKash/ব্যাংক দিয়ে জমা দিন।' : 'Verify trade license, NID & payout account.',
+                status: step3Error
+                  ? 'error'
+                  : tlCheck.valid && nCheck.valid && payoutAccount.trim().length >= 8
+                  ? 'done'
+                  : step === 3
+                  ? 'active'
+                  : 'pending',
+                errorMessage: step3Error,
+              },
+            ];
+            return (
+              <StepGuideSidebar
+                compact
+                title={lang === 'bn' ? 'পার্টনার আবেদন গাইড' : 'Partner Onboarding Guide'}
+                subtitle={
+                  lang === 'bn'
+                    ? 'প্রতিটি ঘরে মাউস রাখলে লাইভ সহায়তা নোট দেখাবে'
+                    : 'Hover or focus any field for dynamic tips'
+                }
+                steps={vendorSteps}
+                lang={lang}
+              />
+            );
+          })()}
 
           <form onSubmit={handleRegisterRestaurant} noValidate className="space-y-4">
             {step === 1 && (
