@@ -19,7 +19,7 @@ import {
   FOODRON_15_RESTAURANTS,
   FOODRON_SERVICE_AREAS,
 } from '../lib/foodron-directory-logic.ts';
-import { FOODRON_12_SHOPS } from '../lib/foodron-shops-logic.ts';
+import { FOODRON_12_SHOPS, LEGACY_SHOP_IMAGE_URLS } from '../lib/foodron-shops-logic.ts';
 import { inferProductPackMeta } from '../lib/product-stock-logic.ts';
 
 let seedPromise: Promise<void> | null = null;
@@ -314,6 +314,7 @@ export async function syncFoodronServiceAreasAndDirectory(): Promise<void> {
       .select({
         id: foodItems.id,
         name: foodItems.name,
+        imageUrl: foodItems.imageUrl,
         stockUnit: foodItems.stockUnit,
         unitMeasure: foodItems.unitMeasure,
         stockQuantity: foodItems.stockQuantity,
@@ -353,12 +354,21 @@ export async function syncFoodronServiceAreasAndDirectory(): Promise<void> {
         })
       );
     } else {
+      const seedImgByName = new Map(
+        shop.menuItems.map((item) => [item.name.trim().toLowerCase(), item.imageUrl])
+      );
       for (const existingItem of existingShopItems) {
         const isUntouchedLegacyRow =
           existingItem.stockUnit === 'pcs' &&
           existingItem.unitMeasure === null &&
           existingItem.stockQuantity === null &&
           Math.abs(existingItem.updatedAt.getTime() - existingItem.createdAt.getTime()) < 2000;
+        const nextSeedImg = seedImgByName.get(existingItem.name.trim().toLowerCase());
+        const shouldUpgradeImg =
+          Boolean(nextSeedImg) &&
+          nextSeedImg !== existingItem.imageUrl &&
+          LEGACY_SHOP_IMAGE_URLS.has(existingItem.imageUrl || '');
+
         if (isUntouchedLegacyRow) {
           const pack = inferProductPackMeta(existingItem.name);
           const initialQty =
@@ -369,6 +379,7 @@ export async function syncFoodronServiceAreasAndDirectory(): Promise<void> {
               stockUnit: pack.stockUnit,
               unitMeasure: pack.unitMeasure,
               stockQuantity: initialQty,
+              ...(shouldUpgradeImg && nextSeedImg ? { imageUrl: nextSeedImg } : {}),
               updatedAt: new Date(),
             })
             .where(
@@ -376,6 +387,19 @@ export async function syncFoodronServiceAreasAndDirectory(): Promise<void> {
                 eq(foodItems.id, existingItem.id),
                 isNull(foodItems.unitMeasure),
                 isNull(foodItems.stockQuantity)
+              )
+            );
+        } else if (shouldUpgradeImg && nextSeedImg) {
+          await db
+            .update(foodItems)
+            .set({
+              imageUrl: nextSeedImg,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(foodItems.id, existingItem.id),
+                eq(foodItems.imageUrl, existingItem.imageUrl || '')
               )
             );
         }

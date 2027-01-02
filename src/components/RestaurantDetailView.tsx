@@ -704,7 +704,9 @@ export function RestaurantDetailView({
                       onClick={() => setSelectedCategory(cat)}
                       className={`w-full px-2.5 py-2 rounded-xl text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#FFF0F6] text-[#E21B70] font-bold'
+                          ? isShop
+                            ? 'bg-[#F6EEF7] text-[#843189] font-bold'
+                            : 'bg-[#FFF0F6] text-[#E21B70] font-bold'
                           : 'text-[#2E3138] hover:bg-neutral-100'
                       }`}
                     >
@@ -715,7 +717,9 @@ export function RestaurantDetailView({
                         <span
                           className={`text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded-full shrink-0 ${
                             active
-                              ? 'bg-[#E21B70]/12 text-[#E21B70]'
+                              ? isShop
+                                ? 'bg-[#843189]/12 text-[#843189]'
+                                : 'bg-[#E21B70]/12 text-[#E21B70]'
                               : 'bg-neutral-100 text-neutral-500'
                           }`}
                         >
@@ -724,7 +728,11 @@ export function RestaurantDetailView({
                       </span>
                       <ChevronRight
                         className={`w-3.5 h-3.5 shrink-0 ${
-                          active ? 'text-[#E21B70]' : 'text-neutral-400'
+                          active
+                            ? isShop
+                              ? 'text-[#843189]'
+                              : 'text-[#E21B70]'
+                            : 'text-neutral-400'
                         }`}
                       />
                     </button>
@@ -745,7 +753,9 @@ export function RestaurantDetailView({
                   onClick={() => setSelectedCategory(cat)}
                   className={`px-3.5 py-2 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                     selectedCategory === cat
-                      ? 'bg-[#E21B70] text-white'
+                      ? isShop
+                        ? 'bg-[#843189] text-white'
+                        : 'bg-[#E21B70] text-white'
                       : 'bg-white border border-neutral-200 text-neutral-700'
                   }`}
                 >
@@ -794,10 +804,16 @@ export function RestaurantDetailView({
                       key={c.id}
                       type="button"
                       onClick={() => handleCopyVoucher(c.code)}
-                      className="min-w-[235px] max-w-[260px] shrink-0 snap-start text-left rounded-2xl border border-neutral-200 bg-white hover:border-[#E21B70] p-3 shadow-2xs transition-colors flex flex-col justify-between gap-2"
+                      className={`min-w-[235px] max-w-[260px] shrink-0 snap-start text-left rounded-2xl border border-neutral-200 bg-white p-3 shadow-2xs transition-colors flex flex-col justify-between gap-2 cursor-pointer ${
+                        isShop ? 'hover:border-[#843189]' : 'hover:border-[#E21B70]'
+                      }`}
                     >
                       <div className="flex items-start gap-2.5">
-                        <span className="w-7 h-7 rounded-lg bg-[#E21B70] text-white flex items-center justify-center shrink-0">
+                        <span
+                          className={`w-7 h-7 rounded-lg text-white flex items-center justify-center shrink-0 ${
+                            isShop ? 'bg-[#843189]' : 'bg-[#E21B70]'
+                          }`}
+                        >
                           <Ticket className="w-3.5 h-3.5" />
                         </span>
                         <div className="min-w-0 flex-1">
@@ -805,7 +821,11 @@ export function RestaurantDetailView({
                             <span className="font-extrabold text-xs text-[#2E3138] truncate">
                               {c.code}
                             </span>
-                            <span className="text-[10px] font-bold text-[#E21B70] inline-flex items-center gap-0.5 shrink-0">
+                            <span
+                              className={`text-[10px] font-bold inline-flex items-center gap-0.5 shrink-0 ${
+                                isShop ? 'text-[#843189]' : 'text-[#E21B70]'
+                              }`}
+                            >
                               {isCopied ? (
                                 <>
                                   <Check className="w-3 h-3" />
@@ -948,14 +968,14 @@ export function RestaurantDetailView({
                               <div
                                 data-testid={`shop-card-stepper-${food.id}`}
                                 onClick={(e) => e.stopPropagation()}
-                                className="absolute bottom-1.5 right-1.5 z-10 h-8 rounded-full bg-white shadow-md border border-[#E21B70]/70 inline-flex items-center overflow-hidden"
+                                className="absolute bottom-1.5 right-1.5 z-10 h-8 rounded-full bg-white shadow-md border border-[#843189]/70 inline-flex items-center overflow-hidden"
                               >
                                 <button
                                   type="button"
                                   data-testid={`shop-card-dec-${food.id}`}
                                   aria-label={`Remove one ${food.name}`}
                                   onClick={(e) => handleCardQtyDelta(food, -1, e)}
-                                  className="w-7 h-full inline-flex items-center justify-center text-[#E21B70] hover:bg-[#FFF0F6] transition-colors cursor-pointer"
+                                  className="w-7 h-full inline-flex items-center justify-center text-[#843189] hover:bg-[#F6EEF7] transition-colors cursor-pointer"
                                 >
                                   {cartEntry.qty <= 1 && cartEntry.canStepDirectly ? (
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -974,7 +994,7 @@ export function RestaurantDetailView({
                                   data-testid={`shop-card-inc-${food.id}`}
                                   aria-label={`Add one more ${food.name}`}
                                   onClick={(e) => handleCardQtyDelta(food, 1, e)}
-                                  className="w-7 h-full inline-flex items-center justify-center text-[#E21B70] hover:bg-[#FFF0F6] transition-colors cursor-pointer"
+                                  className="w-7 h-full inline-flex items-center justify-center text-[#843189] hover:bg-[#F6EEF7] transition-colors cursor-pointer"
                                 >
                                   <Plus className="w-3.5 h-3.5" />
                                 </button>
@@ -989,7 +1009,7 @@ export function RestaurantDetailView({
                               disabled={itemDisabled}
                               onClick={(e) => handleQuickPlusClick(food, e)}
                               aria-label={`Add ${food.name}`}
-                              className="absolute bottom-2 right-2 z-10 w-8 h-8 rounded-full bg-white shadow-md border border-neutral-200 flex items-center justify-center text-[#2E3138] hover:bg-[#E21B70] hover:text-white hover:border-[#E21B70] disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-[#2E3138] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                              className="absolute bottom-2 right-2 z-10 w-8 h-8 rounded-full bg-white shadow-md border border-neutral-200 flex items-center justify-center text-[#2E3138] hover:bg-[#843189] hover:text-white hover:border-[#843189] disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-[#2E3138] transition-colors cursor-pointer disabled:cursor-not-allowed"
                             >
                               <Plus className="w-4 h-4" />
                             </button>
@@ -1000,7 +1020,7 @@ export function RestaurantDetailView({
 
                       <div className="pt-2 px-0.5 space-y-1">
                         <div className="flex flex-wrap items-baseline gap-1.5 tabular-nums">
-                          <span className="font-extrabold text-[13px] text-[#E21B70]">
+                          <span className="font-extrabold text-[13px] text-[#843189]">
                             {formatBdt(effectivePrice, lang)}
                           </span>
                           {food.discountPrice && food.discountPrice < food.price && (
@@ -1012,7 +1032,7 @@ export function RestaurantDetailView({
 
                         {discountPercent > 0 && (
                           <div>
-                            <span className="inline-block px-1.5 py-0.5 rounded bg-[#FFF0F6] text-[#E21B70] text-[10px] font-bold">
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-[#F6EEF7] text-[#843189] text-[10px] font-bold">
                               {discountPercent}% off
                             </span>
                           </div>

@@ -3697,15 +3697,10 @@ function MarketplaceApp() {
                   type="button"
                   data-testid="tab-shops"
                   onClick={() => switchFulfillmentTab('shops')}
-                  style={
+                  className={`h-full inline-flex items-center gap-1.5 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     fulfillmentTab === 'shops'
-                      ? { borderColor: sc.accentColor, color: sc.accentColor }
-                      : undefined
-                  }
-                  className={`h-full inline-flex items-center gap-1.5 text-xs font-bold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                    fulfillmentTab === 'shops'
-                      ? 'border-[#E21B70] text-[#E21B70]'
-                      : 'border-transparent text-neutral-600 hover:text-[#2E3138]'
+                      ? 'border-[#843189] text-[#843189]'
+                      : 'border-transparent text-neutral-600 hover:text-[#843189]'
                   }`}
                 >
                   <Store className="w-4 h-4" />
@@ -5646,14 +5641,26 @@ function MarketplaceApp() {
 
               {/* Hero Promotional Banner (Controlled via Admin -> Frontend Control) */}
               {sc.showHero && (
-                <section className="rounded-2xl overflow-hidden bg-gradient-to-r from-[#FFF0F6] via-[#FCE6EE] to-[#FAD8E6] border border-[#F5C6D8]/70 grid grid-cols-1 lg:grid-cols-12 items-stretch">
+                <section
+                  className={`rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch border ${
+                    isShopsMode
+                      ? 'bg-gradient-to-r from-[#F6EEF7] via-[#EFE0F2] to-[#E6CEE9] border-[#DFC5E1]/80'
+                      : 'bg-gradient-to-r from-[#FFF0F6] via-[#FCE6EE] to-[#FAD8E6] border-[#F5C6D8]/70'
+                  }`}
+                >
                   <div className="lg:col-span-7 p-5 sm:p-7 lg:p-8 xl:p-10 flex flex-col justify-center space-y-3 sm:space-y-3.5">
                     <div>
                       <span
-                        style={{ color: sc.accentColor }}
-                        className="inline-block px-2.5 py-1 rounded-md bg-white/80 text-[11px] font-extrabold uppercase tracking-wider"
+                        style={{ color: isShopsMode ? '#843189' : sc.accentColor }}
+                        className="inline-block px-2.5 py-1 rounded-md bg-white/85 text-[11px] font-extrabold uppercase tracking-wider"
                       >
-                        {lang === 'bn' ? sc.heroBadgeBn : sc.heroBadgeEn}
+                        {isShopsMode
+                          ? lang === 'bn'
+                            ? 'ফুডরন শপস • ঢাকা'
+                            : 'Foodron Shops • Dhaka'
+                          : lang === 'bn'
+                          ? sc.heroBadgeBn
+                          : sc.heroBadgeEn}
                       </span>
                     </div>
                     <h1 className="text-2xl sm:text-3xl lg:text-[28px] xl:text-[32px] font-extrabold text-[#2E3138] leading-[1.16] tracking-tight text-balance">
@@ -5671,16 +5678,18 @@ function MarketplaceApp() {
                         onClick={() => {
                           if (activeModeRestaurants[0]) openRestaurant(activeModeRestaurants[0].slug);
                         }}
-                        style={{ backgroundColor: sc.accentColor }}
-                        className="px-4 sm:px-5 py-2 sm:py-2.5 rounded-lg hover:opacity-90 text-white text-xs font-bold transition-opacity shadow-xs whitespace-nowrap shrink-0 max-w-full"
+                        style={{ backgroundColor: isShopsMode ? '#843189' : sc.accentColor }}
+                        className="px-4 sm:px-5 py-2 sm:py-2.5 rounded-lg hover:opacity-90 text-white text-xs font-bold transition-opacity shadow-xs whitespace-nowrap shrink-0 max-w-full cursor-pointer"
                       >
                         {lang === 'bn' ? sc.heroBtnBn : sc.heroBtnEn}
                       </button>
                       <button
                         type="button"
                         onClick={() => openPartnerPortal(true, isShopsMode ? 'shop' : 'restaurant')}
-                        style={{ color: sc.accentColor }}
-                        className="px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-lg border border-[#E21B70]/35 bg-white/85 hover:bg-white text-xs font-bold transition-colors whitespace-nowrap shrink-0 max-w-full"
+                        style={{ color: isShopsMode ? '#843189' : sc.accentColor }}
+                        className={`px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-lg border bg-white/90 hover:bg-white text-xs font-bold transition-colors whitespace-nowrap shrink-0 max-w-full cursor-pointer ${
+                          isShopsMode ? 'border-[#843189]/35' : 'border-[#E21B70]/35'
+                        }`}
                       >
                         {isShopsMode
                           ? lang === 'bn'
@@ -5691,9 +5700,11 @@ function MarketplaceApp() {
                       <button
                         type="button"
                         onClick={() => setSplitMapOpen(true)}
-                        className="px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-lg border border-neutral-200 bg-white/95 hover:border-[#E21B70] text-[#2E3138] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 max-w-full"
+                        className={`px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-lg border border-neutral-200 bg-white/95 text-[#2E3138] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 max-w-full cursor-pointer ${
+                          isShopsMode ? 'hover:border-[#843189]' : 'hover:border-[#E21B70]'
+                        }`}
                       >
-                        <MapPin className="w-3.5 h-3.5 text-[#E21B70]" />
+                        <MapPin className={`w-3.5 h-3.5 ${isShopsMode ? 'text-[#843189]' : 'text-[#E21B70]'}`} />
                         <span>
                           {isShopsMode
                             ? lang === 'bn'
@@ -5711,22 +5722,36 @@ function MarketplaceApp() {
                           setVideoGuideInitialTab('site');
                           setVideoGuideModalOpen(true);
                         }}
-                        className="px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-lg border border-neutral-200 bg-white/95 hover:border-[#E21B70] text-[#2E3138] hover:text-[#E21B70] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 max-w-full"
+                        className={`px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-lg border border-neutral-200 bg-white/95 text-[#2E3138] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 max-w-full cursor-pointer ${
+                          isShopsMode
+                            ? 'hover:border-[#843189] hover:text-[#843189]'
+                            : 'hover:border-[#E21B70] hover:text-[#E21B70]'
+                        }`}
                       >
-                        <PlayCircle className="w-3.5 h-3.5 text-[#E21B70]" />
+                        <PlayCircle className={`w-3.5 h-3.5 ${isShopsMode ? 'text-[#843189]' : 'text-[#E21B70]'}`} />
                         <span>{lang === 'bn' ? 'ভিডিও গাইড' : 'Video Guide'}</span>
                       </button>
                     </div>
                   </div>
 
-                  <div className="lg:col-span-5 relative h-48 sm:h-60 lg:h-auto min-h-[220px] max-h-[380px] lg:max-h-none bg-[#FAD8E6]">
+                  <div
+                    className={`lg:col-span-5 relative h-48 sm:h-60 lg:h-auto min-h-[220px] max-h-[380px] lg:max-h-none ${
+                      isShopsMode ? 'bg-[#E6CEE9]' : 'bg-[#FAD8E6]'
+                    }`}
+                  >
                     <img
                       src={sc.heroImageUrl}
-                      alt="Bangladesh Feast"
+                      alt={isShopsMode ? 'Foodron BD Shops' : 'Bangladesh Feast'}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
-                    <div className="hidden lg:block absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-[#FCE4EE] via-[#FCE4EE]/55 to-transparent pointer-events-none" />
+                    <div
+                      className={`hidden lg:block absolute inset-y-0 left-0 w-20 pointer-events-none ${
+                        isShopsMode
+                          ? 'bg-gradient-to-r from-[#EFE0F2] via-[#EFE0F2]/55 to-transparent'
+                          : 'bg-gradient-to-r from-[#FCE4EE] via-[#FCE4EE]/55 to-transparent'
+                      }`}
+                    />
                   </div>
                 </section>
               )}
@@ -6049,10 +6074,10 @@ function MarketplaceApp() {
                           type="button"
                           data-testid={`shop-cat-pill-${c.id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                           onClick={() => setSelectedCuisine(c.id)}
-                          className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-colors ${
+                          className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                             active
-                              ? 'bg-[#E21B70] border-[#E21B70] text-white shadow-2xs'
-                              : 'bg-white border-neutral-200 text-[#2E3138] hover:border-[#E21B70]'
+                              ? 'bg-[#843189] border-[#843189] text-white shadow-2xs'
+                              : 'bg-white border-neutral-200 text-[#2E3138] hover:border-[#843189] hover:text-[#843189] hover:bg-[#F6EEF7]'
                           }`}
                         >
                           {lang === 'bn' ? c.labelBn : c.labelEn}

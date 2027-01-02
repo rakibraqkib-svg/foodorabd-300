@@ -300,7 +300,9 @@ export function SearchBarWithDropdown({
                       onClick={() => handleSwitchDiscoveryTab(tab.id)}
                       className={`relative py-2.5 px-1 text-center text-xs sm:text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
                         isActive
-                          ? 'font-extrabold text-[#2E3138]'
+                          ? tab.id === 'shops'
+                            ? 'font-extrabold text-[#843189]'
+                            : 'font-extrabold text-[#2E3138]'
                           : 'font-semibold text-neutral-500 hover:text-[#2E3138]'
                       }`}
                     >
@@ -308,7 +310,9 @@ export function SearchBarWithDropdown({
                       {isActive && (
                         <span
                           aria-hidden="true"
-                          className="block mx-auto mt-1.5 h-[3px] w-10 rounded-full bg-[#2E3138]"
+                          className={`block mx-auto mt-1.5 h-[3px] w-10 rounded-full ${
+                            tab.id === 'shops' ? 'bg-[#843189]' : 'bg-[#2E3138]'
+                          }`}
                         />
                       )}
                     </button>
@@ -334,13 +338,25 @@ export function SearchBarWithDropdown({
                         onClick={() => handleTileClick(tile)}
                         className="w-[78px] sm:w-[86px] shrink-0 snap-start flex flex-col items-center gap-1.5 text-center group cursor-pointer focus:outline-none"
                       >
-                        <div className="w-[72px] h-[72px] sm:w-[78px] sm:h-[78px] rounded-2xl bg-white border border-neutral-200/90 group-hover:border-[#E21B70]/60 group-hover:shadow-md group-hover:-translate-y-0.5 transition-all flex items-center justify-center p-2">
+                        <div
+                          className={`w-[72px] h-[72px] sm:w-[78px] sm:h-[78px] rounded-2xl bg-white border border-neutral-200/90 group-hover:shadow-md group-hover:-translate-y-0.5 transition-all flex items-center justify-center p-2 ${
+                            discoveryTab === 'shops'
+                              ? 'group-hover:border-[#843189]/60'
+                              : 'group-hover:border-[#E21B70]/60'
+                          }`}
+                        >
                           <SearchDiscoveryIcon
                             name={tile.icon}
                             className="w-12 h-12 sm:w-14 sm:h-14 transition-transform duration-200 group-hover:scale-105"
                           />
                         </div>
-                        <span className="text-[11px] sm:text-xs font-semibold text-[#2E3138] group-hover:text-[#E21B70] leading-tight line-clamp-2">
+                        <span
+                          className={`text-[11px] sm:text-xs font-semibold text-[#2E3138] leading-tight line-clamp-2 ${
+                            discoveryTab === 'shops'
+                              ? 'group-hover:text-[#843189]'
+                              : 'group-hover:text-[#E21B70]'
+                          }`}
+                        >
                           {lang === 'bn' ? tile.labelBn : tile.labelEn}
                         </span>
                       </button>
