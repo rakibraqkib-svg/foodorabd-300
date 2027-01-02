@@ -17,7 +17,313 @@ export const POPULAR_SEARCH_TERMS: PopularSearchChip[] = [
   { query: 'Pizza', en: 'Pizza', bn: 'পিজ্জা' },
   { query: 'Kabab', en: 'Kabab', bn: 'কাবাব' },
   { query: 'Platter', en: 'Platter', bn: 'প্ল্যাটার' },
+  { query: 'Steak', en: 'Steak', bn: 'স্টেক' },
+  { query: 'Coffee', en: 'Coffee', bn: 'কফি' },
 ];
+
+export const SHOP_POPULAR_SEARCH_TERMS: PopularSearchChip[] = [
+  { query: 'Milk', en: 'milk', bn: 'দুধ' },
+  { query: 'Vegetables', en: 'vegetables', bn: 'সবজি' },
+  { query: 'Fruit', en: 'fruit', bn: 'ফল' },
+  { query: 'Rice', en: 'rice', bn: 'চাল' },
+  { query: 'Fish', en: 'fish', bn: 'মাছ' },
+  { query: 'Beef', en: 'beef', bn: 'গরুর মাংস' },
+  { query: 'Bread', en: 'bread', bn: 'রুটি' },
+  { query: 'Coffee', en: 'coffee', bn: 'কফি' },
+];
+
+export type SearchDiscoveryTab = 'all' | 'delivery' | 'pickup' | 'shops';
+
+export type SearchDiscoveryIconKey =
+  | 'offers'
+  | 'highly_rated'
+  | 'super_restaurants'
+  | 'supermarket'
+  | 'household'
+  | 'convenience'
+  | 'beauty'
+  | 'electronics'
+  | 'health'
+  | 'bakery'
+  | 'kacha_bazar'
+  | 'pharmacy'
+  | 'fast_delivery'
+  | 'biriyani'
+  | 'burger'
+  | 'pizza'
+  | 'coffee'
+  | 'snacks'
+  | 'takeaway';
+
+export interface SearchDiscoveryTile {
+  id: string;
+  icon: SearchDiscoveryIconKey;
+  labelEn: string;
+  labelBn: string;
+  action:
+    | 'offers'
+    | 'rating'
+    | 'shop_category'
+    | 'cuisine'
+    | 'search'
+    | 'fast_delivery'
+    | 'pickup_filter';
+  targetTab?: SearchDiscoveryTab;
+  categoryId?: string;
+  minRating?: 4 | 4.5;
+  query?: string;
+}
+
+export const SEARCH_DISCOVERY_TABS: Array<{
+  id: SearchDiscoveryTab;
+  labelEn: string;
+  labelBn: string;
+}> = [
+  { id: 'all', labelEn: 'All', labelBn: 'সব' },
+  { id: 'delivery', labelEn: 'Delivery', labelBn: 'ডেলিভারি' },
+  { id: 'pickup', labelEn: 'Pick-up', labelBn: 'পিক-আপ' },
+  { id: 'shops', labelEn: 'Shops', labelBn: 'শপস' },
+];
+
+export const DISCOVERY_TILES_BY_TAB: Record<SearchDiscoveryTab, SearchDiscoveryTile[]> = {
+  all: [
+    {
+      id: 'all-offers',
+      icon: 'offers',
+      labelEn: 'Offers',
+      labelBn: 'অফার',
+      action: 'offers',
+    },
+    {
+      id: 'all-highly-rated',
+      icon: 'highly_rated',
+      labelEn: 'Highly rated',
+      labelBn: 'হাইলি রেটেড',
+      action: 'rating',
+      minRating: 4.5,
+    },
+    {
+      id: 'all-super-restaurants',
+      icon: 'super_restaurants',
+      labelEn: 'Super restaurants',
+      labelBn: 'সুপার রেস্টুরেন্ট',
+      action: 'rating',
+      minRating: 4,
+    },
+    {
+      id: 'all-supermarket',
+      icon: 'supermarket',
+      labelEn: 'Supermarket',
+      labelBn: 'সুপারমার্কেট',
+      action: 'shop_category',
+      targetTab: 'shops',
+      categoryId: 'Supermarket',
+    },
+    {
+      id: 'all-kacha-bazar',
+      icon: 'kacha_bazar',
+      labelEn: 'Kacha Bazar',
+      labelBn: 'কাঁচাবাজার',
+      action: 'shop_category',
+      targetTab: 'shops',
+      categoryId: 'Kacha Bazar',
+    },
+    {
+      id: 'all-pharmacy',
+      icon: 'pharmacy',
+      labelEn: 'Pharmacy',
+      labelBn: 'ফার্মেসি',
+      action: 'shop_category',
+      targetTab: 'shops',
+      categoryId: 'Pharmacy',
+    },
+  ],
+  delivery: [
+    {
+      id: 'del-offers',
+      icon: 'offers',
+      labelEn: 'Offers',
+      labelBn: 'অফার',
+      action: 'offers',
+      targetTab: 'delivery',
+    },
+    {
+      id: 'del-highly-rated',
+      icon: 'highly_rated',
+      labelEn: 'Highly rated',
+      labelBn: 'হাইলি রেটেড',
+      action: 'rating',
+      targetTab: 'delivery',
+      minRating: 4.5,
+    },
+    {
+      id: 'del-fast',
+      icon: 'fast_delivery',
+      labelEn: 'Fast delivery',
+      labelBn: 'দ্রুত ডেলিভারি',
+      action: 'fast_delivery',
+      targetTab: 'delivery',
+    },
+    {
+      id: 'del-biriyani',
+      icon: 'biriyani',
+      labelEn: 'Biriyani',
+      labelBn: 'বিরিয়ানি',
+      action: 'cuisine',
+      targetTab: 'delivery',
+      categoryId: 'Biriyani',
+    },
+    {
+      id: 'del-burgers',
+      icon: 'burger',
+      labelEn: 'Burgers',
+      labelBn: 'বার্গার',
+      action: 'cuisine',
+      targetTab: 'delivery',
+      categoryId: 'Burger',
+    },
+    {
+      id: 'del-pizza',
+      icon: 'pizza',
+      labelEn: 'Pizza',
+      labelBn: 'পিজ্জা',
+      action: 'cuisine',
+      targetTab: 'delivery',
+      categoryId: 'Pizza',
+    },
+  ],
+  pickup: [
+    {
+      id: 'pick-offers',
+      icon: 'offers',
+      labelEn: 'Offers',
+      labelBn: 'অফার',
+      action: 'offers',
+      targetTab: 'pickup',
+    },
+    {
+      id: 'pick-rated',
+      icon: 'highly_rated',
+      labelEn: 'Top rated',
+      labelBn: 'টপ রেটেড',
+      action: 'rating',
+      targetTab: 'pickup',
+      minRating: 4.5,
+    },
+    {
+      id: 'pick-takeaway',
+      icon: 'takeaway',
+      labelEn: 'Takeaway',
+      labelBn: 'টেকঅ্যাওয়ে',
+      action: 'pickup_filter',
+      targetTab: 'pickup',
+    },
+    {
+      id: 'pick-bakery',
+      icon: 'bakery',
+      labelEn: 'Desserts & Drinks',
+      labelBn: 'ডেজার্ট ও ড্রিঙ্কস',
+      action: 'search',
+      targetTab: 'pickup',
+      query: 'Dessert',
+    },
+    {
+      id: 'pick-coffee',
+      icon: 'coffee',
+      labelEn: 'Coffee & Tea',
+      labelBn: 'কফি ও চা',
+      action: 'search',
+      targetTab: 'pickup',
+      query: 'Coffee',
+    },
+    {
+      id: 'pick-snacks',
+      icon: 'snacks',
+      labelEn: 'Snacks',
+      labelBn: 'স্ন্যাকস',
+      action: 'search',
+      targetTab: 'pickup',
+      query: 'Burger',
+    },
+  ],
+  shops: [
+    {
+      id: 'shop-offers',
+      icon: 'offers',
+      labelEn: 'Offers',
+      labelBn: 'অফার',
+      action: 'offers',
+      targetTab: 'shops',
+    },
+    {
+      id: 'shop-supermarket',
+      icon: 'supermarket',
+      labelEn: 'Supermarket',
+      labelBn: 'সুপারমার্কেট',
+      action: 'shop_category',
+      targetTab: 'shops',
+      categoryId: 'Supermarket',
+    },
+    {
+      id: 'shop-household',
+      icon: 'household',
+      labelEn: 'Household & Living',
+      labelBn: 'গৃহস্থালি ও লিভিং',
+      action: 'shop_category',
+      targetTab: 'shops',
+      categoryId: 'Daily Essentials',
+    },
+    {
+      id: 'shop-convenience',
+      icon: 'convenience',
+      labelEn: 'Convenience',
+      labelBn: 'কনভিনিয়েন্স',
+      action: 'shop_category',
+      targetTab: 'shops',
+      categoryId: 'Kacha Bazar',
+    },
+    {
+      id: 'shop-beauty',
+      icon: 'beauty',
+      labelEn: 'Beauty',
+      labelBn: 'বিউটি',
+      action: 'search',
+      targetTab: 'shops',
+      query: 'Care',
+    },
+    {
+      id: 'shop-electronics',
+      icon: 'electronics',
+      labelEn: 'Electronics',
+      labelBn: 'ইলেকট্রনিক্স',
+      action: 'search',
+      targetTab: 'shops',
+      query: 'Digital',
+    },
+    {
+      id: 'shop-health',
+      icon: 'health',
+      labelEn: 'Health And Wellness',
+      labelBn: 'স্বাস্থ্য ও ওয়েলনেস',
+      action: 'shop_category',
+      targetTab: 'shops',
+      categoryId: 'Pharmacy',
+    },
+    {
+      id: 'shop-bakery',
+      icon: 'bakery',
+      labelEn: 'Bakery & Desserts',
+      labelBn: 'বেকারি ও ডেজার্ট',
+      action: 'shop_category',
+      targetTab: 'shops',
+      categoryId: 'Dairy & Bakery',
+    },
+  ],
+};
+
+export function getPopularSearchTermsForTab(tab: SearchDiscoveryTab): PopularSearchChip[] {
+  return tab === 'shops' ? SHOP_POPULAR_SEARCH_TERMS : POPULAR_SEARCH_TERMS;
+}
 
 export function tokenizeSearchQuery(query: string): string[] {
   return query

@@ -135,6 +135,8 @@ import {
 import {
   buildInstantSearchResults,
   matchesSearchTokens,
+  type SearchDiscoveryTab,
+  type SearchDiscoveryTile,
 } from './lib/search-logic';
 import {
   buildDhakaZoneMapOverlays,
@@ -2530,6 +2532,89 @@ function MarketplaceApp() {
     });
   };
 
+  const handleSearchDiscoveryTab = useCallback(
+    (tab: SearchDiscoveryTab) => {
+      if (tab === 'shops' || tab === 'delivery' || tab === 'pickup') {
+        switchFulfillmentTab(tab);
+      } else {
+        setSelectedCuisine('All');
+        setOnlyDiscount(false);
+        setMinRatingFilter(0);
+      }
+    },
+    [switchFulfillmentTab]
+  );
+
+  const handleSearchDiscoveryTile = useCallback(
+    (tile: SearchDiscoveryTile, activeTab: SearchDiscoveryTab) => {
+      setView({ type: 'home' });
+      const resolvedTab = tile.targetTab ?? (activeTab === 'all' ? undefined : activeTab);
+      if (resolvedTab === 'shops' || resolvedTab === 'delivery' || resolvedTab === 'pickup') {
+        switchFulfillmentTab(resolvedTab);
+      }
+
+      if (tile.action === 'offers') {
+        setOnlyDiscount(true);
+        setMinRatingFilter(0);
+        setSelectedCuisine('All');
+        setSearchQuery('');
+      } else if (tile.action === 'rating') {
+        setMinRatingFilter(tile.minRating ?? 4.5);
+        setOnlyDiscount(false);
+        setSelectedCuisine('All');
+        setSearchQuery('');
+      } else if (tile.action === 'fast_delivery') {
+        setSortBy('fastest');
+        setOnlyDiscount(false);
+        setMinRatingFilter(0);
+        setSelectedCuisine('All');
+        setSearchQuery('');
+      } else if (tile.action === 'pickup_filter') {
+        switchFulfillmentTab('pickup');
+        setOnlyDiscount(false);
+        setMinRatingFilter(0);
+        setSelectedCuisine('All');
+        setSearchQuery('');
+      } else if (tile.action === 'shop_category') {
+        switchFulfillmentTab('shops');
+        setOnlyDiscount(false);
+        setMinRatingFilter(0);
+        setSearchQuery('');
+        setSelectedCuisine(tile.categoryId || 'All');
+      } else if (tile.action === 'cuisine') {
+        setOnlyDiscount(false);
+        setMinRatingFilter(0);
+        setSearchQuery('');
+        setSelectedCuisine(tile.categoryId || 'All');
+      } else if (tile.action === 'search') {
+        setOnlyDiscount(false);
+        setMinRatingFilter(0);
+        setSelectedCuisine('All');
+        setSearchQuery(tile.query || '');
+      }
+
+      requestAnimationFrame(() => {
+        scrollToStorefrontSection(
+          tile.action === 'search' ? 'homepage-products-heading' : 'all-restaurants-heading'
+        );
+      });
+    },
+    [switchFulfillmentTab]
+  );
+
+  const handleSelectPopularSearchChip = useCallback(
+    (term: string, activeTab: SearchDiscoveryTab) => {
+      if (activeTab === 'shops' || activeTab === 'delivery' || activeTab === 'pickup') {
+        switchFulfillmentTab(activeTab);
+      }
+      setSelectedCuisine('All');
+      setOnlyDiscount(false);
+      setMinRatingFilter(0);
+      setSearchQuery(term);
+    },
+    [switchFulfillmentTab]
+  );
+
   const handleMegaMenuSelectArea = (area: (typeof FOODRON_PUBLIC_AREA_PRESETS)[number]) => {
     setView({ type: 'home' });
     setSelectedArea({
@@ -3673,6 +3758,10 @@ function MarketplaceApp() {
                     variant="desktop"
                     testIdPrefix="desktop-search"
                     inputId="desktop-search-input"
+                    activeFulfillmentTab={isShopsMode ? 'shops' : fulfillmentTab}
+                    onSelectDiscoveryTab={handleSearchDiscoveryTab}
+                    onSelectDiscoveryTile={handleSearchDiscoveryTile}
+                    onSelectPopularChip={handleSelectPopularSearchChip}
                   />
                 </div>
                 <button
@@ -3797,6 +3886,10 @@ function MarketplaceApp() {
             variant="mobile"
             testIdPrefix="mobile-search"
             inputId="mobile-search-input"
+            activeFulfillmentTab={isShopsMode ? 'shops' : fulfillmentTab}
+            onSelectDiscoveryTab={handleSearchDiscoveryTab}
+            onSelectDiscoveryTile={handleSearchDiscoveryTile}
+            onSelectPopularChip={handleSelectPopularSearchChip}
           />
         </div>
       )}

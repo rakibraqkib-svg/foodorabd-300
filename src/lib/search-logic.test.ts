@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DISCOVERY_TILES_BY_TAB,
+  SEARCH_DISCOVERY_TABS,
   buildInstantSearchResults,
+  getPopularSearchTermsForTab,
   loadRecentSearches,
   matchesSearchTokens,
   removeRecentSearch,
@@ -210,4 +213,41 @@ test('rewriting a search query cleanly updates instant search matches and cleari
   });
   assert.equal(cleared.query, '');
   assert.equal(cleared.matchedProducts.length, 0);
+});
+
+test('discovery tabs expose all 4 storefront tabs with shop category tiles and shop popular chips', () => {
+  assert.deepEqual(
+    SEARCH_DISCOVERY_TABS.map((t) => t.id),
+    ['all', 'delivery', 'pickup', 'shops']
+  );
+
+  const shopTiles = DISCOVERY_TILES_BY_TAB.shops;
+  assert.ok(shopTiles.length >= 8);
+  assert.deepEqual(
+    shopTiles.slice(0, 4).map((t) => t.labelEn),
+    ['Offers', 'Supermarket', 'Household & Living', 'Convenience']
+  );
+  assert.ok(shopTiles.some((t) => t.labelEn === 'Beauty'));
+  assert.ok(shopTiles.some((t) => t.labelEn === 'Electronics'));
+  assert.ok(shopTiles.some((t) => t.labelEn === 'Health And Wellness'));
+  assert.ok(shopTiles.some((t) => t.labelEn === 'Bakery & Desserts'));
+
+  const shopChips = getPopularSearchTermsForTab('shops').map((c) => c.en.toLowerCase());
+  assert.ok(shopChips.includes('milk'));
+  assert.ok(shopChips.includes('vegetables'));
+  assert.ok(shopChips.includes('fruit'));
+  assert.ok(shopChips.includes('rice'));
+  assert.ok(shopChips.includes('fish'));
+  assert.ok(shopChips.includes('beef'));
+  assert.ok(shopChips.includes('bread'));
+  assert.ok(shopChips.includes('coffee'));
+
+  const foodChips = getPopularSearchTermsForTab('delivery').map((c) => c.en.toLowerCase());
+  assert.ok(foodChips.includes('kacchi'));
+  assert.ok(foodChips.includes('biriyani'));
+  assert.ok(foodChips.includes('steak'));
+  assert.ok(foodChips.includes('coffee'));
+
+  const burgerTile = DISCOVERY_TILES_BY_TAB.delivery.find((t) => t.id === 'del-burgers');
+  assert.equal(burgerTile?.categoryId, 'Burger');
 });

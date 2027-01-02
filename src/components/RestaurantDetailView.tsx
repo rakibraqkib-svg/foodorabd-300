@@ -94,7 +94,7 @@ function ShopHorizontalShelf({ ariaLabel, children }: ShopHorizontalShelfProps) 
           type="button"
           aria-label={`Previous in ${ariaLabel}`}
           onClick={() => scrollByDir(-1)}
-          className="hidden md:flex transition-opacity absolute left-1 top-[38%] -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-white border border-neutral-200 shadow-md items-center justify-center text-[#2E3138] hover:text-[#E21B70]"
+          className="hidden md:flex transition-opacity absolute left-1 top-[38%] -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-white border border-neutral-200 shadow-md items-center justify-center text-[#2E3138] hover:text-[#E21B70] cursor-pointer"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
@@ -104,7 +104,7 @@ function ShopHorizontalShelf({ ariaLabel, children }: ShopHorizontalShelfProps) 
           type="button"
           aria-label={`Next in ${ariaLabel}`}
           onClick={() => scrollByDir(1)}
-          className="hidden md:flex transition-opacity absolute right-1 top-[38%] -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-white border border-neutral-200 shadow-md items-center justify-center text-[#2E3138] hover:text-[#E21B70]"
+          className="hidden md:flex transition-opacity absolute right-1 top-[38%] -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-white border border-neutral-200 shadow-md items-center justify-center text-[#2E3138] hover:text-[#E21B70] cursor-pointer"
         >
           <ChevronRight className="w-4 h-4" />
         </button>
@@ -236,6 +236,35 @@ export function RestaurantDetailView({
     return ['All', ...cats];
   }, [items]);
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { All: items.length };
+    for (const item of items) {
+      counts[item.category] = (counts[item.category] || 0) + 1;
+    }
+    return counts;
+  }, [items]);
+
+  const cartEntryByFoodId = useMemo(() => {
+    const map = new Map<number, { idx: number; qty: number; totalQty: number; canStepDirectly: boolean }>();
+    if (cartRestaurant && cartRestaurant.id !== restaurant.id) return map;
+    cartItems.forEach((ci, idx) => {
+      if (ci.restaurantId !== restaurant.id) return;
+      const existing = map.get(ci.foodItemId);
+      if (existing) {
+        existing.totalQty += ci.quantity;
+        existing.canStepDirectly = false;
+      } else {
+        map.set(ci.foodItemId, {
+          idx,
+          qty: ci.quantity,
+          totalQty: ci.quantity,
+          canStepDirectly: true,
+        });
+      }
+    });
+    return map;
+  }, [cartItems, cartRestaurant, restaurant.id]);
+
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
       if (selectedCategory !== 'All' && item.category !== selectedCategory) return false;
@@ -326,6 +355,32 @@ export function RestaurantDetailView({
       addons: [],
       quantity: 1,
     });
+  };
+
+  const handleCardQtyDelta = (
+    food: FoodItem,
+    delta: -1 | 1,
+    e: React.MouseEvent
+  ) => {
+    e.stopPropagation();
+    const entry = cartEntryByFoodId.get(food.id);
+    if (!entry) {
+      if (delta === 1) handleQuickPlusClick(food, e);
+      return;
+    }
+    if (!entry.canStepDirectly) {
+      openFoodModal(food);
+      return;
+    }
+    if (delta === -1) {
+      if (entry.qty <= 1) {
+        onRemoveCartItem?.(entry.idx);
+      } else {
+        onUpdateCartQty?.(entry.idx, -1);
+      }
+    } else {
+      onUpdateCartQty?.(entry.idx, 1);
+    }
   };
 
   const activeVariationDelta = useMemo(() => {
@@ -626,7 +681,7 @@ export function RestaurantDetailView({
                   type="button"
                   data-testid="shop-fee-info-btn"
                   onClick={() => setShopInfoOpen(true)}
-                  className="w-full py-1.5 px-2.5 rounded-lg border border-neutral-300 bg-white hover:border-[#E21B70] hover:text-[#E21B70] text-[11px] font-bold text-[#2E3138] text-center transition-colors"
+                  className="w-full py-1.5 px-2.5 rounded-lg border border-neutral-300 bg-white hover:border-[#E21B70] hover:text-[#E21B70] text-[11px] font-bold text-[#2E3138] text-center transition-colors cursor-pointer"
                 >
                   {storeCopy.infoBtnLabel}
                 </button>
@@ -640,19 +695,32 @@ export function RestaurantDetailView({
               <nav aria-label="Menu categories" className="space-y-0.5">
                 {categories.map((cat) => {
                   const active = selectedCategory === cat;
+                  const count = categoryCounts[cat] ?? 0;
                   return (
                     <button
                       key={cat}
                       type="button"
+                      data-testid={`shop-category-btn-${cat.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                       onClick={() => setSelectedCategory(cat)}
-                      className={`w-full px-2.5 py-2 rounded-xl text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors ${
+                      className={`w-full px-2.5 py-2 rounded-xl text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                         active
                           ? 'bg-[#FFF0F6] text-[#E21B70] font-bold'
                           : 'text-[#2E3138] hover:bg-neutral-100'
                       }`}
                     >
-                      <span className="truncate">
-                        {cat === 'All' && isShop ? (lang === 'bn' ? 'সব পণ্য' : 'All Products') : cat}
+                      <span className="truncate flex items-center gap-1.5 min-w-0">
+                        <span className="truncate">
+                          {cat === 'All' && isShop ? (lang === 'bn' ? 'সব পণ্য' : 'All Products') : cat}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded-full shrink-0 ${
+                            active
+                              ? 'bg-[#E21B70]/12 text-[#E21B70]'
+                              : 'bg-neutral-100 text-neutral-500'
+                          }`}
+                        >
+                          {count}
+                        </span>
                       </span>
                       <ChevronRight
                         className={`w-3.5 h-3.5 shrink-0 ${
@@ -668,20 +736,30 @@ export function RestaurantDetailView({
 
           {/* Mobile Category Strip */}
           <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-3.5 py-2 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
-                  selectedCategory === cat
-                    ? 'bg-[#E21B70] text-white'
-                    : 'bg-white border border-neutral-200 text-neutral-700'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+            {categories.map((cat) => {
+              const count = categoryCounts[cat] ?? 0;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`px-3.5 py-2 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                    selectedCategory === cat
+                      ? 'bg-[#E21B70] text-white'
+                      : 'bg-white border border-neutral-200 text-neutral-700'
+                  }`}
+                >
+                  <span>{cat === 'All' && isShop ? (lang === 'bn' ? 'সব পণ্য' : 'All') : cat}</span>
+                  <span
+                    className={`text-[10px] tabular-nums ${
+                      selectedCategory === cat ? 'text-white/85' : 'text-neutral-400'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </aside>
 
@@ -858,15 +936,65 @@ export function RestaurantDetailView({
                           </span>
                         )}
 
-                        <button
-                          type="button"
-                          disabled={itemDisabled}
-                          onClick={(e) => handleQuickPlusClick(food, e)}
-                          aria-label={`Add ${food.name}`}
-                          className="absolute bottom-2 right-2 z-10 w-8 h-8 rounded-full bg-white shadow-md border border-neutral-200 flex items-center justify-center text-[#2E3138] hover:bg-[#E21B70] hover:text-white hover:border-[#E21B70] disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-[#2E3138] transition-colors"
-                        >
-                          <Plus className="w-4 h-4" />
-                        </button>
+                        {(() => {
+                          const cartEntry = cartEntryByFoodId.get(food.id);
+                          const canInlineStep =
+                            Boolean(cartEntry) &&
+                            Boolean(onUpdateCartQty && onRemoveCartItem) &&
+                            !itemDisabled;
+
+                          if (cartEntry && canInlineStep) {
+                            return (
+                              <div
+                                data-testid={`shop-card-stepper-${food.id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="absolute bottom-1.5 right-1.5 z-10 h-8 rounded-full bg-white shadow-md border border-[#E21B70]/70 inline-flex items-center overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  data-testid={`shop-card-dec-${food.id}`}
+                                  aria-label={`Remove one ${food.name}`}
+                                  onClick={(e) => handleCardQtyDelta(food, -1, e)}
+                                  className="w-7 h-full inline-flex items-center justify-center text-[#E21B70] hover:bg-[#FFF0F6] transition-colors cursor-pointer"
+                                >
+                                  {cartEntry.qty <= 1 && cartEntry.canStepDirectly ? (
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Minus className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <span
+                                  data-testid={`shop-card-qty-${food.id}`}
+                                  className="min-w-[18px] text-center text-xs font-extrabold text-[#2E3138] tabular-nums"
+                                >
+                                  {cartEntry.totalQty}
+                                </span>
+                                <button
+                                  type="button"
+                                  data-testid={`shop-card-inc-${food.id}`}
+                                  aria-label={`Add one more ${food.name}`}
+                                  onClick={(e) => handleCardQtyDelta(food, 1, e)}
+                                  className="w-7 h-full inline-flex items-center justify-center text-[#E21B70] hover:bg-[#FFF0F6] transition-colors cursor-pointer"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <button
+                              type="button"
+                              data-testid={`shop-card-add-${food.id}`}
+                              disabled={itemDisabled}
+                              onClick={(e) => handleQuickPlusClick(food, e)}
+                              aria-label={`Add ${food.name}`}
+                              className="absolute bottom-2 right-2 z-10 w-8 h-8 rounded-full bg-white shadow-md border border-neutral-200 flex items-center justify-center text-[#2E3138] hover:bg-[#E21B70] hover:text-white hover:border-[#E21B70] disabled:opacity-45 disabled:hover:bg-white disabled:hover:text-[#2E3138] transition-colors cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+                          );
+                        })()}
                         </div>
                       </div>
 
@@ -908,7 +1036,7 @@ export function RestaurantDetailView({
                         <button
                           type="button"
                           onClick={() => setSelectedCategory(group.category)}
-                          className="text-xs font-bold text-[#E21B70] hover:underline"
+                          className="text-xs font-bold text-[#E21B70] hover:underline cursor-pointer"
                         >
                           {lang === 'bn' ? 'সব দেখুন' : 'View All'}
                         </button>

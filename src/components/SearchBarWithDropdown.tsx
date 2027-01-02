@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Pencil,
   Plus,
@@ -13,13 +15,19 @@ import {
 } from 'lucide-react';
 import { formatBdt, formatDurationEstimate } from '../lib/marketplace-logic';
 import {
+  DISCOVERY_TILES_BY_TAB,
   POPULAR_SEARCH_TERMS,
+  SEARCH_DISCOVERY_TABS,
+  getPopularSearchTermsForTab,
   loadRecentSearches,
   removeRecentSearch,
   saveRecentSearch,
   splitSearchHighlightParts,
   type InstantSearchResult,
+  type SearchDiscoveryTab,
+  type SearchDiscoveryTile,
 } from '../lib/search-logic';
+import { SearchDiscoveryIcon } from './SearchDiscoveryIcons';
 import type { Lang, Restaurant, StorefrontProduct } from '../types/marketplace';
 
 interface SearchBarWithDropdownProps {
@@ -36,6 +44,10 @@ interface SearchBarWithDropdownProps {
   variant?: 'desktop' | 'mobile';
   testIdPrefix?: string;
   inputId?: string;
+  activeFulfillmentTab?: SearchDiscoveryTab;
+  onSelectDiscoveryTab?: (tab: SearchDiscoveryTab) => void;
+  onSelectDiscoveryTile?: (tile: SearchDiscoveryTile, tab: SearchDiscoveryTab) => void;
+  onSelectPopularChip?: (term: string, tab: SearchDiscoveryTab) => void;
 }
 
 function HighlightedText({ text, query }: { text: string; query: string }) {
@@ -72,13 +84,40 @@ export function SearchBarWithDropdown({
   variant = 'desktop',
   testIdPrefix = 'search',
   inputId,
+  activeFulfillmentTab = 'all',
+  onSelectDiscoveryTab,
+  onSelectDiscoveryTile,
+  onSelectPopularChip,
 }: SearchBarWithDropdownProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const tileScrollerRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
+  const [discoveryTab, setDiscoveryTab] = useState<SearchDiscoveryTab>(activeFulfillmentTab);
+  const [canScrollTilesLeft, setCanScrollTilesLeft] = useState(false);
+  const [canScrollTilesRight, setCanScrollTilesRight] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>(() =>
     loadRecentSearches()
   );
+
+  useEffect(() => {
+    if (!open) {
+      setDiscoveryTab(activeFulfillmentTab);
+    }
+  }, [activeFulfillmentTab, open]);
+
+  const updateTileScrollBounds = useCallback(() => {
+    const el = tileScrollerRef.current;
+    if (!el) return;
+    setCanScrollTilesLeft(el.scrollLeft > 4);
+    setCanScrollTilesRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    if (!open || value.trim()) return;
+    const id = window.requestAnimationFrame(updateTileScrollBounds);
+    return () => window.cancelAnimationFrame(id);
+  }, [open, discoveryTab, value, updateTileScrollBounds]);
 
   useEffect(() => {
     const handleClickOutside = (e: PointerEvent) => {
@@ -107,8 +146,12 @@ export function SearchBarWithDropdown({
     }
   };
 
-  const handleSelectChip = (term: string) => {
-    onChange(term);
+  const handleSelectChip = (term: string, fromDiscoveryPanel = false) => {
+    if (fromDiscoveryPanel && onSelectPopularChip) {
+      onSelectPopularChip(term, discoveryTab);
+    } else {
+      onChange(term);
+    }
     commitRecentSearch(term);
     setOpen(true);
     inputRef.current?.focus();
@@ -131,7 +174,35 @@ export function SearchBarWithDropdown({
     }
   };
 
+  const handleSwitchDiscoveryTab = (tab: SearchDiscoveryTab) => {
+    setDiscoveryTab(tab);
+    if (tileScrollerRef.current) {
+      tileScrollerRef.current.scrollLeft = 0;
+    }
+    onSelectDiscoveryTab?.(tab);
+  };
+
+  const handleTileClick = (tile: SearchDiscoveryTile) => {
+    setOpen(false);
+    inputRef.current?.blur();
+    if (onSelectDiscoveryTile) {
+      onSelectDiscoveryTile(tile, discoveryTab);
+      return;
+    }
+    if (tile.query) {
+      handleSelectChip(tile.query);
+    }
+  };
+
+  const scrollDiscoveryTiles = (dir: -1 | 1) => {
+    const el = tileScrollerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * 240, behavior: 'smooth' });
+  };
+
   const trimmed = value.trim();
+  const discoveryTiles = DISCOVERY_TILES_BY_TAB[discoveryTab];
+  const activePopularTerms = getPopularSearchTermsForTab(discoveryTab);
   const topProducts = searchResult.matchedProducts.slice(0, 6);
   const topRestaurants = searchResult.matchedRestaurants.slice(0, 4);
   const totalMatches =
@@ -206,59 +277,167 @@ export function SearchBarWithDropdown({
           }`}
         >
           {!trimmed ? (
-            <div className="p-3.5 space-y-3">
-              {recentSearches.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-neutral-500">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-neutral-400" />
-                      <span>{lang === 'bn' ? 'সাম্প্রতিক সার্চ' : 'Recent Searches'}</span>
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {recentSearches.map((term) => (
-                      <div
-                        key={term}
-                        className="inline-flex items-center rounded-lg border border-neutral-200 bg-[#F7F7F8] hover:border-[#E21B70]/50 transition-colors"
+            <div
+              data-testid={`${testIdPrefix}-discovery-panel`}
+              className="bg-white"
+            >
+              {/* 4-Tab Bar: All | Delivery | Pick-up | Shops */}
+              <div
+                role="tablist"
+                aria-label={lang === 'bn' ? 'সার্চ বিভাগ' : 'Search discovery tabs'}
+                className="grid grid-cols-4 border-b border-neutral-100 px-2 pt-1.5"
+              >
+                {SEARCH_DISCOVERY_TABS.map((tab) => {
+                  const isActive = discoveryTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      data-testid={`${testIdPrefix}-tab-${tab.id}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleSwitchDiscoveryTab(tab.id)}
+                      className={`relative py-2.5 px-1 text-center text-xs sm:text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
+                        isActive
+                          ? 'font-extrabold text-[#2E3138]'
+                          : 'font-semibold text-neutral-500 hover:text-[#2E3138]'
+                      }`}
+                    >
+                      <span>{lang === 'bn' ? tab.labelBn : tab.labelEn}</span>
+                      {isActive && (
+                        <span
+                          aria-hidden="true"
+                          className="block mx-auto mt-1.5 h-[3px] w-10 rounded-full bg-[#2E3138]"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="p-3.5 sm:p-4 space-y-4">
+                {/* Horizontally Scrollable 3D-style Category Icon Cards */}
+                <div className="relative group/tiles">
+                  <div
+                    ref={tileScrollerRef}
+                    onScroll={updateTileScrollBounds}
+                    data-testid={`${testIdPrefix}-discovery-tiles`}
+                    className="flex items-start gap-2.5 sm:gap-3 overflow-x-auto scroll-smooth snap-x pb-1 no-scrollbar"
+                  >
+                    {discoveryTiles.map((tile) => (
+                      <button
+                        key={tile.id}
+                        type="button"
+                        data-testid={`${testIdPrefix}-tile-${tile.id}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => handleTileClick(tile)}
+                        className="w-[78px] sm:w-[86px] shrink-0 snap-start flex flex-col items-center gap-1.5 text-center group cursor-pointer focus:outline-none"
                       >
-                        <button
-                          type="button"
-                          onClick={() => handleSelectChip(term)}
-                          className="px-2.5 py-1 text-xs font-semibold text-[#2E3138] hover:text-[#E21B70]"
-                        >
-                          {term}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${term}`}
-                          onClick={() => setRecentSearches(removeRecentSearch(term))}
-                          className="pr-1.5 py-1 text-neutral-400 hover:text-red-500"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
+                        <div className="w-[72px] h-[72px] sm:w-[78px] sm:h-[78px] rounded-2xl bg-white border border-neutral-200/90 group-hover:border-[#E21B70]/60 group-hover:shadow-md group-hover:-translate-y-0.5 transition-all flex items-center justify-center p-2">
+                          <SearchDiscoveryIcon
+                            name={tile.icon}
+                            className="w-12 h-12 sm:w-14 sm:h-14 transition-transform duration-200 group-hover:scale-105"
+                          />
+                        </div>
+                        <span className="text-[11px] sm:text-xs font-semibold text-[#2E3138] group-hover:text-[#E21B70] leading-tight line-clamp-2">
+                          {lang === 'bn' ? tile.labelBn : tile.labelEn}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {canScrollTilesLeft && (
+                    <button
+                      type="button"
+                      aria-label={lang === 'bn' ? 'আগের ক্যাটাগরি' : 'Previous categories'}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => scrollDiscoveryTiles(-1)}
+                      className="hidden md:flex absolute left-0 top-[26px] z-10 w-7 h-7 rounded-full bg-white border border-neutral-200 shadow-md items-center justify-center text-[#2E3138] hover:text-[#E21B70] cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                  )}
+                  {canScrollTilesRight && (
+                    <button
+                      type="button"
+                      aria-label={lang === 'bn' ? 'পরের ক্যাটাগরি' : 'Next categories'}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => scrollDiscoveryTiles(1)}
+                      className="hidden md:flex absolute right-0 top-[26px] z-10 w-7 h-7 rounded-full bg-white border border-neutral-200 shadow-md items-center justify-center text-[#2E3138] hover:text-[#E21B70] cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Popular Searches */}
+                <div className="space-y-2.5">
+                  <p className="text-sm font-extrabold text-[#2E3138] inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#E21B70]" />
+                    <span>
+                      {lang === 'bn'
+                        ? discoveryTab === 'shops'
+                          ? 'শপের জনপ্রিয় সার্চ'
+                          : 'জনপ্রিয় সার্চ'
+                        : 'Popular searches'}
+                    </span>
+                  </p>
+                  <div
+                    data-testid={`${testIdPrefix}-popular-chips`}
+                    className="flex flex-wrap gap-2"
+                  >
+                    {activePopularTerms.map((chip) => (
+                      <button
+                        key={`${discoveryTab}-${chip.query}`}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => handleSelectChip(chip.query, true)}
+                        className="px-3.5 py-1.5 rounded-full border border-neutral-200 bg-white hover:border-[#E21B70] hover:bg-[#FFF0F6] text-xs font-bold text-[#2E3138] hover:text-[#E21B70] transition-colors cursor-pointer"
+                      >
+                        {lang === 'bn' ? chip.bn : chip.en}
+                      </button>
                     ))}
                   </div>
                 </div>
-              )}
 
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-bold text-neutral-500 inline-flex items-center gap-1">
-                  <Sparkles className="w-3.5 h-3.5 text-[#E21B70]" />
-                  <span>{lang === 'bn' ? 'জনপ্রিয় সার্চ — ট্যাপ করে খুঁজুন' : 'Popular Searches — Tap to Find'}</span>
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {POPULAR_SEARCH_TERMS.map((chip) => (
-                    <button
-                      key={chip.query}
-                      type="button"
-                      onClick={() => handleSelectChip(chip.query)}
-                      className="px-2.5 py-1 rounded-lg border border-neutral-200 bg-white hover:border-[#E21B70] hover:bg-[#FFF0F6] text-xs font-semibold text-[#2E3138] hover:text-[#E21B70] transition-colors"
-                    >
-                      {lang === 'bn' ? chip.bn : chip.en}
-                    </button>
-                  ))}
-                </div>
+                {/* Recent Searches */}
+                {recentSearches.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-neutral-100">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-neutral-500">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 text-neutral-400" />
+                        <span>{lang === 'bn' ? 'সাম্প্রতিক সার্চ' : 'Recent Searches'}</span>
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {recentSearches.map((term) => (
+                        <div
+                          key={term}
+                          className="inline-flex items-center rounded-full border border-neutral-200 bg-[#F7F7F8] hover:border-[#E21B70]/50 transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => handleSelectChip(term)}
+                            className="pl-3 pr-1.5 py-1 text-xs font-semibold text-[#2E3138] hover:text-[#E21B70] cursor-pointer"
+                          >
+                            {term}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${term}`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => setRecentSearches(removeRecentSearch(term))}
+                            className="pr-2.5 py-1 text-neutral-400 hover:text-red-500 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           ) : (

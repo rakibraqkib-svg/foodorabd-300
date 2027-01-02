@@ -5,7 +5,34 @@ import './index.css';
 import { classifyGoogleMapsErrorMessage, type GoogleMapsErrorKind } from './lib/marketplace-logic';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({ immediate: true });
+  if (import.meta.env.PROD) {
+    registerSW({ immediate: true });
+  } else {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => {
+        regs.forEach((reg) => {
+          void reg.unregister();
+        });
+      })
+      .catch(() => {
+        // ignore restricted iframe contexts
+      });
+    if (typeof caches !== 'undefined') {
+      caches
+        .keys()
+        .then((keys) => {
+          keys
+            .filter((k) => k.startsWith('workbox-') || k.includes('catalog-cache'))
+            .forEach((k) => {
+              void caches.delete(k);
+            });
+        })
+        .catch(() => {
+          // ignore restricted iframe contexts
+        });
+    }
+  }
 }
 
 const GMP_BLOCK_KEY = 'foodora_gmp_quota_blocked_until';
